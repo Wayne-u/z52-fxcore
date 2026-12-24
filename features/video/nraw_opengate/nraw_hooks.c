@@ -223,10 +223,16 @@ void z52_og_sens_copy_after(uint64_t *regs) {
 /* ---- Hook 5: Size function (~0x4103D4F4) 6K & 4K register-preserving tail B hooks ---- */
 /*
  * Disassembly-verified Z5 II C1.20 straight-line blocks (zero mid-block targets, dead NZCV):
+ *   All 8 callers of 0x4103D42C live in the AF/subject-detection coordinate-transform library
+ *   (0x4102E000..0x41031FFF). In 0x4102F86C (sensor -> 6048x4032 full-frame), area=4 adds
+ *   ((out_w * 2/3) - out_h) / 2 to Y; keeping w2/w1/w3 at 16:9 (2160/1080) injects a +200/+100
+ *   letterbox Y-offset and 32:27 aspect distortion into face/eye detection boxes.
  *   6K branch (0x4103D614..0x4103D638 -> b 0x4103DB28):
- *     w20 = 3432 -> 4040, w14 = 14 -> 4, w16 = 3402 -> 4032
+ *     w20 = 3432 -> 4040, w14 = 14 -> 4, w16 = 3402 -> 4032,
+ *     w2 = 2160 -> 2560 (3840x2560 3:2), w1/w3 = 3240 -> 3840 (5760x3840 3:2; e-VR -> 3598)
  *   4K branch (0x4103D698..0x4103D6C8 -> b 0x4103E070):
- *     w23 = 3432 -> 4040, w20 = 2288 -> 2692, w16 = 2268 -> 2688
+ *     w23 = 3432 -> 4040, w20 = 2288 -> 2692, w16 = 2268 -> 2688,
+ *     w2/w1/w3 = 1080 -> 1280 (1920x1280 3:2)
  */
 void z52_og_size_6k_tail(uint64_t *regs) {
     volatile z52_nraw_opengate_state_t *st = z52_nraw_og_state();
@@ -236,6 +242,10 @@ void z52_og_size_6k_tail(uint64_t *regs) {
     regs[20] = 4040ULL; /* w20: readout rows 3432 -> 4040 */
     regs[14] = 4ULL;    /* w14: 6K top offset  14 -> 4 */
     regs[16] = 4032ULL; /* w16: 6K active rows 3402 -> 4032 */
+    regs[2]  = 2560ULL; /* w2:  3:2 output height 2160 -> 2560 (3840x2560) */
+    uint64_t mid_h = ((uint32_t)regs[17] == 5760u) ? 3840ULL : 3598ULL;
+    regs[1]  = mid_h;   /* w1:  3:2 intermediate height 3240 -> 3840 */
+    regs[3]  = mid_h;   /* w3:  3:2 stage-2 input height 3240 -> 3840 */
     st->size_fixes++;
     st->hook_hits++;
 }
@@ -248,6 +258,9 @@ void z52_og_size_4k_tail(uint64_t *regs) {
     regs[23] = 4040ULL; /* w23: sensor raw rows 3432 -> 4040 */
     regs[20] = 2692ULL; /* w20: 4K reduced rows 2288 -> 2692 */
     regs[16] = 2688ULL; /* w16: 4K active rows  2268 -> 2688 */
+    regs[2]  = 1280ULL; /* w2:  3:2 output height 1080 -> 1280 (1920x1280) */
+    regs[1]  = 1280ULL; /* w1:  3:2 intermediate height 1080 -> 1280 */
+    regs[3]  = 1280ULL; /* w3:  3:2 stage-2 input height 1080 -> 1280 */
     st->size_fixes++;
     st->hook_hits++;
 }

@@ -662,7 +662,9 @@ void z52_og_view_mask_before(uint64_t *regs) {
 
 void z52_og_window_before(uint64_t *regs) {
     volatile z52_nraw_opengate_state_t *st = z52_nraw_og_state();
-    if (st->magic != Z52_NRAW_OG_MAGIC || (uint32_t)regs[0] != 0u ||
+    /* Cover main display outputs: 0=LCD (1024x682), 1=EVF std (1280x852), 2=EVF small (1024x682).
+     * Leave external HDMI outputs (4..8) untouched. */
+    if (st->magic != Z52_NRAW_OG_MAGIC || (uint32_t)regs[0] > 2u ||
         (uint32_t)regs[1] != 1u) return;
     uint32_t open = og_in_movie_nraw(st) && z52_feature_enabled(Z52_FEAT_OPENGATE_NRAW) &&
                     og_monitor_open(st);

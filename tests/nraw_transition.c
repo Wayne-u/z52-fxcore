@@ -108,15 +108,18 @@ void fw_fsfr_ok(void *nav) {
     wr32(FW_UI_SW1_VA, 0);
     z52_og_view_mask_before(mask);
     assert(mask[8] == 123 && mask[24] == (open != st->window_og ? 0x19 : 0x11));
-    uint64_t view[8] = {0,1};
-    z52_og_window_before(view);
-    assert(view[1] == (expected != 1 && expected != 3));
+    for (unsigned dev = 0; dev <= 2; ++dev) {
+        uint64_t view[8] = {dev, 1};
+        z52_og_window_before(view);
+        assert(view[1] == (expected != 1 && expected != 3));
+    }
     mask[24] = 0;
     z52_og_view_mask_before(mask);
     assert(mask[24] == 0);
-    view[0] = view[1] = 1;
-    z52_og_window_before(view);
-    assert(view[1] == 1);
+    /* External HDMI output (dev 4..8) must remain untouched. */
+    uint64_t ext_view[8] = {6, 1};
+    z52_og_window_before(ext_view);
+    assert(ext_view[1] == 1);
     wr32(old_ctx + 0x37c, old_size);
     wr32(new_ctx + 0x37c, size);
     assert(compare(1) == 1);
@@ -301,6 +304,47 @@ static void check_settings(void) {
     assert(saves == initial + 1);
 }
 
+static void check_size_tails(void) {
+    volatile z52_nraw_opengate_state_t *st = z52_nraw_og_state();
+    wr32(FW_OG_SHOOT_MODE_VA, 1);
+    wr32(FW_OG_VIDEO_FILE_TYPE_VA, Z52_VIDEO_FILE_TYPE_NRAW);
+
+    /* 6K OpenGate: 3840x2560 output, 5760x3840 intermediate (zero 16:9 Y-offset in 0x4102F86C). */
+    st->applied_format = Z52_NRAW_FMT_6K_3_2_OG;
+    uint64_t r6[29] = {0};
+    r6[1] = 3240; r6[2] = 2160; r6[3] = 3240; r6[14] = 14; r6[16] = 3402; r6[17] = 5760; r6[20] = 3432;
+    z52_og_size_6k_tail(r6);
+    assert(r6[20] == 4040 && r6[14] == 4 && r6[16] == 4032);
+    assert(r6[2] == 2560 && r6[1] == 3840 && r6[3] == 3840);
+    assert((3840u * 2u) / 3u == r6[2]);
+
+    /* 6K OpenGate with e-VR intermediate width (4640 -> 3598). */
+    r6[1] = 3034; r6[2] = 2160; r6[3] = 3034; r6[17] = 4640;
+    z52_og_size_6k_tail(r6);
+    assert(r6[2] == 2560 && r6[1] == 3598 && r6[3] == 3598);
+
+    /* 6K 16:9 must leave all registers untouched. */
+    st->applied_format = Z52_NRAW_FMT_6K_16_9;
+    r6[1] = 3240; r6[2] = 2160; r6[3] = 3240; r6[14] = 14; r6[16] = 3402; r6[17] = 5760; r6[20] = 3432;
+    z52_og_size_6k_tail(r6);
+    assert(r6[20] == 3432 && r6[14] == 14 && r6[16] == 3402 && r6[2] == 2160 && r6[1] == 3240 && r6[3] == 3240);
+
+    /* 4K OpenGate: 1920x1280 output/intermediate (zero 16:9 Y-offset in 0x4102F86C). */
+    st->applied_format = Z52_NRAW_FMT_4K_3_2_OG;
+    uint64_t r4[29] = {0};
+    r4[1] = 1080; r4[2] = 1080; r4[3] = 1080; r4[16] = 2268; r4[20] = 2288; r4[23] = 3432;
+    z52_og_size_4k_tail(r4);
+    assert(r4[23] == 4040 && r4[20] == 2692 && r4[16] == 2688);
+    assert(r4[2] == 1280 && r4[1] == 1280 && r4[3] == 1280);
+    assert((1920u * 2u) / 3u == r4[2]);
+
+    /* 4K 16:9 must leave all registers untouched. */
+    st->applied_format = Z52_NRAW_FMT_4K_16_9;
+    r4[1] = 1080; r4[2] = 1080; r4[3] = 1080; r4[16] = 2268; r4[20] = 2288; r4[23] = 3432;
+    z52_og_size_4k_tail(r4);
+    assert(r4[23] == 3432 && r4[20] == 2288 && r4[16] == 2268 && r4[2] == 1080 && r4[1] == 1080 && r4[3] == 1080);
+}
+
 int main(void) {
     void *base = (void *)(uintptr_t)FW_MMU_SYS_PA_BASE;
     assert(mmap(base, 0x20000000, PROT_READ | PROT_WRITE,
@@ -389,5 +433,6 @@ int main(void) {
     wr32(FW_OG_SHOOT_MODE_VA, 0);
     z52_nraw_opengate_tick();
     assert(z52_nraw_og_state()->applied_format == 0);
+    check_size_tails();
     check_settings();
 }
