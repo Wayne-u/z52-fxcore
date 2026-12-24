@@ -57,7 +57,7 @@ static inline int z52_imb_borrow(
         return -3;
     }
     const uint64_t *rec = *(const uint64_t *const *)((const uint8_t *)d + 8u);
-    if (!rec || (uint32_t)rec[1] < bytes) {
+    if (!rec || rec[0] == 0ULL || (uint32_t)rec[1] < bytes) {
         fw_imb_free(d);
         return -4;
     }

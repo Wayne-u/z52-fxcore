@@ -117,7 +117,7 @@ void z52_osd_badge_sync(
     volatile z52_osd_badge_state_t *state,
     const z52_osd_badge_spec_t     *spec,
     const z52_osd_badge_draw_t     *draw) {
-    if (!state || !spec || !draw || spec->slot >= Z52_OSD_BADGE_SLOT_COUNT) {
+    if (!state || !spec || !draw || (uint32_t)spec->slot >= Z52_OSD_BADGE_SLOT_COUNT) {
         return;
     }
     /* Non-blocking exclusion: never stall the LiveView display task waiting for a tick. */

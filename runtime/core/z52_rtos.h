@@ -217,7 +217,7 @@ typedef struct z52_rtos_sem {
 } z52_rtos_sem_t;
 
 static inline void z52_rtos_sem_post(z52_rtos_sem_t *s) {
-    __atomic_fetch_add(&s->count, 1u, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&s->count, 1u, __ATOMIC_SEQ_CST);
     int32_t w = __atomic_load_n(&s->waiter_tid, __ATOMIC_ACQUIRE);
     if (w > 0) (void)z52_rtos_signal(w);
 }
@@ -261,7 +261,7 @@ typedef struct z52_rtos_event {
 } z52_rtos_event_t;
 
 static inline void z52_rtos_event_set_bits(z52_rtos_event_t *e, uint32_t mask) {
-    __atomic_fetch_or(&e->bits, mask, __ATOMIC_RELEASE);
+    __atomic_fetch_or(&e->bits, mask, __ATOMIC_SEQ_CST);
     int32_t w = __atomic_load_n(&e->waiter_tid, __ATOMIC_ACQUIRE);
     if (w > 0) (void)z52_rtos_signal(w);
 }
