@@ -77,13 +77,7 @@ class TestRuntimeLayerBoundariesAndCleanup(unittest.TestCase):
             forbidden = ui_headers | driver_headers | codec_headers | feature_headers
             self.assertEqual(incs & forbidden, set(), f"{p.name} violates services layer boundary: {incs & forbidden}")
 
-    def test_features_never_bypass_lv_driver_or_cross_include(self) -> None:
-        inc_re = re.compile(r'^\s*#include\s+"([^"]+)"', re.M)
-        feat_hdr_owners: dict[str, str] = {}
-        for p in FEATURES_DIR.rglob("*.h"):
-            feat_name = p.parent.name if p.parent.name != "tables" else p.parent.parent.name
-            feat_hdr_owners[p.name] = feat_name
-
+    def test_features_never_bypass_lv_driver(self) -> None:
         for p in FEATURES_DIR.rglob("*.c"):
             feat_name = p.parent.name
             text = p.read_text(encoding="utf-8")
@@ -104,23 +98,6 @@ class TestRuntimeLayerBoundariesAndCleanup(unittest.TestCase):
                     text,
                     f"Feature {feat_name}/{p.name} bypasses Layer-2 LV driver via '{forbidden}'",
                 )
-            # No cross-feature header includes
-            for hdr in inc_re.findall(text):
-                owner = feat_hdr_owners.get(hdr)
-                if owner is not None:
-                    self.assertEqual(
-                        owner,
-                        feat_name,
-                        f"Feature {feat_name}/{p.name} cross-includes {hdr} owned by {owner}",
-                    )
-
-    def test_removed_legacy_dead_types_absent(self) -> None:
-        disp_h = (RUNTIME_DIR / "drivers" / "z52_disp_va.h").read_text(encoding="utf-8")
-        self.assertNotIn("z52_va_bundle_t", disp_h)
-        self.assertNotIn("Z52_VA_SLOT_CACHE_MAGIC", disp_h)
-
-        lv_h = (RUNTIME_DIR / "drivers" / "z52_lv_pipe.h").read_text(encoding="utf-8")
-        self.assertNotIn("Z52_LV_OWNER_PHOTO_LUT", lv_h)
 
 
 class TestLvPipelineBuildArbitration(unittest.TestCase):

@@ -17,7 +17,7 @@
 | `log_lut` | 16 槽视频监看 LUT（`01: Rec.709` 硬件 DISP；`02..16` 机内 `.cube` 烘焙 `.ZVL` v3 17³ NEON 3D LUT，仅 Log 生效） | 通过 | — | 通过（H.265/N-RAW/回放/SDR 跳过） | [ISP](reference/ISP_COLOR.md#视频监看) |
 | `photo_lut` | 16 槽照片 2A LUT（机内 `.cube` 拟合 4 档 `.ZPL`，原生 Neutral Stage-0 注入 + HUD `[PC] LUT`） | 通过 | 通过 | 通过 | [ISP](reference/ISP_COLOR.md#照片预览) |
 | `photo_fx` | 白/黑柔光与 Fuji 400 / HP5 颗粒（实时取景 + 单拍 JPEG，HSFC+ C15/C30 自动旁路） | 通过 | 通过 | 通过（含 C15/C30 旁路） | [ISP](reference/ISP_COLOR.md#伪色与-jpeg) |
-| `live_photo` | 连续实况照片（EXPEED 7 Wave5 1280×852 @ 20 Mbps 硬件 HEVC 滚环 + WB 乒乓无撕裂快照 + 2×2 双线性缩放 + Apple `.JPG+.MOV` / Android 单文件 Motion Photo / 双格式） | 通过 | — | 通过（`debug` 实机双格式出片、无撕裂与 OPPO 实况播放已验；iPhone 导入与模式切换抢占待日常确认） | [架构](ARCHITECTURE.md#模块入口) |
+| `live_photo` | 连续实况照片（EXPEED 7 Wave5 1280×852 @ 20 Mbps 硬件 HEVC 滚环 + WB 乒乓无撕裂快照 + NEON 可分离双线性缩放 + Apple `.JPG+.MOV` / Android 单文件 Motion Photo / 双格式 + DCF `file_id` 精确路径、单飞连拍合并与取景 `LIVE` OSD 徽标） | 通过 | — | 通过（`debug` 实机双格式出片、无撕裂、OPPO 实况播放、图片播放压测、精确 `file_id` 匹配、`LIVE` 三缓冲徽标与 NEON 提速后 `min_dt=29.6 ms`/82 帧/10.7 Mbps 实拍已验；连拍合并 / RAW-only 超时与 iPhone 导入待日常确认） | [架构](ARCHITECTURE.md#模块入口) |
 | `false_color` | ARRI IRE / SmallHD IRE 实时取景伪色（60 FPS） | 通过 | 通过 | 通过 | [ISP](reference/ISP_COLOR.md#伪色与-jpeg) |
 | `shutter_sound` | 16 槽电子快门音（3 内置 + 机内 `.wav` 转 `.ZSM`，静音模式自动旁路） | 通过 | — | 通过（含 500 ms 机内 WAV 导入与静音旁路） | [PITFALLS](PITFALLS.md#p-aud-01-电子快门无声) |
 | `nraw_opengate` | FX 4K/6K 16:9 与 3:2 OpenGate N-RAW、4 档码率、兼容保存与 MP4 代理 SAR | 通过 | 通过 | 通过 | [传感器](reference/SENSOR_VIDEO.md) |

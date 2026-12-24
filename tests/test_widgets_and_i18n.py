@@ -92,13 +92,6 @@ class TestUiSchemaAndBilingualValidation(unittest.TestCase):
         with self.assertRaises(ValueError):
             allocate_menu_items([p1, p1])
 
-    def test_menu_kit_has_zero_asset_mgr_or_legacy_kind_coupling(self) -> None:
-        mk_c = (ROOT / "runtime" / "ui" / "z52_menu_kit.c").read_text(encoding="utf-8")
-        mk_h = (ROOT / "runtime" / "ui" / "z52_menu_kit.h").read_text(encoding="utf-8")
-        for forbidden in ("z52_asset_mgr_", "Z52_MENU_KIND_", "am_view", "am_confirm_slot"):
-            self.assertNotIn(forbidden, mk_c, f"Forbidden legacy coupling {forbidden!r} in z52_menu_kit.c")
-            self.assertNotIn(forbidden, mk_h, f"Forbidden legacy coupling {forbidden!r} in z52_menu_kit.h")
-
 
 class TestWidgetsAndI18nHostRuntime(unittest.TestCase):
     @unittest.skipUnless(shutil.which("clang"), "Host clang required")

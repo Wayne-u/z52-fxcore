@@ -6,7 +6,20 @@
 static void m_copy(void *dst, const void *src, uint32_t n) {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
-    while (n--) *d++ = *s++;
+    uint32_t i = 0u;
+    if ((((uintptr_t)d | (uintptr_t)s) & 7u) == 0u) {
+        uint64_t *d64 = (uint64_t *)(void *)d;
+        const uint64_t *s64 = (const uint64_t *)(const void *)s;
+        uint32_t n64 = n >> 3;
+        uint32_t k = 0u;
+        for (; k + 4u <= n64; k += 4u) {
+            uint64_t a = s64[k], b = s64[k + 1u], c = s64[k + 2u], e = s64[k + 3u];
+            d64[k] = a; d64[k + 1u] = b; d64[k + 2u] = c; d64[k + 3u] = e;
+        }
+        for (; k < n64; k++) d64[k] = s64[k];
+        i = n64 << 3;
+    }
+    for (; i < n; i++) d[i] = s[i];
 }
 
 static void m_zero(void *dst, uint32_t n) {
@@ -680,7 +693,7 @@ int z52_live_mux_apple_jpeg_copy(const z52_live_io_ops_t *io,
     while (ok) {
         if (io->cancelled && io->cancelled(io->ctx)) { ok = 0; break; }
         got = 0u;
-        if (io->read(io->ctx, sfd, io_buf, Z52_LIVE_MUX_IO_BUF_MIN, &got) != 0) { ok = 0; break; }
+        if (io->read(io->ctx, sfd, io_buf, io_bytes, &got) != 0) { ok = 0; break; }
         if (got == 0u) break;
         put = 0u;
         if (io->write(io->ctx, dfd, io_buf, got, &put) != 0 || put != got) { ok = 0; break; }
@@ -805,9 +818,11 @@ int z52_live_mux_android_jpeg(const z52_live_io_ops_t *io,
                              samps, Z52_LIVE_MUX_MAX_FRAMES);
     if (prc != 0) return prc;
 
-    /* Reserve 32 KiB write buffer and give the rest (up to 224 KiB) to the JPEG header read window
-     * so full Z5 II headers (64 KiB APP1 EXIF + 33 KiB XMP + 4 KiB MPF -> SOS ~102 KiB) fit. */
-    uint32_t wcap = (io_bytes > 65536u) ? 32768u : (io_bytes >> 1);
+    /* Use balanced 50/50 read+write chunks (e.g. 1 MiB + 1 MiB) when io_bytes >= 512 KiB
+     * to minimize FAT32/SD small-block overhead while still keeping >= 256 KiB header window. */
+    uint32_t wcap = (io_bytes >= 524288u) ? (io_bytes >> 1)
+                  : (io_bytes > 65536u)   ? 32768u
+                  : (io_bytes >> 1);
     uint32_t rcap = io_bytes - wcap;
     uint8_t *rbuf = io_buf;
     uint8_t *wbuf = io_buf + rcap;

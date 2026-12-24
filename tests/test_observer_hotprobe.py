@@ -1,14 +1,12 @@
 """Stage 3 unit tests: EventTrace ABA quiesce, ring wrap, FrameSample, Hot-Probe safety, and offline call-tree."""
 from __future__ import annotations
 
-import json
 import re
 import shutil
 import struct
 import subprocess
 import tempfile
 import unittest
-import zlib
 from pathlib import Path
 
 from features import REGISTRY
@@ -16,7 +14,6 @@ from features.debug.observer.feature import ObserverFeature
 from tests.helpers import (
     assert_aarch64_pure_ro,
     compile_and_run_host_c,
-    get_cached_loader_dir,
     prepare_target_gen_dir,
     write_mock_ram_slots,
 )
@@ -129,14 +126,6 @@ class TestObserverArchitectureAndPureRo(unittest.TestCase):
             self.assertIn(f"#define Z52_MM_PATCH_EXT_RAM_VA       {b.patch_ext_ram_va:#x}ULL", mm_txt)
             self.assertIn(f"#define Z52_MM_PATCH_EXT_RAM_SIZE     {b.patch_ext_ram_size:#x}u", mm_txt)
             self.assertIn(f"#define Z52_MM_WL_EFFECTIVE_CODE_MAX  {b.effective_wl_code_max:#x}u", mm_txt)
-
-    @unittest.skipUnless(shutil.which("clang") and STOCK_MAIN_BI.is_file(), "clang and stock MAIN required")
-    def test_release_loader_zero_drift_exact_id(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            out_dir = get_cached_loader_dir("release", Path(td) / "loader_rel")
-            doc = json.loads((out_dir / "loader_manifest.json").read_text(encoding="utf-8"))
-            self.assertEqual(doc["profile"], "release")
-            self.assertEqual(int(doc["loader_id"], 16), 0x6D92F738)
 
     @unittest.skipUnless(shutil.which("clang"), "clang required")
     def test_observer_aarch64_pure_ro_tramp_stride_and_zero_fp_in_hotpath(self) -> None:

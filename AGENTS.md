@@ -56,12 +56,12 @@
 | 改动 | 必跑验证 |
 | --- | --- |
 | 仅文档 | `python3 tools/check_docs.py` |
-| 功能、公共层、目录结构、构建器或 `.fxpatch` | 补宿主单测，`PYTHONDONTWRITEBYTECODE=1 python3 tools/selftest.py`，核对单功能与 `full`、Pure-RO、分层审计、配对与 `.fxpatch` 往返/零密钥泄漏；涉机身行为补无头 QEMU |
+| 功能、公共层、目录结构、构建器或 `.fxpatch` | 按需补高信噪比宿主单测，`PYTHONDONTWRITEBYTECODE=1 python3 tools/selftest.py`，核对单功能与 `full`、Pure-RO、分层审计、配对与 `.fxpatch` 往返/零密钥泄漏；涉机身行为补无头 QEMU |
 | Loader / 跳板 / 常驻路径搬迁 / 激活流程 | 补原值、寄存器、阶段、失败与回退用例（无卡/缺文件/短名/`WL.SKIP`/坏 CRC/错 ABI·ID/冷启/暖唤醒），核对 `release` 常驻二进制与 `loader_id` 逐字节零漂移 |
 | `debug` 档 PTP / 异常兜底 / 观测器 | 宿主协议与 `release` 零漂移回归；无头 QEMU 经 USB/IP 端到端验门控、读写解锁、断线撤销、异常恢复与热探针还原；关键节点实机验 USB 连通、硬件熔丝、`gdb-stub`/断点/热探针断开自动归零与末态洁净 |
 | 菜单、设置、RAM 布局重塑或帧管线 | 验输入、返回、双语、持久化失败、模式切换与旁路；关键节点实机验触控、物理卡双副本与重启/暖唤醒、成片、帧序、带宽与散热 |
 
 - **独立对抗评审门禁**：架构重构、目录调整或大文件拆薄收口时，须以独立挑刺视角出具 4 项实证：① 重构前后体量对比（总行数、最大单文件行数、无新增空壳转发文件）；② 已删旧接口/废弃字段全仓零残留检索；③ Pure-RO（`data=0 B, bss=0 B`）、`assert_resident_symbols_clean` 与常驻 SHA-256/`loader_id` 零漂移比对；④ 无借全局块伪解耦或目标硬编码泄漏。
 - **关键节点实机门禁（人工闭环）**：纯路径搬迁、文件拆分或宿主侧重构若板上产物二进制逐字节未变，免除实机验证；仅在跨越 QEMU 仿真盲区的关键里程碑暂停推进，输出极简《实机快验交接单》：① 待测产物路径（保留 `.DO_NOT_FLASH`）与配套 manifest；② 常驻是否零漂移（明确免重刷 `.bi`）；③ 优先使用 `tools/z52_ptp.py` `push-patch` 推送（提醒**推完关机等 5～10 秒彻底断开 → 开机进入 LiveView 等 2～3 秒**，免拔线）及拷卡备选；④ 3～5 项真机盲区核验步骤与 `WL.SKIP` 回退方式。
-- **测试底座与 QEMU 纪律**：宿主 C 单测统一复用 `tests/helpers.py::compile_and_run_host_c`（禁止手写裸 `clang` 或 mock `z52_ram_slots.h`）；QEMU QMP/GDB/QSD2 与 `QemuSession` 统一归口 `tools/qemu_harness.py`。按真实行为保留高信噪比回归测试，禁止删有效断言、吞错或伪造结果；QEMU 操作遵循[测试指南](docs/TESTING.md#按状态导航和截图)（单连接 + 同版 manifest、GDB 写后即 `cont`、核对状态后再操作、超时先查诊断不盲发）。
+- **测试底座与 QEMU 纪律**：宿主 C 单测统一复用 `tests/helpers.py::compile_and_run_host_c`（禁止手写裸 `clang` 或 mock `z52_ram_slots.h`）；QEMU QMP/GDB/QSD2 与 `QemuSession` 统一归口 `tools/qemu_harness.py`。按真实行为保留高信噪比回归测试（宿主单测只测纯算法、容器/编解码、安全红线、ROM 字节/元数据契约与 Pure-RO；禁写重构墓碑 grep、禁堆砌空壳桩强行在 x86 跑强硬件/RTOS 业务 `.c`、禁多文件重复硬编码同一基线如 `loader_id`），禁止删有效断言、吞错或伪造结果；QEMU 操作遵循[测试指南](docs/TESTING.md#按状态导航和截图)（单连接 + 同版 manifest、GDB 写后即 `cont`、核对状态后再操作、超时先查诊断不盲发）。
 - **交付口径与文档同步**：**分开报告宿主、QEMU、实机结果**（QEMU 桩不代表真实落盘、成片或性能；未实机确认项诚实标注“宿主/QEMU 已验，待实机确认”），写明未验项、产物清单、是否需重刷及回退方式，并按[文档归属规则](docs/README.md#信息写在哪里)同步删旧更新受影响文档并通过 `python3 tools/check_docs.py`。

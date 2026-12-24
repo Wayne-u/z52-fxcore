@@ -408,6 +408,15 @@ int main(void) {
     assert(z52_setting_get_nraw_opengate_format() == 3u);
     assert(z52_setting_get_nraw_opengate_restore_tag() == 0x1Bu);
     assert((g_w2 & 0xFFu) == 0x7Eu);
+
+    /* 7. Word 4 multi-field isolation (photo_lut + log_lut + live_photo) & stock low byte */
+    assert(z52_setting_set_photo_lut_slot(5u) == 1);
+    assert(z52_setting_set_log_lut_slot(16u) == 1);
+    assert(z52_setting_set_live_photo_mode(3u) == 1);
+    assert(z52_setting_get_photo_lut_slot() == 5u);
+    assert(z52_setting_get_log_lut_slot() == 16u);
+    assert(z52_setting_get_live_photo_mode() == 3u);
+    assert((g_w4 & 0xFFu) == 0x33u);
     return 0;
 }
 """,

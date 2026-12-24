@@ -40,6 +40,7 @@ class LivePhotoFeature(Feature):
     required_capabilities = ("native_menu", "c120_lv_pipe", "c120_still_precap")
     requires = ("gate",)
     c_sources = (
+        ROOT / "runtime" / "drivers" / "z52_osd.c",
         ROOT / "runtime" / "drivers" / "z52_wave5.c",
         ROOT / "runtime" / "codecs" / "z52_live_mux.c",
         FEAT_DIR / "live_photo.c",

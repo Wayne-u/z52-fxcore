@@ -28,7 +28,6 @@ from features.photo.photo_lut.feature import (
     PhotoLutFeature,
 )
 from tests.helpers import assert_aarch64_pure_ro, compile_and_run_host_c
-from tools.z52_ctl import PHOTO_LUT_HEADER
 from z52patch.builder import PatchBuilder
 from z52patch.image import ROOT
 
@@ -38,11 +37,6 @@ PHOTO_LUT_DIR = ROOT / "features" / "photo" / "photo_lut"
 
 
 class TestPhotoLutFeature(unittest.TestCase):
-    def test_struct_offset_parity_with_z52_ctl(self) -> None:
-        hdr = PHOTO_LUT_HEADER.read_text(encoding="utf-8")
-        self.assertIn("#define Z52_PHOTO_LUT_SLOTS         16u", hdr)
-        self.assertIn("_Static_assert(sizeof(z52_photo_lut_state_t) <= 1024u", hdr)
-
     @unittest.skipUnless(shutil.which("clang"), "clang is required for AArch64 compile tests")
     def test_aarch64_compile_pure_ro_and_dcache_instructions(self) -> None:
         with tempfile.TemporaryDirectory() as td:

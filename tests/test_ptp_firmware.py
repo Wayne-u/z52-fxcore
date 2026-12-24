@@ -77,8 +77,10 @@ class TestPtpDebugArchitectureAndReleaseZeroDrift(unittest.TestCase):
             for s in doc["slots"]:
                 self.assertLess(s["id"], 64)
                 self.assertNotIn("ptp", s["name"])
+                self.assertNotIn("obs", s["name"])
             for sym in doc["symbols"]:
                 self.assertNotIn("ptp", sym)
+                self.assertNotIn("obs", sym)
 
     @unittest.skipUnless(shutil.which("clang"), "clang required")
     def test_ptp_debug_c_is_aarch64_pure_ro_zero_libc(self) -> None:

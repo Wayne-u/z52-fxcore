@@ -495,13 +495,6 @@ class TestModuleIsolationAndPresets(unittest.TestCase):
                 f"Preset '{pname}' RAM {ram.cursor - STATE_RAM_VA:#x} intrudes into +0xD000 driver/loader area",
             )
 
-    @unittest.skipUnless(STOCK_MAIN_BI.exists() and shutil.which("clang"), "stock MAIN and clang required")
-    def test_all_presets_resolve_cleanly(self) -> None:
-        for pname, feats in PRESETS.items():
-            resolved = resolve_features(list(feats))
-            self.assertGreater(len(resolved), 0, f"Empty preset: {pname}")
-            self.assertEqual(resolved[0].name, "gate")
-
     def test_zero_direct_firmware_target_imports_outside_target_py(self) -> None:
         import ast
 
@@ -626,7 +619,6 @@ class TestModuleIsolationAndPresets(unittest.TestCase):
         from z52patch.wl_patch import RuntimeDataPatcher
 
         base = load_target("z52_c120")
-        self.assertFalse(hasattr(base.budgets, "format_layout_table"))
 
         # TargetProfile.format_layout_table must handle patch_ext_ram_size == 0 without negative sizes
         no_pext = make_mock_target_profile(

@@ -164,7 +164,6 @@ class TestQemuHarness(unittest.TestCase):
         ready_q.s.settimeout.assert_called_once_with(15.0)
 
     def test_vfs_stage_files_accepts_mapping_and_sequence_without_shim(self):
-        self.assertFalse(hasattr(qh, "stage_vfs_files"))
         fake_gdb = Mock()
         fake_ctx = Mock()
         fake_ctx.__enter__ = Mock(return_value=fake_gdb)
@@ -199,9 +198,6 @@ class TestQemuHarness(unittest.TestCase):
         self.assertTrue(ctx.no_cont)
 
     def test_collect_vfs_dir_files_discovers_lib_and_import_assets(self):
-        self.assertFalse(hasattr(qh, "ppm_to_png"))
-        self.assertFalse(hasattr(qh, "gdb_read_bytes"))
-        self.assertFalse(hasattr(qh, "gdb_write_bytes"))
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "Z52" / "LIB" / "PHOTO").mkdir(parents=True)

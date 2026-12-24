@@ -1,6 +1,9 @@
 #include "z52_wave5.h"
 #include "fw_api.h"
 #include "z52_mem.h"
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #define W5_RD32(va) (*(volatile uint32_t *)(uintptr_t)(va))
 #define W5_RD64(va) (*(volatile uint64_t *)(uintptr_t)(va))
@@ -298,6 +301,92 @@ static void w5_copy_row_fast(uint8_t *dst, const uint8_t *src, uint32_t len) {
     for (; i < len; i++) dst[i] = src[i];
 }
 
+static void w5_interp_row_vert(uint8_t *dst, const uint8_t *r0, const uint8_t *r1,
+                               uint32_t len, uint32_t wy) {
+    if (wy == 0u || r0 == r1) {
+        w5_copy_row_fast(dst, r0, len);
+        return;
+    }
+    uint32_t iwy = 256u - wy;
+    uint32_t x = 0u;
+#if defined(__aarch64__)
+    uint8x8_t v_iwy = vdup_n_u8((uint8_t)iwy);
+    uint8x8_t v_wy  = vdup_n_u8((uint8_t)wy);
+    for (; x + 16u <= len; x += 16u) {
+        uint8x16_t a = vld1q_u8(r0 + x);
+        uint8x16_t b = vld1q_u8(r1 + x);
+        uint16x8_t lo = vmlal_u8(vmull_u8(vget_low_u8(a), v_iwy), vget_low_u8(b), v_wy);
+        uint16x8_t hi = vmlal_u8(vmull_u8(vget_high_u8(a), v_iwy), vget_high_u8(b), v_wy);
+        vst1q_u8(dst + x, vcombine_u8(vrshrn_n_u16(lo, 8), vrshrn_n_u16(hi, 8)));
+    }
+#endif
+    for (; x < len; x++) {
+        dst[x] = (uint8_t)(((uint32_t)r0[x] * iwy + (uint32_t)r1[x] * wy + 128u) >> 8);
+    }
+}
+
+#if defined(__aarch64__)
+/* Exact 4->5 bilinear horizontal upscale for 1024 -> 1280 Y (15 px per NEON iteration). */
+static void w5_scale_horiz_y_1024_to_1280_neon(uint8_t *drow, const uint8_t *vrow) {
+    static const uint8_t k_idx_l[16] = { 0,0,1,2,3, 4,4,5,6,7, 8,8,9,10,11, 12 };
+    static const uint8_t k_idx_r[16] = { 0,1,2,3,4, 4,5,6,7,8, 8,9,10,11,12, 12 };
+    static const uint8_t k_wl[16]    = { 128,51,102,154,205, 128,51,102,154,205, 128,51,102,154,205, 128 };
+    static const uint8_t k_wr[16]    = { 128,205,154,102,51, 128,205,154,102,51, 128,205,154,102,51, 128 };
+    uint8x16_t idx_l = vld1q_u8(k_idx_l);
+    uint8x16_t idx_r = vld1q_u8(k_idx_r);
+    uint8x8_t wl_lo  = vld1_u8(k_wl);
+    uint8x8_t wl_hi  = vld1_u8(k_wl + 8);
+    uint8x8_t wr_lo  = vld1_u8(k_wr);
+    uint8x8_t wr_hi  = vld1_u8(k_wr + 8);
+    uint32_t sx = 0u, dx = 0u;
+    for (; dx + 16u <= 1280u; dx += 15u, sx += 12u) {
+        uint8x16_t src = vld1q_u8(vrow + sx);
+        uint8x16_t a   = vqtbl1q_u8(src, idx_l);
+        uint8x16_t b   = vqtbl1q_u8(src, idx_r);
+        uint16x8_t lo  = vmlal_u8(vmull_u8(vget_low_u8(a), wl_lo), vget_low_u8(b), wr_lo);
+        uint16x8_t hi  = vmlal_u8(vmull_u8(vget_high_u8(a), wl_hi), vget_high_u8(b), wr_hi);
+        vst1q_u8(drow + dx, vcombine_u8(vrshrn_n_u16(lo, 8), vrshrn_n_u16(hi, 8)));
+    }
+    /* Tail 5 pixels (dx=1275..1279, sx=1020..1023; vrow[1024] == vrow[1023]) */
+    drow[1275] = vrow[1020];
+    drow[1276] = (uint8_t)(((uint32_t)vrow[1020] * 51u  + (uint32_t)vrow[1021] * 205u + 128u) >> 8);
+    drow[1277] = (uint8_t)(((uint32_t)vrow[1021] * 102u + (uint32_t)vrow[1022] * 154u + 128u) >> 8);
+    drow[1278] = (uint8_t)(((uint32_t)vrow[1022] * 154u + (uint32_t)vrow[1023] * 102u + 128u) >> 8);
+    drow[1279] = (uint8_t)(((uint32_t)vrow[1023] * 205u + (uint32_t)vrow[1024] * 51u  + 128u) >> 8);
+}
+
+/* Exact 4->5 bilinear horizontal upscale for 512 -> 640 interleaved UV pairs (1024 -> 1280 B). */
+static void w5_scale_horiz_uv_1024_to_1280_neon(uint8_t *drow, const uint8_t *vrow) {
+    static const uint8_t k_idx_l[16] = { 0,1, 0,1, 2,3, 4,5, 6,7,  8,9, 8,9, 10,11 };
+    static const uint8_t k_idx_r[16] = { 0,1, 2,3, 4,5, 6,7, 8,9,  8,9, 10,11, 12,13 };
+    static const uint8_t k_wl[16]    = { 128,128, 51,51, 102,102, 154,154, 205,205, 128,128, 51,51, 102,102 };
+    static const uint8_t k_wr[16]    = { 128,128, 205,205, 154,154, 102,102, 51,51, 128,128, 205,205, 154,154 };
+    uint8x16_t idx_l = vld1q_u8(k_idx_l);
+    uint8x16_t idx_r = vld1q_u8(k_idx_r);
+    uint8x8_t wl_lo  = vld1_u8(k_wl);
+    uint8x8_t wl_hi  = vld1_u8(k_wl + 8);
+    uint8x8_t wr_lo  = vld1_u8(k_wr);
+    uint8x8_t wr_hi  = vld1_u8(k_wr + 8);
+    uint32_t sx = 0u, dx = 0u;
+    for (; dx + 16u <= 1280u; dx += 10u, sx += 8u) {
+        uint8x16_t src = vld1q_u8(vrow + sx);
+        uint8x16_t a   = vqtbl1q_u8(src, idx_l);
+        uint8x16_t b   = vqtbl1q_u8(src, idx_r);
+        uint16x8_t lo  = vmlal_u8(vmull_u8(vget_low_u8(a), wl_lo), vget_low_u8(b), wr_lo);
+        uint16x8_t hi  = vmlal_u8(vmull_u8(vget_high_u8(a), wl_hi), vget_high_u8(b), wr_hi);
+        vst1q_u8(drow + dx, vcombine_u8(vrshrn_n_u16(lo, 8), vrshrn_n_u16(hi, 8)));
+    }
+    /* Tail 5 UV pairs (dx=1270..1279, sx=1016..1023; vrow[1024..1025] == vrow[1022..1023]) */
+    for (uint32_t c = 0u; c < 2u; c++) {
+        drow[1270 + c] = vrow[1016 + c];
+        drow[1272 + c] = (uint8_t)(((uint32_t)vrow[1016 + c] * 51u  + (uint32_t)vrow[1018 + c] * 205u + 128u) >> 8);
+        drow[1274 + c] = (uint8_t)(((uint32_t)vrow[1018 + c] * 102u + (uint32_t)vrow[1020 + c] * 154u + 128u) >> 8);
+        drow[1276 + c] = (uint8_t)(((uint32_t)vrow[1020 + c] * 154u + (uint32_t)vrow[1022 + c] * 102u + 128u) >> 8);
+        drow[1278 + c] = (uint8_t)(((uint32_t)vrow[1022 + c] * 205u + (uint32_t)vrow[1024 + c] * 51u  + 128u) >> 8);
+    }
+}
+#endif
+
 static void w5_scale_nv_to_slot(uint8_t *dst_nv12,
                                 const uint8_t *src_y,
                                 const uint8_t *src_uv,
@@ -311,26 +400,43 @@ static void w5_scale_nv_to_slot(uint8_t *dst_nv12,
     uint32_t step_x = ((src_w - 1u) << 16) / (Z52_W5_WIDTH - 1u);
     uint32_t step_y = ((src_h - 1u) << 16) / (Z52_W5_HEIGHT - 1u);
 
-    /* 2x2 Bilinear luma scaler (src_y is already WB-cached in our exclusive snapshot buffer) */
-    for (uint32_t y = 0u; y < Z52_W5_HEIGHT; y++) {
-        uint32_t fy = y * step_y;
-        uint32_t sy0 = fy >> 16;
-        uint32_t sy1 = (sy0 + 1u < src_h) ? (sy0 + 1u) : (src_h - 1u);
-        uint32_t wy = (fy >> 8) & 0xFFu;
-        uint32_t iwy = 256u - wy;
-        const uint8_t *r0 = src_y + (size_t)sy0 * y_stride;
-        const uint8_t *r1 = src_y + (size_t)sy1 * y_stride;
-        uint8_t *drow = dst_nv12 + (size_t)y * Z52_W5_STRIDE;
-        uint32_t fx = 0u;
-        for (uint32_t x = 0u; x < Z52_W5_WIDTH; x++) {
-            uint32_t sx0 = fx >> 16;
-            uint32_t sx1 = (sx0 + 1u < src_w) ? (sx0 + 1u) : (src_w - 1u);
-            uint32_t wx = (fx >> 8) & 0xFFu;
-            uint32_t iwx = 256u - wx;
-            uint32_t top = (uint32_t)r0[sx0] * iwx + (uint32_t)r0[sx1] * wx;
-            uint32_t bot = (uint32_t)r1[sx0] * iwx + (uint32_t)r1[sx1] * wx;
-            drow[x] = (uint8_t)((top * iwy + bot * wy + 32768u) >> 16);
-            fx += step_x;
+    /* Separable 2-pass bilinear: vertical NEON (16 px) + horizontal NEON/1:1/scalar */
+    uint8_t vrow[2048u + 32u] __attribute__((aligned(16)));
+
+    if (src_w == Z52_W5_WIDTH && src_h == Z52_W5_HEIGHT) {
+        for (uint32_t y = 0u; y < Z52_W5_HEIGHT; y++) {
+            w5_copy_row_fast(dst_nv12 + (size_t)y * Z52_W5_STRIDE, src_y + (size_t)y * y_stride, Z52_W5_WIDTH);
+        }
+    } else {
+        for (uint32_t y = 0u; y < Z52_W5_HEIGHT; y++) {
+            uint32_t fy = y * step_y;
+            uint32_t sy0 = fy >> 16;
+            uint32_t sy1 = (sy0 + 1u < src_h) ? (sy0 + 1u) : (src_h - 1u);
+            uint32_t wy = (fy >> 8) & 0xFFu;
+            const uint8_t *r0 = src_y + (size_t)sy0 * y_stride;
+            const uint8_t *r1 = src_y + (size_t)sy1 * y_stride;
+            uint8_t *drow = dst_nv12 + (size_t)y * Z52_W5_STRIDE;
+            w5_interp_row_vert(vrow, r0, r1, src_w, wy);
+#if defined(__aarch64__)
+            if (src_w == 1024u) {
+                uint8_t last = vrow[1023u];
+                for (uint32_t k = 0u; k < 16u; k++) vrow[1024u + k] = last;
+                w5_scale_horiz_y_1024_to_1280_neon(drow, vrow);
+                continue;
+            }
+#endif
+            if (src_w == Z52_W5_WIDTH) {
+                w5_copy_row_fast(drow, vrow, Z52_W5_WIDTH);
+            } else {
+                uint32_t fx = 0u;
+                for (uint32_t x = 0u; x < Z52_W5_WIDTH; x++) {
+                    uint32_t sx0 = fx >> 16;
+                    uint32_t sx1 = (sx0 + 1u < src_w) ? (sx0 + 1u) : (src_w - 1u);
+                    uint32_t wx = (fx >> 8) & 0xFFu;
+                    drow[x] = (uint8_t)(((uint32_t)vrow[sx0] * (256u - wx) + (uint32_t)vrow[sx1] * wx + 128u) >> 8);
+                    fx += step_x;
+                }
+            }
         }
     }
     const uint8_t *last_y = dst_nv12 + (size_t)(Z52_W5_HEIGHT - 1u) * Z52_W5_STRIDE;
@@ -347,29 +453,43 @@ static void w5_scale_nv_to_slot(uint8_t *dst_nv12,
     uint32_t step_cx = ((uv_src_cw - 1u) << 16) / (dst_cw - 1u);
     uint32_t step_cy = ((uv_src_h - 1u) << 16) / (dst_ch - 1u);
 
-    for (uint32_t cy = 0u; cy < dst_ch; cy++) {
-        uint32_t fy = cy * step_cy;
-        uint32_t sy0 = fy >> 16;
-        uint32_t sy1 = (sy0 + 1u < uv_src_h) ? (sy0 + 1u) : (uv_src_h - 1u);
-        uint32_t wy = (fy >> 8) & 0xFFu;
-        uint32_t iwy = 256u - wy;
-        const uint8_t *r0 = src_uv + (size_t)sy0 * uv_stride;
-        const uint8_t *r1 = src_uv + (size_t)sy1 * uv_stride;
-        uint8_t *drow = dst_uv + (size_t)cy * Z52_W5_STRIDE;
-        uint32_t fx = 0u;
-        for (uint32_t cx = 0u; cx < dst_cw; cx++) {
-            uint32_t sx0 = fx >> 16;
-            uint32_t sx1 = (sx0 + 1u < uv_src_cw) ? (sx0 + 1u) : (uv_src_cw - 1u);
-            uint32_t wx = (fx >> 8) & 0xFFu;
-            uint32_t iwx = 256u - wx;
-            uint32_t o0 = sx0 << 1, o1 = sx1 << 1;
-            uint32_t tu = (uint32_t)r0[o0] * iwx + (uint32_t)r0[o1] * wx;
-            uint32_t bu = (uint32_t)r1[o0] * iwx + (uint32_t)r1[o1] * wx;
-            uint32_t tv = (uint32_t)r0[o0 + 1u] * iwx + (uint32_t)r0[o1 + 1u] * wx;
-            uint32_t bv = (uint32_t)r1[o0 + 1u] * iwx + (uint32_t)r1[o1 + 1u] * wx;
-            drow[cx << 1] = (uint8_t)((tu * iwy + bu * wy + 32768u) >> 16);
-            drow[(cx << 1) + 1u] = (uint8_t)((tv * iwy + bv * wy + 32768u) >> 16);
-            fx += step_cx;
+    if (src_w == Z52_W5_WIDTH && src_h == Z52_W5_HEIGHT && is_nv12) {
+        for (uint32_t cy = 0u; cy < dst_ch; cy++) {
+            w5_copy_row_fast(dst_uv + (size_t)cy * Z52_W5_STRIDE, src_uv + (size_t)cy * uv_stride, Z52_W5_WIDTH);
+        }
+    } else {
+        for (uint32_t cy = 0u; cy < dst_ch; cy++) {
+            uint32_t fy = cy * step_cy;
+            uint32_t sy0 = fy >> 16;
+            uint32_t sy1 = (sy0 + 1u < uv_src_h) ? (sy0 + 1u) : (uv_src_h - 1u);
+            uint32_t wy = (fy >> 8) & 0xFFu;
+            const uint8_t *r0 = src_uv + (size_t)sy0 * uv_stride;
+            const uint8_t *r1 = src_uv + (size_t)sy1 * uv_stride;
+            uint8_t *drow = dst_uv + (size_t)cy * Z52_W5_STRIDE;
+            w5_interp_row_vert(vrow, r0, r1, src_w, wy);
+#if defined(__aarch64__)
+            if (src_w == 1024u) {
+                uint8_t lu = vrow[1022u], lv = vrow[1023u];
+                for (uint32_t k = 0u; k < 16u; k += 2u) { vrow[1024u + k] = lu; vrow[1025u + k] = lv; }
+                w5_scale_horiz_uv_1024_to_1280_neon(drow, vrow);
+                continue;
+            }
+#endif
+            if (src_w == Z52_W5_WIDTH) {
+                w5_copy_row_fast(drow, vrow, Z52_W5_WIDTH);
+            } else {
+                uint32_t fx = 0u;
+                for (uint32_t cx = 0u; cx < dst_cw; cx++) {
+                    uint32_t sx0 = fx >> 16;
+                    uint32_t sx1 = (sx0 + 1u < uv_src_cw) ? (sx0 + 1u) : (uv_src_cw - 1u);
+                    uint32_t wx = (fx >> 8) & 0xFFu;
+                    uint32_t iwx = 256u - wx;
+                    uint32_t o0 = sx0 << 1, o1 = sx1 << 1;
+                    drow[cx << 1]        = (uint8_t)(((uint32_t)vrow[o0] * iwx + (uint32_t)vrow[o1] * wx + 128u) >> 8);
+                    drow[(cx << 1) + 1u] = (uint8_t)(((uint32_t)vrow[o0 + 1u] * iwx + (uint32_t)vrow[o1 + 1u] * wx + 128u) >> 8);
+                    fx += step_cx;
+                }
+            }
         }
     }
     const uint8_t *last_uv = dst_uv + (size_t)(dst_ch - 1u) * Z52_W5_STRIDE;
@@ -399,12 +519,24 @@ static int w5_au_is_hevc_idr(const uint8_t *buf, uint32_t len) {
 
 static void w5_copy_from_bs(uint8_t *dst, uint64_t pa, uint32_t len) {
     uint64_t wb = z52_mem_to_cacheable(pa, len);
+    const uint8_t *src = (const uint8_t *)(uintptr_t)(wb ? wb : pa);
     if (wb) {
         fw_dcache_inv((void *)(uintptr_t)wb, len);
-        w5_copy(dst, (const void *)(uintptr_t)wb, len);
-    } else {
-        w5_copy(dst, (const void *)(uintptr_t)pa, len);
     }
+    w5_copy_row_fast(dst, src, len);
+}
+
+static void w5_move_down_fast(uint8_t *dst, const uint8_t *src, uint32_t len) {
+    /* dst < src always; forward 64-bit copy is safe when (src - dst) >= 8 */
+    uint32_t i = 0u;
+    if ((uintptr_t)(src - dst) >= 8u && ((((uintptr_t)dst | (uintptr_t)src) & 7u) == 0u)) {
+        uint64_t *d64 = (uint64_t *)(void *)dst;
+        const uint64_t *s64 = (const uint64_t *)(const void *)src;
+        uint32_t n64 = len >> 3;
+        for (uint32_t k = 0u; k < n64; k++) d64[k] = s64[k];
+        i = n64 << 3;
+    }
+    for (; i < len; i++) dst[i] = src[i];
 }
 
 int z52_w5_encode_nv(z52_w5_ctx_t *w,
@@ -420,7 +552,8 @@ int z52_w5_encode_nv(z52_w5_ctx_t *w,
                      uint32_t dst_cap,
                      uint32_t *out_bytes,
                      int *out_is_idr) {
-    if (!w || !src_y || !src_uv || !dst_au || !out_bytes) return -1;
+    if (!w || !src_y || !src_uv || !dst_au || !out_bytes ||
+        src_w < 2u || src_w > 2048u || src_h < 2u) return -1;
     if (!z52_w5_is_alive(w)) return -2;
     if (__atomic_load_n(&w->release_req, __ATOMIC_ACQUIRE)) return -3;
 
@@ -508,7 +641,7 @@ int z52_w5_encode_nv(z52_w5_ctx_t *w,
     } else {
         /* Shift down to dst_au[0] when no header prefix needed */
         if (hdr_room > 0u) {
-            for (uint32_t i = 0u; i < bs_bytes; i++) dst_au[i] = raw_dst[i];
+            w5_move_down_fast(dst_au, raw_dst, bs_bytes);
         }
         written = bs_bytes;
     }

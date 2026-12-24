@@ -5,7 +5,11 @@
 #include "z52_mem.h"
 #include "z52_fs.h"
 #include "z52_lv_pipe.h"
+#include "z52_osd.h"
 #include "z52_settings_gen.h"
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #ifdef Z52_RAM_LIVE_PHOTO_SIZE
 _Static_assert(sizeof(z52_live_photo_state_t) <= Z52_RAM_LIVE_PHOTO_SIZE,
@@ -140,6 +144,21 @@ static uint8_t *lp_snap_slot_va(const z52_live_photo_state_t *st, uint32_t slot)
 
 static void lp_copy_fast64(uint8_t *dst, const uint8_t *src, uint32_t n) {
     uint32_t i = 0u;
+#if defined(__aarch64__)
+    for (; i + 64u <= n; i += 64u) {
+        uint8x16_t a = vld1q_u8(src + i);
+        uint8x16_t b = vld1q_u8(src + i + 16u);
+        uint8x16_t c = vld1q_u8(src + i + 32u);
+        uint8x16_t d = vld1q_u8(src + i + 48u);
+        vst1q_u8(dst + i, a);
+        vst1q_u8(dst + i + 16u, b);
+        vst1q_u8(dst + i + 32u, c);
+        vst1q_u8(dst + i + 48u, d);
+    }
+    for (; i + 16u <= n; i += 16u) {
+        vst1q_u8(dst + i, vld1q_u8(src + i));
+    }
+#else
     if ((((uintptr_t)dst | (uintptr_t)src) & 7u) == 0u) {
         uint64_t *d64 = (uint64_t *)(void *)dst;
         const uint64_t *s64 = (const uint64_t *)(const void *)src;
@@ -152,6 +171,7 @@ static void lp_copy_fast64(uint8_t *dst, const uint8_t *src, uint32_t n) {
         for (; k < n64; k++) d64[k] = s64[k];
         i = n64 << 3;
     }
+#endif
     for (; i < n; i++) dst[i] = src[i];
 }
 
@@ -195,7 +215,8 @@ static void lp_ring_release(z52_live_photo_state_t *st) {
     st->ring_byte_wr = 0u;
     st->frozen_count = 0u;
     st->frozen_ready = 0u;
-    st->post_capturing = 0u;
+    __atomic_store_n(&st->capture_file_id, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&st->capture_state, Z52_LIVE_CAP_IDLE, __ATOMIC_RELEASE);
     st->active = 0u;
 }
 
@@ -249,6 +270,29 @@ static int lp_freeze_window(z52_live_photo_state_t *st) {
     return 0;
 }
 
+/* Decode C1.20 packed DCF file_id (verified at 0x40888128..0x408881A4):
+ *   slot     = bits[30:29] (0='A', 1='B')
+ *   dir_num  = bits[28:19] (100..999)
+ *   file_num = bits[18:5]  (1..9999)
+ *   ext_type = bits[3:0]   (< 9)
+ *   reserved = bits[31:30] & bit[4] must be 0.
+ */
+static int lp_decode_file_id(uint32_t fid, char *out_drive, uint32_t *out_dir_num, uint32_t *out_file_num) {
+    if ((fid & 0xC0000010u) != 0u) return 0;
+    uint32_t slot = (fid >> 29) & 3u;
+    uint32_t dir_num = (fid >> 19) & 0x3FFu;
+    uint32_t file_num = (fid >> 5) & 0x3FFFu;
+    uint32_t ext_type = fid & 0xFu;
+    if (slot > 1u || dir_num < 100u || dir_num > 999u ||
+        file_num < 1u || file_num > 9999u || ext_type >= 9u) {
+        return 0;
+    }
+    *out_drive = (slot == 1u) ? 'B' : 'A';
+    *out_dir_num = dir_num;
+    *out_file_num = file_num;
+    return 1;
+}
+
 static int32_t lp_enum_dcim_dir_cb(const void *entry) {
     if (!entry) return 1;
     const uint8_t *e = (const uint8_t *)entry;
@@ -272,7 +316,12 @@ static int32_t lp_enum_dcim_dir_cb(const void *entry) {
                    (uint32_t)(name[1] - '0') * 10u +
                    (uint32_t)(name[2] - '0');
     z52_live_photo_state_t *st = lp_state();
-    if (num >= st->scan_best_dir_num) {
+    if (st->scan_want_dir_num != 0u) {
+        if (num == st->scan_want_dir_num && st->scan_best_dir[0] == '\0') {
+            st->scan_best_dir_num = num;
+            lp_copy(st->scan_best_dir, name, 9u);
+        }
+    } else if (num >= st->scan_best_dir_num) {
         st->scan_best_dir_num = num;
         lp_copy(st->scan_best_dir, name, 9u);
     }
@@ -304,15 +353,23 @@ static int32_t lp_enum_dcim_file_cb(const void *entry) {
         num = num * 10u + (uint32_t)(c - '0');
     }
     z52_live_photo_state_t *st = lp_state();
-    if (num >= st->scan_best_file_num) {
+    if (st->scan_want_file_num != 0u) {
+        if (num == st->scan_want_file_num && st->scan_best_file[0] == '\0') {
+            st->scan_best_file_num = num;
+            lp_copy(st->scan_best_file, name, 13u);
+        }
+    } else if (num >= st->scan_best_file_num) {
         st->scan_best_file_num = num;
         lp_copy(st->scan_best_file, name, 13u);
     }
     return 0;
 }
 
-static int lp_find_latest_still_jpeg(z52_live_photo_state_t *st, char drive,
-                                     char out_path[64], char out_digits[5], uint32_t *out_dir_len) {
+static int lp_scan_dcim_jpeg(z52_live_photo_state_t *st, char drive,
+                             uint32_t want_dir_num, uint32_t want_file_num,
+                             char out_path[64], char out_digits[5], uint32_t *out_dir_len) {
+    st->scan_want_dir_num = want_dir_num;
+    st->scan_want_file_num = want_file_num;
     st->scan_best_dir_num = 0u;
     st->scan_best_dir[0] = '\0';
     st->scan_best_file_num = 0u;
@@ -340,12 +397,32 @@ static int lp_find_latest_still_jpeg(z52_live_photo_state_t *st, char drive,
     return 0;
 }
 
+static int lp_find_still_jpeg(z52_live_photo_state_t *st, uint32_t file_id,
+                              char *out_drive, char out_path[64],
+                              char out_digits[5], uint32_t *out_dir_len) {
+    char drive = 'A';
+    uint32_t want_dir = 0u, want_file = 0u;
+    if (lp_decode_file_id(file_id, &drive, &want_dir, &want_file)) {
+        if ((z52_fs_mount_gen(drive) & 1u) != 0u &&
+            lp_scan_dcim_jpeg(st, drive, want_dir, want_file, out_path, out_digits, out_dir_len) == 0) {
+            *out_drive = drive;
+            return 0;
+        }
+    }
+    /* Fallback to latest scan on mounted slot if file_id was non-DCF */
+    drive = (z52_fs_mount_gen('A') & 1u) ? 'A' : ((z52_fs_mount_gen('B') & 1u) ? 'B' : 'A');
+    if ((z52_fs_mount_gen(drive) & 1u) == 0u) return -3;
+    if (lp_scan_dcim_jpeg(st, drive, 0u, 0u, out_path, out_digits, out_dir_len) != 0) return -4;
+    *out_drive = drive;
+    return 0;
+}
+
 static void lp_mux_ticket(z52_live_photo_state_t *st, uint32_t file_id) {
-    char drive = (z52_fs_mount_gen('A') & 1u) ? 'A' : ((z52_fs_mount_gen('B') & 1u) ? 'B' : 'A');
+    char drive = 'A';
     char src_path[64];
     char digits[5];
     uint32_t dir_len = 0u;
-    if (lp_find_latest_still_jpeg(st, drive, src_path, digits, &dir_len) != 0) {
+    if (lp_find_still_jpeg(st, file_id, &drive, src_path, digits, &dir_len) != 0) {
         st->last_err = (uint32_t)(-401);
         st->clips_failed++;
         return;
@@ -378,6 +455,7 @@ static void lp_mux_ticket(z52_live_photo_state_t *st, uint32_t file_id) {
     };
 
     int ok = 1;
+    uint64_t mux_t0 = lp_now_us();
     uint32_t mode = st->mode;
     if (mode == Z52_LIVE_MODE_APPLE || mode == Z52_LIVE_MODE_BOTH) {
         char dir_apple[32];
@@ -397,11 +475,12 @@ static void lp_mux_ticket(z52_live_photo_state_t *st, uint32_t file_id) {
         lp_copy(dst_mov + 26, "MOV", 4u);
 
         uint32_t orient = 1u;
-        int jrc = z52_live_mux_apple_jpeg_copy(&io, src_path, dst_jpg, uuid, io_buf, 256u * 1024u, &orient);
+        int jrc = z52_live_mux_apple_jpeg_copy(&io, src_path, dst_jpg, uuid,
+                                               io_buf, Z52_LIVE_IO_BUF_BYTES, &orient);
         int mrc = (jrc == 0)
                       ? z52_live_mux_apple_mov(&io, dst_mov, aus, cnt, Z52_W5_WIDTH, Z52_W5_HEIGHT,
                                                orient, st->frozen_press_us, uuid,
-                                               work_buf, 60u * 1024u, io_buf, 256u * 1024u)
+                                               work_buf, 60u * 1024u, io_buf, Z52_LIVE_IO_BUF_BYTES)
                       : jrc;
         if (mrc != 0) {
             if (jrc == 0) (void)fw_fs_unlink(dst_jpg);
@@ -419,15 +498,47 @@ static void lp_mux_ticket(z52_live_photo_state_t *st, uint32_t file_id) {
         int arc = z52_live_mux_android_jpeg(&io, src_path, dst_and, aus, cnt,
                                             Z52_W5_WIDTH, Z52_W5_HEIGHT,
                                             st->frozen_press_us,
-                                            work_buf, 60u * 1024u, io_buf, 256u * 1024u);
+                                            work_buf, 60u * 1024u, io_buf, Z52_LIVE_IO_BUF_BYTES);
         if (arc != 0) {
             st->last_err = (uint32_t)(3000 - arc);
             ok = 0;
         }
     }
 
+    st->last_mux_ms = (uint32_t)((lp_now_us() - mux_t0) / 1000ULL);
     if (ok) st->clips_saved++;
     else st->clips_failed++;
+}
+
+static void lp_worker_step_capture(z52_live_photo_state_t *st, uint64_t now) {
+    uint32_t cstate = __atomic_load_n(&st->capture_state, __ATOMIC_ACQUIRE);
+    if (cstate == Z52_LIVE_CAP_POST) {
+        if (now - st->press_ts_us >= Z52_LIVE_POST_US) {
+            if (lp_freeze_window(st) == 0) {
+                __atomic_store_n(&st->capture_state, Z52_LIVE_CAP_READY, __ATOMIC_RELEASE);
+                cstate = Z52_LIVE_CAP_READY;
+            } else {
+                __atomic_store_n(&st->capture_file_id, 0u, __ATOMIC_RELEASE);
+                __atomic_store_n(&st->capture_state, Z52_LIVE_CAP_IDLE, __ATOMIC_RELEASE);
+                return;
+            }
+        }
+    }
+    if (cstate == Z52_LIVE_CAP_READY) {
+        uint32_t fid = __atomic_load_n(&st->capture_file_id, __ATOMIC_ACQUIRE);
+        if (fid != 0u) {
+            __atomic_store_n(&st->capture_state, Z52_LIVE_CAP_MUXING, __ATOMIC_RELEASE);
+            lp_mux_ticket(st, fid);
+            st->frozen_ready = 0u;
+            __atomic_store_n(&st->capture_file_id, 0u, __ATOMIC_RELEASE);
+            __atomic_store_n(&st->capture_state, Z52_LIVE_CAP_IDLE, __ATOMIC_RELEASE);
+        } else if (now - st->press_ts_us >= Z52_LIVE_JPG_WAIT_US) {
+            /* RAW-only or failed JPEG write: drop frozen clip and return cleanly to IDLE */
+            st->raw_only_expired++;
+            st->frozen_ready = 0u;
+            __atomic_store_n(&st->capture_state, Z52_LIVE_CAP_IDLE, __ATOMIC_RELEASE);
+        }
+    }
 }
 
 /* ---- Background RTOS worker task (lowest capture priority, preemptible) ---- */
@@ -518,24 +629,12 @@ static void lp_worker_entry(uint64_t exinf) {
             __atomic_store_n(&st->lv_mbox.worker_reading_slot, 0xFFFFFFFFu, __ATOMIC_RELEASE);
         }
 
-        /* 2. Check if post-roll window (1.5 s after exposure) completed -> freeze */
-        if (__atomic_load_n(&st->post_capturing, __ATOMIC_ACQUIRE)) {
-            if (lp_now_us() - st->press_ts_us >= Z52_LIVE_POST_US) {
-                (void)lp_freeze_window(st);
-                __atomic_store_n(&st->post_capturing, 0u, __ATOMIC_RELEASE);
-            }
-        }
-
-        /* 3. If frozen clip & completed JPEG ticket are both ready -> mux asynchronously */
-        if (st->frozen_ready && st->ticket_tail != __atomic_load_n(&st->ticket_head, __ATOMIC_ACQUIRE)) {
-            uint32_t tid = st->ticket_ids[st->ticket_tail % Z52_LIVE_TICKET_CAP];
-            st->ticket_tail++;
-            lp_mux_ticket(st, tid);
-            st->frozen_ready = 0u;
-        }
+        /* 2 & 3. Advance single-flight post-roll freeze, JPEG pairing & async mux */
+        lp_worker_step_capture(st, lp_now_us());
 
         __atomic_store_n(&st->worker_busy, 0u, __ATOMIC_RELEASE);
-        fw_dly_tsk(5u);
+        /* Yield minimally if a fresh snapshot is already queued; otherwise poll at 3 ms */
+        fw_dly_tsk((__atomic_load_n(&st->lv_mbox.seq, __ATOMIC_ACQUIRE) != last_seq) ? 1u : 3u);
     }
 }
 
@@ -607,9 +706,18 @@ void z52_live_photo_exposure_before(uint64_t *regs) {
     (void)regs;
     z52_live_photo_state_t *st = lp_init_if_needed();
     if (!st->active || st->mode == Z52_LIVE_MODE_OFF) return;
+    /* Single-flight capture: single-tap in S/CL/CH triggers normally; overlapping
+     * rapid burst frames coalesce cleanly without corrupting clip-to-JPEG pairing. */
+    uint32_t expected = Z52_LIVE_CAP_IDLE;
+    if (!__atomic_compare_exchange_n(&st->capture_state, &expected, Z52_LIVE_CAP_ARMING,
+                                     0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        st->burst_skipped++;
+        return;
+    }
     st->press_ts_us = lp_now_us();
+    __atomic_store_n(&st->capture_file_id, 0u, __ATOMIC_RELEASE);
     st->exposures++;
-    __atomic_store_n(&st->post_capturing, 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&st->capture_state, Z52_LIVE_CAP_POST, __ATOMIC_RELEASE);
 }
 
 void z52_live_photo_file_write_before(uint64_t *regs) {
@@ -618,33 +726,41 @@ void z52_live_photo_file_write_before(uint64_t *regs) {
     if (st->mode == Z52_LIVE_MODE_OFF) return;
     /* w0 = group (0=G1 SD), w1 = write_mode (0=JPEG), x2 = entry+0x48 (first u32 = file_id) */
     if ((uint32_t)regs[0] == 0u && (uint32_t)regs[1] == 0u && regs[2] != 0ULL) {
+        st->pending_write_payload = regs[2];
         st->pending_write_id = *(const volatile uint32_t *)(uintptr_t)regs[2];
         st->pending_write_mode = 1u;
-    } else {
-        st->pending_write_mode = 0u;
     }
 }
 
 void z52_live_photo_file_write_after(uint64_t *regs) {
-    (void)regs;
+    if (!regs) return;
     z52_live_photo_state_t *st = lp_init_if_needed();
-    if (!st->pending_write_mode) return;
+    if (!st->pending_write_mode || regs[2] != st->pending_write_payload) return;
     st->pending_write_mode = 0u;
+    st->pending_write_payload = 0ULL;
     uint32_t fid = st->pending_write_id;
-    if (!fid || st->mode == Z52_LIVE_MODE_OFF) return;
-    uint32_t h = st->ticket_head;
-    if (h - st->ticket_tail < Z52_LIVE_TICKET_CAP) {
-        st->ticket_ids[h % Z52_LIVE_TICKET_CAP] = fid;
-        __atomic_store_n(&st->ticket_head, h + 1u, __ATOMIC_RELEASE);
+    /* Ignore failed writes (w0 != 0) or disabled state */
+    if ((uint32_t)regs[0] != 0u || !fid || st->mode == Z52_LIVE_MODE_OFF) return;
+
+    uint32_t cstate = __atomic_load_n(&st->capture_state, __ATOMIC_ACQUIRE);
+    if (cstate == Z52_LIVE_CAP_POST || cstate == Z52_LIVE_CAP_READY) {
+        /* Bind only the first completed JPEG (ignores backup slot B or extra burst JPEGs) */
+        uint32_t zero_fid = 0u;
+        (void)__atomic_compare_exchange_n(&st->capture_file_id, &zero_fid, fid,
+                                          0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        return;
     }
     /* Fallback trigger when normal still path did not traverse Slot 48 */
-    if (st->active &&
-        !__atomic_load_n(&st->post_capturing, __ATOMIC_ACQUIRE) &&
-        !st->frozen_ready) {
-        uint64_t now = lp_now_us();
-        st->press_ts_us = (now > 350000ULL) ? (now - 350000ULL) : now;
-        st->exposures++;
-        __atomic_store_n(&st->post_capturing, 1u, __ATOMIC_RELEASE);
+    if (cstate == Z52_LIVE_CAP_IDLE && st->active) {
+        uint32_t expected = Z52_LIVE_CAP_IDLE;
+        if (__atomic_compare_exchange_n(&st->capture_state, &expected, Z52_LIVE_CAP_ARMING,
+                                        0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            uint64_t now = lp_now_us();
+            st->press_ts_us = (now > 350000ULL) ? (now - 350000ULL) : now;
+            __atomic_store_n(&st->capture_file_id, fid, __ATOMIC_RELEASE);
+            st->exposures++;
+            __atomic_store_n(&st->capture_state, Z52_LIVE_CAP_POST, __ATOMIC_RELEASE);
+        }
     }
 }
 
@@ -695,35 +811,35 @@ void z52_live_photo_lv_submit_before(uint64_t *regs) {
     uint8_t *dst_y = lp_snap_slot_va(st, slot);
     uint8_t *dst_uv = dst_y + y_plane_sz;
 
-    /* Synchronously snapshot completed LV frame via WB cacheable alias (~0.6 ms total,
-     * 15x faster than uncached PA so ISP DMA cannot overtake bottom scanlines).
-     * Use clean+invalidate (CIVAC) in the synchronous Slot 53 thread so any dirty lines
-     * from photo_fx/stock are preserved safely before reading fresh DMA pixels. */
+    /* Synchronously snapshot completed LV frame via WB cacheable alias.
+     * Batch DC CIVAC across each plane with ONE DSB SY per plane (2 barriers total
+     * instead of 341-682 per-row barriers) so 60 fps half-press AF never stalls. */
     const uint8_t *src_y = (const uint8_t *)(uintptr_t)(y_va + (uint64_t)g.crop_x0);
     const uint8_t *src_uv = (const uint8_t *)(uintptr_t)uv_va;
-    if (is_nv12) {
-        for (uint32_t r = 0u; r < uv_h; r++) {
-            uint32_t y0 = r << 1;
-            const uint8_t *sy0 = src_y + (size_t)y0 * g.ystride;
-            const uint8_t *sy1 = src_y + (size_t)(y0 + 1u) * g.ystride;
-            const uint8_t *suv = src_uv + (size_t)r * g.uvstride;
-            z52_mem_dcache_clean_inv_nodsb(sy0, g.crop_w);
-            z52_mem_dcache_clean_inv_nodsb(sy1, g.crop_w);
-            z52_mem_dcache_clean_inv_nodsb(suv, g.crop_w);
-            z52_mem_dsb_sy();
-            lp_copy_fast64(dst_y + (size_t)y0 * g.crop_w, sy0, g.crop_w);
-            lp_copy_fast64(dst_y + (size_t)(y0 + 1u) * g.crop_w, sy1, g.crop_w);
-            lp_copy_fast64(dst_uv + (size_t)r * g.crop_w, suv, g.crop_w);
-        }
+    if (g.ystride == g.crop_w) {
+        z52_mem_dcache_clean_inv_nodsb(src_y, y_plane_sz);
+        z52_mem_dsb_sy();
+        lp_copy_fast64(dst_y, src_y, y_plane_sz);
     } else {
         for (uint32_t r = 0u; r < g.crop_h; r++) {
-            const uint8_t *sy = src_y + (size_t)r * g.ystride;
-            const uint8_t *suv = src_uv + (size_t)r * g.uvstride;
-            z52_mem_dcache_clean_inv_nodsb(sy, g.crop_w);
-            z52_mem_dcache_clean_inv_nodsb(suv, g.crop_w);
-            z52_mem_dsb_sy();
-            lp_copy_fast64(dst_y + (size_t)r * g.crop_w, sy, g.crop_w);
-            lp_copy_fast64(dst_uv + (size_t)r * g.crop_w, suv, g.crop_w);
+            z52_mem_dcache_clean_inv_nodsb(src_y + (size_t)r * g.ystride, g.crop_w);
+        }
+        z52_mem_dsb_sy();
+        for (uint32_t r = 0u; r < g.crop_h; r++) {
+            lp_copy_fast64(dst_y + (size_t)r * g.crop_w, src_y + (size_t)r * g.ystride, g.crop_w);
+        }
+    }
+    if (g.uvstride == g.crop_w) {
+        z52_mem_dcache_clean_inv_nodsb(src_uv, uv_plane_sz);
+        z52_mem_dsb_sy();
+        lp_copy_fast64(dst_uv, src_uv, uv_plane_sz);
+    } else {
+        for (uint32_t r = 0u; r < uv_h; r++) {
+            z52_mem_dcache_clean_inv_nodsb(src_uv + (size_t)r * g.uvstride, g.crop_w);
+        }
+        z52_mem_dsb_sy();
+        for (uint32_t r = 0u; r < uv_h; r++) {
+            lp_copy_fast64(dst_uv + (size_t)r * g.crop_w, src_uv + (size_t)r * g.uvstride, g.crop_w);
         }
     }
 
@@ -741,12 +857,89 @@ void z52_live_photo_lv_submit_before(uint64_t *regs) {
     __atomic_store_n(&st->lv_mbox.seq, next_seq, __ATOMIC_RELEASE);
 }
 
+/* ---- LiveView OSD LIVE badge (sits below photo_fx MIST/GRN at y=168..198) ---- */
+enum { LP_BADGE_X = 8u, LP_BADGE_Y = 168u, LP_BADGE_W = 68u, LP_BADGE_H = 30u, LP_BADGE_ALPHA = 228u };
+
+static void lp_paint_badge(z52_live_photo_state_t *st) {
+    uint32_t badge = 0u;
+    if (st->mode != Z52_LIVE_MODE_OFF &&
+        st->active &&
+        !__atomic_load_n(&st->release_req, __ATOMIC_ACQUIRE) &&
+        z52_feature_enabled(Z52_FEAT_LIVE_PHOTO) &&
+        *(const volatile uint32_t *)(uintptr_t)FW_SHOOT_MODE_VA == 0u &&
+        *(const volatile uint32_t *)(uintptr_t)FW_DISP_VA_STATE_VA <= 1u &&
+        *(const volatile uint32_t *)(uintptr_t)FW_STILL_IMB_LAYOUT_SEL_VA != FW_IMB_LAYOUT_HSFC) {
+        uint32_t cstate = __atomic_load_n(&st->capture_state, __ATOMIC_ACQUIRE);
+        badge = (cstate != Z52_LIVE_CAP_IDLE) ? 2u : 1u;
+    }
+    if (!badge && !st->badge_planes[0] && !st->badge_planes[1] && !st->badge_planes[2]) return;
+
+    z52_osd_surface_t s;
+    if (!z52_osd_acquire(&s, LP_BADGE_X + LP_BADGE_W, LP_BADGE_Y + LP_BADGE_H)) return;
+    s.alpha = (volatile uint8_t *)(uintptr_t)z52_mem_to_cacheable(
+        (uintptr_t)s.alpha, (uint64_t)s.astride * (LP_BADGE_Y + LP_BADGE_H));
+    s.color = (volatile uint8_t *)(uintptr_t)z52_mem_to_cacheable(
+        (uintptr_t)s.color, (uint64_t)s.stride * (LP_BADGE_Y + LP_BADGE_H));
+    if (!s.alpha || !s.color) return;
+
+    uint64_t plane = (uint64_t)(uintptr_t)s.alpha;
+    uint32_t slot = 0u;
+    while (slot < 3u && st->badge_planes[slot] != plane) slot++;
+    if (!badge && slot == 3u) return;
+
+    for (uint32_t y = LP_BADGE_Y; y < LP_BADGE_Y + LP_BADGE_H; y++) {
+        z52_mem_dcache_inv_nodsb((const void *)(s.alpha + (size_t)y * s.astride + LP_BADGE_X), LP_BADGE_W);
+    }
+    z52_mem_dsb_sy();
+
+    uint8_t first = 0u;
+    int occupied = 0;
+    for (uint32_t y = LP_BADGE_Y; y < LP_BADGE_Y + LP_BADGE_H; y++) {
+        volatile uint8_t *a = s.alpha + (size_t)y * s.astride + LP_BADGE_X;
+        if (y == LP_BADGE_Y) first = a[0];
+        for (uint32_t x = 0u; x < LP_BADGE_W; x++) occupied |= (a[x] != first);
+    }
+    /* Never draw over native UI/overlays; only claim transparent rect or our own alpha tag */
+    if (occupied || (first && (slot == 3u || first <= LP_BADGE_ALPHA || first > LP_BADGE_ALPHA + 2u))) {
+        if (slot < 3u) st->badge_planes[slot] = 0ULL;
+        return;
+    }
+    if (!badge) {
+        if (first) z52_osd_clear_rect(&s, LP_BADGE_X, LP_BADGE_Y, LP_BADGE_W, LP_BADGE_H);
+        st->badge_planes[slot] = 0ULL;
+        return;
+    }
+
+    uint8_t tag = (uint8_t)(LP_BADGE_ALPHA + badge);
+    if (first == tag) return;
+    z52_osd_record_alpha_ring(st->badge_planes, plane);
+    for (uint32_t y = LP_BADGE_Y; y < LP_BADGE_Y + LP_BADGE_H; y++) {
+        z52_mem_dcache_inv_nodsb((const void *)(s.color + (size_t)y * s.stride + LP_BADGE_X * 2u), LP_BADGE_W * 2u);
+    }
+    z52_mem_dsb_sy();
+
+    /* White when armed/rolling; warm yellow highlight while post-rolling or muxing */
+    z52_yuva_t fg = (badge == 2u)
+        ? (z52_yuva_t){ 210u, 16u, 146u, tag }
+        : (z52_yuva_t){ 235u, 128u, 128u, tag };
+    z52_yuva_t bg = { 16u, 128u, 128u, tag };
+    z52_osd_fill_box(&s, LP_BADGE_X, LP_BADGE_Y, LP_BADGE_W, LP_BADGE_H, bg, fg);
+    z52_osd_draw_text_2x(&s, LP_BADGE_X + 8u, LP_BADGE_Y + 8u, "LIVE", fg);
+}
+
+static void lp_update_badge(z52_live_photo_state_t *st) {
+    if (__atomic_exchange_n(&st->badge_busy, 1u, __ATOMIC_ACQUIRE)) return;
+    lp_paint_badge(st);
+    __atomic_store_n(&st->badge_busy, 0u, __ATOMIC_RELEASE);
+}
+
 /* ---- Periodic tick & Menu callbacks ---- */
 void z52_live_photo_tick(void) {
     z52_live_photo_state_t *st = lp_init_if_needed();
     if (st->mode != Z52_LIVE_MODE_OFF && z52_feature_enabled(Z52_FEAT_LIVE_PHOTO)) {
         lp_ensure_worker(st);
     }
+    lp_update_badge(st);
 }
 
 uint32_t z52_live_photo_menu_get(void) {
