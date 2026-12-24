@@ -48,11 +48,11 @@ static uint32_t ptp_cb_hello_exec(void *ctx, void *cmd) {
 
     volatile z52_loader_state_t *lst = z52_loader_state();
     fxp2_hello_t hello;
-    ptp_memzero(&hello, sizeof(hello));
+    z52_mem_zero(&hello, sizeof(hello));
     hello.magic = FXP2_MAGIC;
     hello.proto_ver = FXP2_PROTO_VERSION;
     hello.flags = FXP2_HELLO_FLAG_GATE_ACTIVE
-                | (st->task_started ? FXP2_HELLO_FLAG_TASK_RUNNING : 0u)
+                | (z52_rtos_task_is_running(&st->task) ? FXP2_HELLO_FLAG_TASK_RUNNING : 0u)
                 | (ptp_write_is_authorized(st, cur_sid) ? FXP2_HELLO_FLAG_WRITE_UNLOCKED : 0u);
     hello.session_id = cur_sid;
     hello.generation = st->generation;
@@ -68,7 +68,7 @@ static uint32_t ptp_cb_hello_exec(void *ctx, void *cmd) {
                | __atomic_load_n(&st->ext_caps, __ATOMIC_ACQUIRE);
 
     void *buf = fw_ptp_payload();
-    ptp_memcpy(buf, &hello, sizeof(hello));
+    z52_mem_copy64(buf, &hello, sizeof(hello));
     uint32_t ok = fw_ptp_send(cmd, buf, (uint32_t)sizeof(hello), FW_PTP_SEND_TIMEOUT_MS);
     if (ok & 1u) {
         fw_ptp_response(cmd, FW_PTP_RC_OK, 0u, NULL, 0u);
@@ -97,7 +97,7 @@ static uint32_t ptp_cb_submit_exec(void *ctx, void *cmd) {
     uint32_t payload_len = total_len - 12u;
     const uint8_t *payload = (const uint8_t *)fw_ptp_payload();
     fxp2_req_hdr_t hdr;
-    ptp_memcpy(&hdr, payload, sizeof(hdr));
+    z52_mem_copy64(&hdr, payload, sizeof(hdr));
 
     uint32_t cur_sid = ptp_fw_session_id();
     int is_bulk_write = (hdr.cmd == FXP2_CMD_FS_WRITE);
@@ -135,7 +135,7 @@ static uint32_t ptp_cb_submit_exec(void *ctx, void *cmd) {
         uint32_t hdr_sz = (uint32_t)sizeof(fxp2_fs_write_req_t);
         uint32_t bulk_sz = hdr.body_len - hdr_sz;
         fxp2_fs_write_req_t wreq;
-        ptp_memcpy(&wreq, payload + sizeof(fxp2_req_hdr_t), hdr_sz);
+        z52_mem_copy64(&wreq, payload + sizeof(fxp2_req_hdr_t), hdr_sz);
         if (__atomic_load_n(&st->fs_pipe_err, __ATOMIC_ACQUIRE) != 0u ||
             __atomic_load_n(&st->fs_close_pending, __ATOMIC_ACQUIRE) != 0u ||
             !ptp_write_is_authorized(st, cur_sid) ||
@@ -155,7 +155,7 @@ static uint32_t ptp_cb_submit_exec(void *ctx, void *cmd) {
         uint32_t free_st = 0u;
         if (!__atomic_compare_exchange_n(
                 &st->fs_pipe_slot_st[slot], &free_st, 3u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-            ptp_wake_worker(st);
+            (void)z52_rtos_signal(z52_rtos_task_id(&st->task));
             fw_ptp_response(cmd, FW_PTP_RC_DEVICE_BUSY, 0u, NULL, 0u);
             return 1u;
         }
@@ -171,7 +171,7 @@ static uint32_t ptp_cb_submit_exec(void *ctx, void *cmd) {
             return 1u;
         }
         if (bulk_sz > 0u) {
-            ptp_memcpy(ptp_sd_staging_slot(slot), payload + sizeof(fxp2_req_hdr_t) + hdr_sz, bulk_sz);
+            z52_mem_copy64(ptp_sd_staging_slot(slot), payload + sizeof(fxp2_req_hdr_t) + hdr_sz, bulk_sz);
         }
         st->fs_pipe_slot_len[slot] = bulk_sz;
         st->fs_pipe_slot_off[slot] = wreq.expected_off;
@@ -179,7 +179,7 @@ static uint32_t ptp_cb_submit_exec(void *ctx, void *cmd) {
         st->fs_pipe_prod++;
         __atomic_store_n(&st->fs_pipe_slot_st[slot], 1u, __ATOMIC_RELEASE);
         z52_ptp_tombstone_record(st, hdr.request_id);
-        ptp_wake_worker(st);
+        (void)z52_rtos_signal(z52_rtos_task_id(&st->task));
         uint32_t rparams[1] = { hdr.request_id };
         fw_ptp_response(cmd, FW_PTP_RC_OK, 1u, rparams, 0u);
         return 1u;
@@ -194,7 +194,7 @@ static uint32_t ptp_cb_submit_exec(void *ctx, void *cmd) {
         (__atomic_load_n(&st->fs_pipe_slot_st[0], __ATOMIC_ACQUIRE) != 0u ||
          __atomic_load_n(&st->fs_pipe_slot_st[1], __ATOMIC_ACQUIRE) != 0u ||
          __atomic_load_n(&st->fs_rd_pre_busy, __ATOMIC_ACQUIRE) != 0u)) {
-        ptp_wake_worker(st);
+        (void)z52_rtos_signal(z52_rtos_task_id(&st->task));
         fw_ptp_response(cmd, FW_PTP_RC_DEVICE_BUSY, 0u, NULL, 0u);
         return 1u;
     }
@@ -209,19 +209,19 @@ static uint32_t ptp_cb_submit_exec(void *ctx, void *cmd) {
         uint32_t bulk_sz = hdr.body_len - hdr_sz;
         st->req_len = hdr_sz;
         st->req_bulk_len = bulk_sz;
-        ptp_memcpy(st->req_buf, payload + sizeof(fxp2_req_hdr_t), hdr_sz);
+        z52_mem_copy64(st->req_buf, payload + sizeof(fxp2_req_hdr_t), hdr_sz);
         if (bulk_sz > 0u) {
-            ptp_memcpy(ptp_sd_staging_slot(0u), payload + sizeof(fxp2_req_hdr_t) + hdr_sz, bulk_sz);
+            z52_mem_copy64(ptp_sd_staging_slot(0u), payload + sizeof(fxp2_req_hdr_t) + hdr_sz, bulk_sz);
         }
     } else {
         st->req_len = hdr.body_len;
         st->req_bulk_len = 0u;
         if (hdr.body_len > 0u) {
-            ptp_memcpy(st->req_buf, payload + sizeof(fxp2_req_hdr_t), hdr.body_len);
+            z52_mem_copy64(st->req_buf, payload + sizeof(fxp2_req_hdr_t), hdr.body_len);
         }
     }
     __atomic_store_n(&st->req_state, Z52_PTP_REQ_PENDING, __ATOMIC_RELEASE);
-    ptp_wake_worker(st);
+    (void)z52_rtos_signal(z52_rtos_task_id(&st->task));
 
     uint32_t rparams[1] = { hdr.request_id };
     fw_ptp_response(cmd, FW_PTP_RC_OK, 1u, rparams, 0u);
@@ -269,12 +269,12 @@ static uint32_t ptp_cb_fetch_exec(void *ctx, void *cmd) {
     rhdr.body_len = st->resp_len + bulk_len;
 
     uint8_t *buf = (uint8_t *)fw_ptp_payload();
-    ptp_memcpy(buf, &rhdr, sizeof(rhdr));
+    z52_mem_copy64(buf, &rhdr, sizeof(rhdr));
     if (st->resp_len > 0u) {
-        ptp_memcpy(buf + sizeof(rhdr), st->resp_buf, st->resp_len);
+        z52_mem_copy64(buf + sizeof(rhdr), st->resp_buf, st->resp_len);
     }
     if (bulk_len > 0u) {
-        ptp_memcpy(buf + sizeof(rhdr) + st->resp_len, ptp_sd_staging_slot(bulk_slot), bulk_len);
+        z52_mem_copy64(buf + sizeof(rhdr) + st->resp_len, ptp_sd_staging_slot(bulk_slot), bulk_len);
     }
     uint32_t total = (uint32_t)sizeof(rhdr) + rhdr.body_len;
     uint32_t ok = fw_ptp_send(cmd, buf, total, FW_PTP_SEND_TIMEOUT_MS);
@@ -283,7 +283,7 @@ static uint32_t ptp_cb_fetch_exec(void *ctx, void *cmd) {
         st->resp_bulk_len = 0u;
         __atomic_store_n(&st->req_state, Z52_PTP_REQ_IDLE, __ATOMIC_RELEASE);
         if (st->fs_rd_prefetch != 0u) {
-            ptp_wake_worker(st);
+            (void)z52_rtos_signal(z52_rtos_task_id(&st->task));
         }
         uint32_t rparams[2] = { rhdr.status, rhdr.body_len };
         fw_ptp_response(cmd, FW_PTP_RC_OK, 2u, rparams, 0u);
@@ -325,7 +325,7 @@ static uint32_t ptp_cb_control_exec(void *ctx, void *cmd) {
         if (next_gen == 0u) next_gen = 1u;
         st->generation = next_gen;
         z52_ptp_cancel_mailbox_safe(st);
-        ptp_wake_worker(st);
+        (void)z52_rtos_signal(z52_rtos_task_id(&st->task));
     } else {
         fw_ptp_response(cmd, FW_PTP_RC_PARAM_NOT_SUPPORTED, 0u, NULL, 0u);
         return 1u;

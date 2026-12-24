@@ -420,7 +420,7 @@ int main(void) {
     g_og_enabled = 1;
     g_restores = 0u;
     st->magic = 0u;
-    wr32(FW_OG_SHOOT_MODE_VA, 1u);
+    wr32(FW_SHOOT_MODE_VA, 1u);
     wr32(FW_OG_VIDEO_FILE_TYPE_VA, 6u);
     wr32(FW_OG_NRAW_SIZE_VA, 4u);
     wr32(FW_OG_NRAW_RATE_VA, 6u);
@@ -439,7 +439,6 @@ int main(void) {
 }
 """
         with tempfile.TemporaryDirectory() as td:
-            import re
             td_p = Path(td)
             from features.video.nraw_opengate.feature import NrawOpengateFeature
             from z52patch.settings_gen import collect_and_validate_settings, generate_settings_header
@@ -449,9 +448,6 @@ int main(void) {
                 td_p / "z52_settings_gen.h",
             )
             generate_vft_fsfr_header(img, td_p / "z52_nraw_vft_fsfr_gen.h", fsfr_slot_base=292)
-            for cname in ("nraw_opengate.c", "nraw_menu.c", "nraw_hooks.c"):
-                nraw_src = (ROOT / "features" / "video" / "nraw_opengate" / cname).read_text(encoding="utf-8")
-                (td_p / cname).write_text(re.sub(r'"dmb ish(st)?"', '""', nraw_src), encoding="utf-8")
             compile_and_run_host_c(
                 self,
                 harness,
@@ -720,6 +716,122 @@ class TestModuleIsolationAndPresets(unittest.TestCase):
             self.assertEqual(val.load_va, 0x40910000)
             self.assertEqual(val.state_ram_va, 0x0A166F0000)
             self.assertEqual(val.loader_ram_va, 0x0A166FF000)
+
+
+class TestCoreMemoryPrimitives(unittest.TestCase):
+    """Host C verification of z52_mem_copy64 strict-aliasing safety & alignment boundary cases."""
+
+    @unittest.skipUnless(shutil.which("clang") or shutil.which("cc"), "host C compiler required")
+    def test_z52_mem_copy64_strict_aliasing_and_alignments(self) -> None:
+        cc = shutil.which("clang") or shutil.which("cc")
+        harness = r"""
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "z52_mem.h"
+
+typedef struct test_pkt {
+    uint32_t tag;
+    uint16_t a;
+    uint16_t b;
+    uint64_t val;
+    uint32_t tail[3];
+} test_pkt_t;
+
+/* Non-inlined strict-aliasing stress: caller writes typed struct fields, copies through
+ * z52_mem_copy64 across 4-mod-8 and 0-mod-8 offsets, then reads back typed fields. */
+__attribute__((noinline))
+static uint64_t strict_alias_roundtrip(uint32_t seed, size_t off_in_u32) {
+    uint32_t raw_src[32];
+    uint32_t raw_dst[32];
+    memset(raw_src, 0xA5, sizeof(raw_src));
+    memset(raw_dst, 0x5A, sizeof(raw_dst));
+
+    test_pkt_t in_pkt;
+    in_pkt.tag     = 0xCAFE0000u ^ seed;
+    in_pkt.a       = (uint16_t)(seed * 3u + 1u);
+    in_pkt.b       = (uint16_t)(seed * 7u + 5u);
+    in_pkt.val     = ((uint64_t)seed << 32) | (uint64_t)(seed ^ 0x13579BDFu);
+    in_pkt.tail[0] = seed + 11u;
+    in_pkt.tail[1] = seed + 22u;
+    in_pkt.tail[2] = seed + 33u;
+
+    uint8_t *slot_src = (uint8_t *)&raw_src[off_in_u32]; /* 0 mod 8 if even, 4 mod 8 if odd */
+    uint8_t *slot_dst = (uint8_t *)&raw_dst[off_in_u32];
+    z52_mem_copy64(slot_src, &in_pkt, sizeof(in_pkt));
+    z52_mem_copy64(slot_dst, slot_src, sizeof(in_pkt));
+
+    test_pkt_t out_pkt;
+    z52_mem_zero(&out_pkt, sizeof(out_pkt));
+    z52_mem_copy64(&out_pkt, slot_dst, sizeof(out_pkt));
+    assert(out_pkt.tag == in_pkt.tag);
+    assert(out_pkt.a == in_pkt.a && out_pkt.b == in_pkt.b);
+    assert(out_pkt.val == in_pkt.val);
+    assert(out_pkt.tail[0] == in_pkt.tail[0]);
+    assert(out_pkt.tail[1] == in_pkt.tail[1]);
+    assert(out_pkt.tail[2] == in_pkt.tail[2]);
+    return out_pkt.val ^ (uint64_t)out_pkt.tag;
+}
+
+int main(void) {
+    /* 1. Strict-aliasing round-trips at 0 mod 8 (off=2) and 4 mod 8 (off=1, 3) */
+    for (uint32_t s = 1u; s <= 16u; s++) {
+        uint64_t r0 = strict_alias_roundtrip(s, 2u);
+        uint64_t r4 = strict_alias_roundtrip(s, 1u);
+        uint64_t r4b = strict_alias_roundtrip(s, 3u);
+        assert(r0 == r4 && r4 == r4b);
+    }
+
+    /* 2. Exhaustive alignment matrix (0..7 x 0..7) x boundary lengths with guard canaries */
+    static const size_t k_lens[] = {
+        0u, 1u, 2u, 3u, 4u, 5u, 7u, 8u, 9u, 12u, 15u, 16u, 17u,
+        24u, 31u, 32u, 33u, 48u, 63u, 64u, 65u, 100u, 127u, 128u, 129u, 255u, 256u, 257u
+    };
+    uint8_t src_buf[320] __attribute__((aligned(16)));
+    uint8_t dst_buf[320] __attribute__((aligned(16)));
+
+    for (size_t i = 0u; i < sizeof(src_buf); i++) {
+        src_buf[i] = (uint8_t)((i * 37u + 13u) & 0xFFu);
+    }
+
+    for (size_t so = 0u; so < 8u; so++) {
+        for (size_t doff = 0u; doff < 8u; doff++) {
+            for (size_t li = 0u; li < sizeof(k_lens) / sizeof(k_lens[0]); li++) {
+                size_t n = k_lens[li];
+                memset(dst_buf, 0xCC, sizeof(dst_buf));
+                z52_mem_copy64(dst_buf + 8u + doff, src_buf + 8u + so, n);
+                for (size_t k = 0u; k < 8u + doff; k++) {
+                    assert(dst_buf[k] == 0xCCu);
+                }
+                assert(memcmp(dst_buf + 8u + doff, src_buf + 8u + so, n) == 0);
+                for (size_t k = 8u + doff + n; k < sizeof(dst_buf); k++) {
+                    assert(dst_buf[k] == 0xCCu);
+                }
+            }
+        }
+    }
+
+    /* 3. Volatile copy/zero and barriers smoke check */
+    volatile uint8_t vbuf[32];
+    uint8_t out_v[32];
+    z52_mem_zero_vol(vbuf, sizeof(vbuf));
+    z52_mem_copy_to_vol(vbuf, src_buf, sizeof(vbuf));
+    z52_mem_wmb();
+    z52_mem_mb();
+    z52_mem_rmb();
+    z52_mem_copy_from_vol(out_v, vbuf, sizeof(out_v));
+    assert(memcmp(out_v, src_buf, sizeof(out_v)) == 0);
+    return 0;
+}
+"""
+        compile_and_run_host_c(
+            self,
+            harness,
+            extra_flags=("-Wall", "-Wextra", "-Werror", "-fstrict-aliasing"),
+            compiler=cc,
+            exe_name="test_z52_mem_copy64",
+        )
 
 
 if __name__ == "__main__":

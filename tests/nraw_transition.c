@@ -213,7 +213,7 @@ static void check_settings(void) {
             wr32(FW_OG_NRAW_RATE_VA, bad == 1 ? 5 : rate);
             st->magic = 0;
             z52_nraw_opengate_init();
-            wr32(FW_OG_SHOOT_MODE_VA, 1);
+            wr32(FW_SHOOT_MODE_VA, 1);
             wr32(FW_OG_VIDEO_FILE_TYPE_VA, 2);
             ui_restore_ticks(1);
             assert(!st->restore_checked);
@@ -235,20 +235,20 @@ static void check_settings(void) {
             wr32(FW_OG_POWER_STATE_VA, 1);
             /* Photo boot with a saved video choice must leave the property
              * bus idle and keep restoration pending through repeated ticks. */
-            wr32(FW_OG_SHOOT_MODE_VA, 0);
+            wr32(FW_SHOOT_MODE_VA, 0);
             unsigned saved = saves;
             for (unsigned i = 0; i < 4; i++) { z52_nraw_opengate_tick(); ui_restore_ticks(1); }
             assert(restore_calls == before && saves == saved);
             assert(!st->restore_checked && rd32(FW_OG_NRAW_SIZE_VA) == 4);
-            wr32(FW_OG_SHOOT_MODE_VA, 1);
+            wr32(FW_SHOOT_MODE_VA, 1);
             wr32(FW_UI_SW1_VA, FW_UI_SW1_RELEASE_MODE);
             ui_restore_ticks(30);
             assert(!st->restore_checked && restore_calls == before);
             wr32(FW_UI_SW1_VA, 0);
-            wr32(FW_STILL_MOVIE_REC_STATE_VA, 2);
+            wr32(FW_MOVIE_REC_STATE_VA, 2);
             ui_restore_ticks(25);
             assert(!st->restore_checked && restore_calls == before);
-            wr32(FW_STILL_MOVIE_REC_STATE_VA, 0);
+            wr32(FW_MOVIE_REC_STATE_VA, 0);
             interleave_restore = 1;
             og_restore_once(st);
             assert(!interleave_restore && saves == saved);
@@ -262,7 +262,7 @@ static void check_settings(void) {
             /* Shutdown (power_state == 2) normalizes live bank in-place and passes
              * stock hdr untouched so aborted-shutdown quick restart resumes at size=4. */
             unsigned unchanged = saves;
-            wr32(FW_OG_SHOOT_MODE_VA, 0);
+            wr32(FW_SHOOT_MODE_VA, 0);
             wr32(FW_OG_POWER_STATE_VA, FW_OG_POWER_SHUTDOWN);
             uint64_t sd_args[] = {16, image, hdr};
             z52_og_settings_before(sd_args);
@@ -276,7 +276,7 @@ static void check_settings(void) {
             assert(!st->restore_checked && rd32(FW_OG_NRAW_SIZE_VA) == 4);
             assert(saves == unchanged && restore_calls == before + 1);
             /* Switching back to Video restores 6K cleanly via UI hook (not pipeline tick). */
-            wr32(FW_OG_SHOOT_MODE_VA, 1);
+            wr32(FW_SHOOT_MODE_VA, 1);
             idle_ticks(10);
             assert(!st->restore_checked && restore_calls == before + 1);
             wr32(FW_UI_SW1_VA, FW_UI_SW1_RELEASE_MODE);
@@ -296,7 +296,7 @@ static void check_settings(void) {
     wr32(FW_PERSIST_WORD_VA, 0x59);
     st->magic = 0;
     z52_nraw_opengate_init();
-    wr32(FW_OG_SHOOT_MODE_VA, 0); /* legacy size 6 migration via UI hook */
+    wr32(FW_SHOOT_MODE_VA, 0); /* legacy size 6 migration via UI hook */
     unsigned initial = saves;
     idle_ticks(5);
     assert(saves == initial); /* non-UI tick never calls fw_save_settings */
@@ -306,7 +306,7 @@ static void check_settings(void) {
 
 static void check_size_tails(void) {
     volatile z52_nraw_opengate_state_t *st = z52_nraw_og_state();
-    wr32(FW_OG_SHOOT_MODE_VA, 1);
+    wr32(FW_SHOOT_MODE_VA, 1);
     wr32(FW_OG_VIDEO_FILE_TYPE_VA, Z52_VIDEO_FILE_TYPE_NRAW);
 
     /* 6K OpenGate: 3840x2560 output, 5760x3840 intermediate (zero 16:9 Y-offset in 0x4102F86C). */
@@ -351,7 +351,7 @@ int main(void) {
                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) == base);
     check_header(4);
     check_header(6);
-    wr32(FW_OG_SHOOT_MODE_VA, 1);
+    wr32(FW_SHOOT_MODE_VA, 1);
     wr32(FW_OG_VIDEO_FILE_TYPE_VA, 6);
     wr32(FW_OG_NRAW_SIZE_VA, 4);
     wr32(FW_OG_NRAW_RATE_VA, 6);
@@ -430,7 +430,7 @@ int main(void) {
         assert(rd16(out) == (sz == 6 ? 6048 : 4032));
         assert(rd16(out+2) == (sz == 6 ? 3402 : 2268));
     }
-    wr32(FW_OG_SHOOT_MODE_VA, 0);
+    wr32(FW_SHOOT_MODE_VA, 0);
     z52_nraw_opengate_tick();
     assert(z52_nraw_og_state()->applied_format == 0);
     check_size_tails();

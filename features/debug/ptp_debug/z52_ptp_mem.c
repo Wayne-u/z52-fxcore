@@ -44,18 +44,9 @@ void z52_ptp_vbar_ensure_local(void) {
         return; /* Refuse to install non-2KiB-aligned VBAR_EL1 */
     }
     /* Mask DAIF so preemption/core-migration cannot split VBAR_EL1 install and MPIDR_EL1 mask update */
-    uint64_t saved_daif = 0ULL;
+    z52_irq_flags_t saved_daif = z52_rtos_irq_save();
     uint64_t cur = 0ULL;
-    uint64_t mpidr = 0ULL;
-    __asm__ volatile(
-        "mrs %0, daif\n"
-        "msr daifset, #0xf\n"
-        "isb\n"
-        "mrs %1, vbar_el1\n"
-        : "=&r"(saved_daif), "=&r"(cur)
-        :
-        : "memory"
-    );
+    __asm__ volatile("mrs %0, vbar_el1\n" : "=r"(cur) :: "memory");
     if (cur != target) {
         __asm__ volatile(
             "msr vbar_el1, %0\n"
@@ -65,11 +56,10 @@ void z52_ptp_vbar_ensure_local(void) {
             : "memory"
         );
     }
-    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
-    uint32_t cpu_id = (uint32_t)(mpidr & 3ULL);
+    uint32_t cpu_id = z52_rtos_cpu_id();
     bb->vbar_active_va = target;
     __atomic_fetch_or(&bb->vbar_installed_mask, (1u << cpu_id), __ATOMIC_RELEASE);
-    __asm__ volatile("msr daif, %0\n" :: "r"(saved_daif) : "memory");
+    z52_rtos_irq_restore(saved_daif);
 #endif
 }
 
@@ -82,7 +72,7 @@ void z52_ptp_vbar_sync_all_cores(void) {
             z52_ptp_vbar_ensure_local();
         }
     }
-    (void)fw_mig_tsk(0, Z52_PTP_TASK_CPU);
+    (void)fw_mig_tsk(0, FW_RTOS_CPU_MAIN + 1u);
     z52_ptp_vbar_ensure_local();
 #endif
 }
@@ -101,17 +91,17 @@ static int ptp_safe_read_unit(uint64_t va, uint32_t width, uint8_t *dst) {
     } else if (width == 2u) {
         uint16_t v = 0u;
         if (z52_ptp_safe_read16(va, &v) != 0) return -1;
-        ptp_memcpy(dst, &v, 2u);
+        z52_mem_copy64(dst, &v, 2u);
         return 0;
     } else if (width == 4u) {
         uint32_t v = 0u;
         if (z52_ptp_safe_read32(va, &v) != 0) return -1;
-        ptp_memcpy(dst, &v, 4u);
+        z52_mem_copy64(dst, &v, 4u);
         return 0;
     } else {
         uint64_t v = 0ULL;
         if (z52_ptp_safe_read64(va, &v) != 0) return -1;
-        ptp_memcpy(dst, &v, 8u);
+        z52_mem_copy64(dst, &v, 8u);
         return 0;
     }
 #endif
@@ -120,22 +110,22 @@ static int ptp_safe_read_unit(uint64_t va, uint32_t width, uint8_t *dst) {
 static int ptp_safe_write_unit(uint64_t va, uint32_t width, const uint8_t *src) {
 #ifdef Z52_PTP_HOST_TEST
     uint64_t v = 0ULL;
-    ptp_memcpy(&v, src, width);
+    z52_mem_copy64(&v, src, width);
     return z52_ptp_host_safe_write(va, width, v);
 #else
     if (width == 1u) {
         return z52_ptp_safe_write8(va, src[0]);
     } else if (width == 2u) {
         uint16_t v = 0u;
-        ptp_memcpy(&v, src, 2u);
+        z52_mem_copy64(&v, src, 2u);
         return z52_ptp_safe_write16(va, v);
     } else if (width == 4u) {
         uint32_t v = 0u;
-        ptp_memcpy(&v, src, 4u);
+        z52_mem_copy64(&v, src, 4u);
         return z52_ptp_safe_write32(va, v);
     } else {
         uint64_t v = 0ULL;
-        ptp_memcpy(&v, src, 8u);
+        z52_mem_copy64(&v, src, 8u);
         return z52_ptp_safe_write64(va, v);
     }
 #endif
@@ -247,9 +237,9 @@ static void ptp_dcache_clean_range(uint64_t va, uint32_t len) {
 
 uint32_t z52_ptp_exec_sysregs(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     fxp2_sysregs_resp_t resp;
-    ptp_memzero(&resp, sizeof(resp));
+    z52_mem_zero(&resp, sizeof(resp));
     ptp_read_sysregs(&resp);
-    ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return FXP2_ST_OK;
 }
@@ -259,11 +249,11 @@ uint32_t z52_ptp_exec_translate(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         return FXP2_ST_ERR_BAD_ARG;
     }
     fxp2_translate_req_t req;
-    ptp_memcpy(&req, st->req_buf, sizeof(req));
+    z52_mem_copy64(&req, st->req_buf, sizeof(req));
     fxp2_translate_resp_t resp;
-    ptp_memzero(&resp, sizeof(resp));
+    z52_mem_zero(&resp, sizeof(resp));
     ptp_translate_va(req.va, req.write_check ? 1u : 0u, &resp);
-    ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return FXP2_ST_OK;
 }
@@ -273,7 +263,7 @@ uint32_t z52_ptp_exec_mem_read(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         return FXP2_ST_ERR_BAD_ARG;
     }
     fxp2_mem_req_t req;
-    ptp_memcpy(&req, st->req_buf, sizeof(req));
+    z52_mem_copy64(&req, st->req_buf, sizeof(req));
     if (!ptp_valid_width(req.width)) {
         return FXP2_ST_ERR_WIDTH;
     }
@@ -297,7 +287,7 @@ uint32_t z52_ptp_exec_mem_read(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         uint64_t last_page = (end_va - 1ULL) & ~0xFFFULL;
         for (;;) {
             fxp2_translate_resp_t tr;
-            ptp_memzero(&tr, sizeof(tr));
+            z52_mem_zero(&tr, sizeof(tr));
             ptp_translate_va(page, 0u, &tr);
             if (tr.fault != 0u) {
                 return FXP2_ST_ERR_FAULT;
@@ -331,7 +321,7 @@ uint32_t z52_ptp_exec_mem_write(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         return FXP2_ST_ERR_BAD_ARG;
     }
     fxp2_mem_req_t req;
-    ptp_memcpy(&req, st->req_buf, sizeof(req));
+    z52_mem_copy64(&req, st->req_buf, sizeof(req));
     if (!ptp_valid_width(req.width)) {
         return FXP2_ST_ERR_WIDTH;
     }
@@ -358,7 +348,7 @@ uint32_t z52_ptp_exec_mem_write(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
             return FXP2_ST_ERR_FLASH_FORBIDDEN;
         }
         fxp2_translate_resp_t tr;
-        ptp_memzero(&tr, sizeof(tr));
+        z52_mem_zero(&tr, sizeof(tr));
         ptp_translate_va(page, 1u, &tr);
         if (tr.fault != 0u) {
             return FXP2_ST_ERR_FAULT;
@@ -411,12 +401,12 @@ uint32_t z52_ptp_exec_native_call(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         return FXP2_ST_ERR_BAD_ARG;
     }
     fxp2_call_req_t req;
-    ptp_memcpy(&req, st->req_buf, sizeof(req));
+    z52_mem_copy64(&req, st->req_buf, sizeof(req));
     if (req.fn_va == 0ULL || (req.fn_va & 3ULL) != 0ULL) {
         return FXP2_ST_ERR_ALIGN;
     }
     fxp2_translate_resp_t tr;
-    ptp_memzero(&tr, sizeof(tr));
+    z52_mem_zero(&tr, sizeof(tr));
     ptp_translate_va(req.fn_va, 0u, &tr);
     if (tr.fault != 0u) {
         return FXP2_ST_ERR_FAULT;
@@ -427,7 +417,7 @@ uint32_t z52_ptp_exec_native_call(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     resp.ret_x0 = fn(
         req.args[0], req.args[1], req.args[2], req.args[3],
         req.args[4], req.args[5], req.args[6], req.args[7]);
-    ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return FXP2_ST_OK;
 }
@@ -436,13 +426,13 @@ uint32_t z52_ptp_exec_crash_dump(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     uint32_t req_flags = 0u;
     if (st->req_len >= sizeof(fxp2_crash_dump_req_t)) {
         fxp2_crash_dump_req_t req;
-        ptp_memcpy(&req, st->req_buf, sizeof(req));
+        z52_mem_copy64(&req, st->req_buf, sizeof(req));
         req_flags = req.flags;
     }
 
     z52_ptp_blackbox_t *bb = ptp_bb();
     fxp2_crash_dump_resp_t resp;
-    ptp_memzero(&resp, sizeof(resp));
+    z52_mem_zero(&resp, sizeof(resp));
 
     resp.magic = bb->magic;
     resp.version = bb->version;
@@ -471,9 +461,9 @@ uint32_t z52_ptp_exec_crash_dump(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     resp.spsr_el1 = bb->spsr_el1;
     resp.sp = bb->sp;
     resp.tpidr_el1 = bb->tpidr_el1;
-    ptp_memcpy(resp.regs, bb->regs, sizeof(resp.regs));
+    z52_mem_copy64(resp.regs, bb->regs, sizeof(resp.regs));
     if (resp.stack_valid > 0u) {
-        ptp_memcpy(resp.stack_dump, bb->stack_dump, resp.stack_valid);
+        z52_mem_copy64(resp.stack_dump, bb->stack_dump, resp.stack_valid);
     }
 
     if ((req_flags & FXP2_CRASH_DUMP_FLAG_CLEAR) != 0u) {
@@ -487,7 +477,7 @@ uint32_t z52_ptp_exec_crash_dump(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         }
     }
 
-    ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return FXP2_ST_OK;
 }

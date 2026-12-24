@@ -2,6 +2,7 @@
 #define Z52_LIVE_PHOTO_H
 
 #include <stdint.h>
+#include "z52_rtos.h"
 #include "z52_wave5.h"
 #include "z52_audio_rec.h"
 #include "z52_live_mux.h"
@@ -71,9 +72,8 @@ typedef struct z52_live_photo_state {
     uint32_t shutter_mute_off;  /* 0=Mute Shutter ON (default), 1=OFF */
     uint32_t shutter_muted;     /* 1 while we hold FW_SHUTTER_VOL_VA muted */
     uint32_t saved_shutter_vol; /* Saved stock FW_SHUTTER_VOL_VA value */
-    uint32_t task_started;
-    int32_t  task_id;
-    int32_t  mux_task_id;
+    z52_rtos_task_t cap_task;   /* Independent 3-state realtime Wave5 + audio capture task */
+    z52_rtos_task_t mux_task;   /* Independent 3-state async AAC-LC + SD mux task */
     uint32_t mux_state;         /* Z52_LIVE_MUX_IDLE / PENDING / RUNNING (CAS-guarded) */
     uint32_t mux_cancel;        /* 1 to abort in-flight mux_task cleanly */
     uint32_t mux_job_fid;       /* file_id published before MUX_PENDING */

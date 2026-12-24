@@ -110,7 +110,7 @@ void z52_obs_trace_emit(
     __atomic_thread_fence(__ATOMIC_RELEASE);
     ev->slot_id    = slot_id;
     ev->stage      = stage;
-    ev->cpu_id     = obs_read_cpu_id();
+    ev->cpu_id     = (uint8_t)z52_rtos_cpu_id();
     ev->cntpct_el0 = obs_read_cntpct();
     ev->tpidr_el1  = obs_read_tpidr();
     ev->sp_approx  = sp_approx;
@@ -157,7 +157,7 @@ static int obs_trace_stop_quiesce(z52_obs_trace_ctrl_t *tr) {
 #ifdef Z52_OBS_HOST_TEST
         z52_obs_host_yield();
 #else
-        (void)fw_dly_tsk(1u);
+        z52_rtos_sleep_ms(1u);
 #endif
     }
     tr->quiesce_timeouts++;
@@ -184,7 +184,7 @@ static uint32_t obs_cmd_trace_ctrl(
         return Z52_OBS_ST_ERR_BAD_ARG;
     }
     z52_obs_trace_ctrl_req_t req;
-    obs_memcpy(&req, req_buf, sizeof(req));
+    z52_mem_copy64(&req, req_buf, sizeof(req));
     z52_obs_trace_ctrl_t *tr = &obs->trace;
 
     if (req.op == Z52_OBS_TRACE_OP_STOP) {
@@ -216,7 +216,7 @@ static uint32_t obs_cmd_trace_ctrl(
     }
 
     z52_obs_trace_ctrl_resp_t resp;
-    obs_memzero(&resp, sizeof(resp));
+    z52_mem_zero(&resp, sizeof(resp));
     resp.accepting        = __atomic_load_n(&tr->accepting, __ATOMIC_ACQUIRE);
     resp.callbacks        = __atomic_load_n(&tr->callbacks, __ATOMIC_ACQUIRE);
     resp.write_seq        = __atomic_load_n(&tr->write_seq, __ATOMIC_ACQUIRE);
@@ -227,7 +227,7 @@ static uint32_t obs_cmd_trace_ctrl(
     resp.slot_mask_hi     = tr->slot_mask_hi;
     resp.probe_mask       = tr->probe_mask;
     resp.quiesce_timeouts = tr->quiesce_timeouts;
-    obs_memcpy(resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return Z52_OBS_ST_OK;
 }
@@ -243,7 +243,7 @@ static uint32_t obs_cmd_trace_read(
         return Z52_OBS_ST_ERR_BAD_ARG;
     }
     z52_obs_trace_read_req_t req;
-    obs_memcpy(&req, req_buf, sizeof(req));
+    z52_mem_copy64(&req, req_buf, sizeof(req));
 
     uint32_t max_fit = (max_resp_len - (uint32_t)sizeof(z52_obs_trace_read_resp_t)) / (uint32_t)sizeof(z52_obs_event_t);
     uint32_t want = (req.max_events == 0u || req.max_events > max_fit) ? max_fit : req.max_events;
@@ -275,19 +275,19 @@ static uint32_t obs_cmd_trace_read(
             break;
         }
         z52_obs_event_t snap;
-        obs_memcpy(&snap, src, sizeof(snap));
+        z52_mem_copy64(&snap, src, sizeof(snap));
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         uint32_t s2 = __atomic_load_n(&src->seq, __ATOMIC_ACQUIRE);
         if (s2 != cursor) {
             break;
         }
-        obs_memcpy(dst + copied * (uint32_t)sizeof(z52_obs_event_t), &snap, sizeof(snap));
+        z52_mem_copy64(dst + copied * (uint32_t)sizeof(z52_obs_event_t), &snap, sizeof(snap));
         copied++;
         cursor++;
     }
 
     z52_obs_trace_read_resp_t hdr;
-    obs_memzero(&hdr, sizeof(hdr));
+    z52_mem_zero(&hdr, sizeof(hdr));
     hdr.next_seq       = cursor;
     hdr.write_seq      = cur_write;
     hdr.oldest_seq     = (cur_write == 0u) ? 0u : oldest;
@@ -297,7 +297,7 @@ static uint32_t obs_cmd_trace_read(
     hdr.accepting      = __atomic_load_n(&tr->accepting, __ATOMIC_ACQUIRE);
     hdr.cntfrq_el0     = tr->cntfrq_el0;
 
-    obs_memcpy(resp_buf, &hdr, sizeof(hdr));
+    z52_mem_copy64(resp_buf, &hdr, sizeof(hdr));
     *out_len = (uint32_t)sizeof(hdr) + copied * (uint32_t)sizeof(z52_obs_event_t);
     return Z52_OBS_ST_OK;
 }
@@ -372,7 +372,7 @@ void z52_obs_lv_window_after(uint64_t *regs) {
 void z52_observer_init(void) {
     z52_observer_ram_t *obs = obs_ram();
     if (obs->magic != Z52_OBS_MAGIC) {
-        obs_memzero(obs, (uint32_t)sizeof(*obs));
+        z52_mem_zero(obs, (uint32_t)sizeof(*obs));
         obs->version          = 1u;
         obs->trace.accepting  = 0u; /* Even = stopped */
         obs->trace.cntfrq_el0 = obs_read_cntfrq();

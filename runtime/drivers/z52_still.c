@@ -147,7 +147,7 @@ uint32_t z52_still_read_movie_rec_state(void) {
 #ifdef Z52_STILL_HOST_TEST
     return z52_still_host_movie_rec_state();
 #else
-    return *(const volatile uint32_t *)(uintptr_t)FW_STILL_MOVIE_REC_STATE_VA;
+    return *(const volatile uint32_t *)(uintptr_t)FW_MOVIE_REC_STATE_VA;
 #endif
 }
 

@@ -1,4 +1,5 @@
 #include "photo_fx.h"
+#include "z52_cam_state.h"
 #include "z52_i18n.h"
 #include "z52_lv_pipe.h"
 #include "z52_osd.h"
@@ -30,14 +31,6 @@
 #define FX_JPEG_MAX_H         6144u
 #define FX_JPEG_MAX_STRIDE    16384u
 #define FX_JPEG_MAX_PLANE     (64ULL * 1024ULL * 1024ULL)
-
-static inline void fx_dmb_ishst(void) {
-#ifdef __aarch64__
-    __asm__ volatile("dmb ishst" ::: "memory");
-#else
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-#endif
-}
 
 static inline uint32_t fx_mmio_rd32(uint64_t base, uint32_t off) {
     return *(volatile const uint32_t *)(uintptr_t)(base + (uint64_t)off);
@@ -71,7 +64,7 @@ static void fx_init_if_needed(volatile z52_photo_fx_state_t *st) {
     st->pending_desc     = 0ULL;
     st->lv_delayed       = 0u;
     st->held_desc = st->input_y = 0;
-    fx_dmb_ishst();
+    z52_mem_wmb();
     st->magic = Z52_PHOTO_FX_MAGIC;
 }
 
@@ -96,7 +89,7 @@ static void fx_sync_from_persist(volatile z52_photo_fx_state_t *st) {
         st->grain_strength = (grain - 1u) % 3u;
     }
     st->persist_loaded = 1u;
-    fx_dmb_ishst();
+    z52_mem_wmb();
     if (mist != Z52_PHOTO_FX_MIST_OFF || grain != Z52_PHOTO_FX_GRAIN_OFF) {
         z52_gate_arm_from_menu();
     }
@@ -161,11 +154,6 @@ static inline uint32_t fx_seed(uint32_t seq) {
     return (seq * 0x9E3779B1u) ^ 0x5A35F11Au;
 }
 
-/* HSFC+ C15/C30 uses IMB layout 1; normal shooting and H+/CH+ use layout 4. */
-static inline int fx_hsfc_c15_c30_active(void) {
-    return *(volatile const uint32_t *)(uintptr_t)FW_STILL_IMB_LAYOUT_SEL_VA == 1u;
-}
-
 /* Clear frame pairing on C15/C30 entry. Leave lv_inflight/cache->busy to
  * slot 17 after, which releases any already-submitted display descriptor. */
 static void fx_lv_reset_pair_state(volatile z52_photo_fx_state_t *st) {
@@ -210,8 +198,8 @@ static int fx_lv_grade_frame(
     }
 
     /* Photo LiveView only (shoot_mode == 0, disp_state <= 1, never collide with False Color) */
-    uint32_t shoot_mode = *(volatile const uint32_t *)(uintptr_t)FW_SHOOT_MODE_VA;
-    uint32_t disp_state = *(volatile const uint32_t *)(uintptr_t)FW_DISP_VA_STATE_VA;
+    uint32_t shoot_mode = z52_cam_shoot_mode();
+    uint32_t disp_state = z52_cam_disp_state();
     if (shoot_mode != 0u || disp_state > 1u || z52_lv_pipe_fc_active()) {
         if (task_submit) {
             fx_lv_reset_pair_state(st);
@@ -357,7 +345,7 @@ void z52_photo_fx_lv_submit_before(uint64_t *regs) {
     if (st->mist_mode == Z52_PHOTO_FX_MIST_OFF && st->grain_mode == Z52_PHOTO_FX_GRAIN_OFF) {
         return;
     }
-    if (fx_hsfc_c15_c30_active()) {
+    if (z52_cam_is_hsfc_active()) {
         fx_lv_reset_pair_state(st);
         z52_lv_pipe_note_bypass(Z52_LV_OWNER_PHOTO_FX, Z52_LV_BYPASS_HSFC_PRECAP);
         return;
@@ -393,7 +381,7 @@ void z52_photo_fx_lv_disp_before(uint64_t *regs) {
     if (st->mist_mode == Z52_PHOTO_FX_MIST_OFF && st->grain_mode == Z52_PHOTO_FX_GRAIN_OFF) {
         return;
     }
-    if (fx_hsfc_c15_c30_active()) {
+    if (z52_cam_is_hsfc_active()) {
         fx_lv_reset_pair_state(st);
         z52_lv_pipe_note_bypass(Z52_LV_OWNER_PHOTO_FX, Z52_LV_BYPASS_HSFC_PRECAP);
         return;
@@ -412,9 +400,9 @@ enum { FX_X = 8, FX_Y = 132, FX_W = 68, FX_H = 30, FX_ALPHA = 224 };
 static void fx_paint_badge(volatile z52_photo_fx_state_t *st) {
     uint32_t badge = 0u;
     if ((st->mist_mode || st->grain_mode) && z52_feature_enabled(Z52_FEAT_PHOTO_FX) &&
-        !fx_hsfc_c15_c30_active() &&
-        *(volatile const uint32_t *)(uintptr_t)FW_SHOOT_MODE_VA == 0u &&
-        *(volatile const uint32_t *)(uintptr_t)FW_DISP_VA_STATE_VA <= 1u &&
+        !z52_cam_is_hsfc_active() &&
+        z52_cam_is_photo_mode() &&
+        z52_cam_is_lv_visible() &&
         !z52_lv_pipe_fc_active()) {
         badge = (st->mist_mode ? 1u : 0u) | (st->grain_mode ? 2u : 0u);
     }
@@ -526,14 +514,14 @@ void z52_photo_fx_pre_jpeg(uint64_t *regs) {
     }
 
     /* Strictly gate to Photo mode (0) and non-Playback (disp_state != 2 && != 3) */
-    uint32_t shoot_mode = *(volatile const uint32_t *)(uintptr_t)FW_SHOOT_MODE_VA;
-    uint32_t disp_state = *(volatile const uint32_t *)(uintptr_t)FW_DISP_VA_STATE_VA;
+    uint32_t shoot_mode = z52_cam_shoot_mode();
+    uint32_t disp_state = z52_cam_disp_state();
     if (shoot_mode != 0u || disp_state == 2u || disp_state == 3u) {
         return;
     }
 
     /* Auto-bypass HSFC+ C15/C30 high-speed bursts (IMB layout selector == 1) */
-    if (fx_hsfc_c15_c30_active()) {
+    if (z52_cam_is_hsfc_active()) {
         st->hsfc_bypasses++;
         return;
     }
@@ -594,7 +582,7 @@ void z52_photo_fx_pre_jpeg(uint64_t *regs) {
     st->last_w           = w;
     st->last_h           = h;
     st->processed_frames++;
-    fx_dmb_ishst();
+    z52_mem_wmb();
 }
 
 /* ---- Native Menu Callbacks ---- */
@@ -624,7 +612,7 @@ void z52_photo_fx_mist_menu_pick(uint32_t mode) {
     if (mode != Z52_PHOTO_FX_MIST_OFF) {
         z52_gate_arm_from_menu();
     }
-    fx_dmb_ishst();
+    z52_mem_wmb();
     (void)z52_setting_set_photo_fx_mist(mode);
 }
 
@@ -653,7 +641,7 @@ void z52_photo_fx_grain_menu_pick(uint32_t mode) {
     if (mode != Z52_PHOTO_FX_GRAIN_OFF) {
         z52_gate_arm_from_menu();
     }
-    fx_dmb_ishst();
+    z52_mem_wmb();
     (void)z52_setting_set_photo_fx_grain(mode);
 }
 
@@ -724,7 +712,7 @@ void z52_photo_fx_mist_str_set(uint32_t str) {
                                      : (Z52_PHOTO_FX_MIST_BLACK_20 + str);
         z52_photo_fx_mist_menu_pick(mode);
     }
-    fx_dmb_ishst();
+    z52_mem_wmb();
 }
 
 uint8_t z52_photo_fx_mist_is_off(void) {
@@ -777,7 +765,7 @@ void z52_photo_fx_grain_str_set(uint32_t str) {
                                       : (Z52_PHOTO_FX_GRAIN_HP5_LO + str);
         z52_photo_fx_grain_menu_pick(mode);
     }
-    fx_dmb_ishst();
+    z52_mem_wmb();
 }
 
 uint8_t z52_photo_fx_grain_is_off(void) {

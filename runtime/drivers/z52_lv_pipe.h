@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "z52_ram.h"
 #include "z52_mem.h"
+#include "z52_cam_state.h"
 #include "z52_lut_io.h"
 
 /* Passive check only. Never take a writable pointer from a DISP register.
@@ -220,7 +221,7 @@ static inline void z52_lv_read_drv_geom(uint64_t req, z52_lv_geom_t *g) {
     g->crop_w     = 0u;
     g->crop_h     = 0u;
     g->fmt        = 0u;
-    g->disp_state = *(volatile const uint32_t *)(uintptr_t)FW_DISP_VA_STATE_VA;
+    g->disp_state = z52_cam_disp_state();
     if (req != 0ULL) {
         /* 0x402D5D48..54 commits *(u32*)(req + 0x0C) into FW_DISP_VA_STATE_VA AFTER
          * slot 17 (0x402D5C28). Reading req+0x0C here detects the returning LiveView
@@ -328,9 +329,7 @@ static inline void z52_lv_guard_init(z52_lv_pipe_cache_t *c) {
     c->frame_seq           = 0u;
     c->last_owner          = Z52_LV_OWNER_NONE;
     c->last_bypass_reason  = Z52_LV_BYPASS_NONE;
-#if defined(__aarch64__)
-    __asm__ volatile("dmb ishst" ::: "memory");
-#endif
+    z52_mem_wmb();
     c->magic = Z52_LV_CACHE_MAGIC;
 }
 
@@ -346,14 +345,6 @@ typedef struct z52_lv_pipe_stats {
     uint32_t frame_seq;
     uint32_t last_bypass_reason;
 } z52_lv_pipe_stats_t;
-
-static inline void z52_lv_pipe_dmb_ishst(void) {
-#if defined(__aarch64__)
-    __asm__ volatile("dmb ishst" ::: "memory");
-#else
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-#endif
-}
 
 /* Query whether False Color currently holds a pre-display pixel request. */
 static inline int z52_lv_pipe_fc_active(void) {
@@ -374,10 +365,10 @@ static inline int z52_lv_pipe_set_fc_lut(const uint32_t *fc_lut) {
     }
     volatile z52_lv_pipe_ctrl_t *lv = &z52_core_ram()->lv;
     if (lv->fc_lut_va != va) {
-        z52_lv_pipe_dmb_ishst(); /* ensure caller table writes are visible before pointer publish */
+        z52_mem_wmb(); /* ensure caller table writes are visible before pointer publish */
         lv->fc_lut_va = va;
         lv->lut_gen++;
-        z52_lv_pipe_dmb_ishst();
+        z52_mem_wmb();
         return 1;
     }
     return 0;
@@ -389,7 +380,7 @@ static inline int z52_lv_pipe_clear_fc_lut(void) {
     if (lv->fc_lut_va != 0ULL) {
         lv->fc_lut_va = 0ULL;
         lv->lut_gen++;
-        z52_lv_pipe_dmb_ishst();
+        z52_mem_wmb();
         return 1;
     }
     return 0;
@@ -404,10 +395,10 @@ static inline int z52_lv_pipe_set_video_3dlut(const z52_video_3dlut_t *v3d) {
     }
     volatile z52_lv_pipe_ctrl_t *lv = &z52_core_ram()->lv;
     if (lv->log_lut_va != va) {
-        z52_lv_pipe_dmb_ishst(); /* ensure 3D LUT contents are visible before pointer publish */
+        z52_mem_wmb(); /* ensure 3D LUT contents are visible before pointer publish */
         lv->log_lut_va = va;
         lv->lut_gen++;
-        z52_lv_pipe_dmb_ishst();
+        z52_mem_wmb();
     }
     return 1;
 }
@@ -418,7 +409,7 @@ static inline void z52_lv_pipe_clear_video_3dlut(void) {
     if (lv->log_lut_va != 0ULL) {
         lv->log_lut_va = 0ULL;
         lv->lut_gen++;
-        z52_lv_pipe_dmb_ishst();
+        z52_mem_wmb();
     }
 }
 
@@ -427,7 +418,7 @@ static inline uint32_t z52_lv_pipe_bump_lut_gen(void) {
     volatile z52_lv_pipe_ctrl_t *lv = &z52_core_ram()->lv;
     uint32_t next = lv->lut_gen + 1u;
     lv->lut_gen = next;
-    z52_lv_pipe_dmb_ishst();
+    z52_mem_wmb();
     return next;
 }
 

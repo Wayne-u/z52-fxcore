@@ -6,6 +6,8 @@
 #include "z52_gate.h"
 #include "z52_ram.h"
 #include "z52_mem.h"
+#include "z52_rtos.h"
+#include "z52_cam_state.h"
 #include "z52_fs.h"
 
 static inline z52_live_photo_state_t *lp_state(void) {

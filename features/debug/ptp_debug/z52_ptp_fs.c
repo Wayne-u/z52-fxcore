@@ -85,7 +85,7 @@ int z52_ptp_fs_is_recording(void) {
 #ifdef Z52_PTP_HOST_TEST
     return 0;
 #else
-    return (*(const volatile uint32_t *)(uintptr_t)FW_MOVIE_REC_STATE_VA >= 2u) ? 1 : 0;
+    return z52_cam_is_recording();
 #endif
 }
 
@@ -100,8 +100,8 @@ static int32_t ptp_fs_list_enum_cb(const void *entry) {
     const uint8_t *e = (const uint8_t *)entry;
     char short_buf[16];
     char name_buf[48];
-    ptp_memzero(short_buf, sizeof(short_buf));
-    ptp_memzero(name_buf, sizeof(name_buf));
+    z52_mem_zero(short_buf, sizeof(short_buf));
+    z52_mem_zero(name_buf, sizeof(name_buf));
     uint32_t si = 0u;
     /* 8.3 short name field occupies bytes +0x00..+0x0C (max 12 chars + NUL); never read +0x0E LFN */
     while (si < 13u && e[si] != 0u) {
@@ -139,7 +139,7 @@ static int32_t ptp_fs_list_enum_cb(const void *entry) {
     }
 
     fxp2_fs_dir_entry_t rec;
-    ptp_memzero(&rec, sizeof(rec));
+    z52_mem_zero(&rec, sizeof(rec));
     uint64_t fsz = 0ULL;
     for (uint32_t b = 0u; b < 8u; b++) {
         fsz |= ((uint64_t)e[0x218u + b]) << (b * 8u);
@@ -147,12 +147,12 @@ static int32_t ptp_fs_list_enum_cb(const void *entry) {
     rec.size  = fsz;
     rec.attr  = (uint32_t)e[0x20E];
     rec.flags = has_lfn;
-    ptp_memcpy(rec.short_name, short_buf, sizeof(rec.short_name));
-    ptp_memcpy(rec.name, name_buf, sizeof(rec.name));
+    z52_mem_copy64(rec.short_name, short_buf, sizeof(rec.short_name));
+    z52_mem_copy64(rec.name, name_buf, sizeof(rec.name));
 
     uint32_t dst_off = (uint32_t)sizeof(fxp2_fs_list_resp_hdr_t)
                      + st->fs_list_returned * (uint32_t)sizeof(fxp2_fs_dir_entry_t);
-    ptp_memcpy(st->resp_buf + dst_off, &rec, sizeof(rec));
+    z52_mem_copy64(st->resp_buf + dst_off, &rec, sizeof(rec));
     st->fs_list_returned++;
     return 0;
 }
@@ -341,7 +341,7 @@ uint32_t z52_ptp_exec_fs_list(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         return FXP2_ST_ERR_BAD_ARG;
     }
     fxp2_fs_list_req_t req;
-    ptp_memcpy(&req, st->req_buf, sizeof(req));
+    z52_mem_copy64(&req, st->req_buf, sizeof(req));
     req.dir_path[FXP2_FS_LIST_PATH_MAX - 1u] = '\0';
 
     char path[FXP2_FS_LIST_PATH_MAX];
@@ -368,14 +368,14 @@ uint32_t z52_ptp_exec_fs_list(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
 #endif
 
     fxp2_fs_list_resp_hdr_t hdr;
-    ptp_memzero(&hdr, sizeof(hdr));
+    z52_mem_zero(&hdr, sizeof(hdr));
     hdr.total_seen  = st->fs_list_seen;
     hdr.returned    = st->fs_list_returned;
     hdr.has_more    = st->fs_list_has_more;
     hdr.fs_rc       = erc;
     hdr.start_index = req.start_index;
 
-    ptp_memcpy(st->resp_buf, &hdr, sizeof(hdr));
+    z52_mem_copy64(st->resp_buf, &hdr, sizeof(hdr));
     *out_len = (uint32_t)sizeof(hdr) + st->fs_list_returned * (uint32_t)sizeof(fxp2_fs_dir_entry_t);
     if (erc != 0 && (uint32_t)erc != 0x80000030u) {
         return FXP2_ST_ERR_FAULT;
@@ -389,7 +389,7 @@ uint32_t z52_ptp_exec_fs_open(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         return FXP2_ST_ERR_BAD_ARG;
     }
     fxp2_fs_open_req_t req;
-    ptp_memcpy(&req, st->req_buf, sizeof(req));
+    z52_mem_copy64(&req, st->req_buf, sizeof(req));
     req.path[FXP2_FS_LIST_PATH_MAX - 1u] = '\0';
     if (req.mode != FXP2_FS_OPEN_MODE_RDONLY && req.mode != FXP2_FS_OPEN_MODE_REPLACE) {
         return FXP2_ST_ERR_BAD_ARG;
@@ -415,7 +415,7 @@ uint32_t z52_ptp_exec_fs_open(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
 
     if (req.mode == FXP2_FS_OPEN_MODE_REPLACE && (req.flags & FXP2_FS_OPEN_FLAG_MKDIRS) != 0u) {
         char dirbuf[FXP2_FS_LIST_PATH_MAX];
-        ptp_memcpy(dirbuf, path, sizeof(dirbuf));
+        z52_mem_copy64(dirbuf, path, sizeof(dirbuf));
         for (uint32_t i = 3u; dirbuf[i] != '\0'; i++) {
             if (dirbuf[i] == '\\') {
                 dirbuf[i] = '\0';
@@ -430,7 +430,7 @@ uint32_t z52_ptp_exec_fs_open(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     uint64_t fsz = 0ULL;
     if (req.mode == FXP2_FS_OPEN_MODE_RDONLY) {
         uint8_t stat_buf[FW_FS_STAT_BUF_SIZE];
-        ptp_memzero(stat_buf, sizeof(stat_buf));
+        z52_mem_zero(stat_buf, sizeof(stat_buf));
         if (fw_fs_stat(path, stat_buf) != 0) {
             return FXP2_ST_ERR_FAULT;
         }
@@ -472,7 +472,7 @@ uint32_t z52_ptp_exec_fs_open(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     resp.fd        = fd;
     resp.max_chunk = Z52_SD_CHUNK_SIZE;
     resp.file_size = fsz;
-    ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return FXP2_ST_OK;
 }
@@ -501,7 +501,7 @@ uint32_t z52_ptp_exec_fs_write(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         return FXP2_ST_ERR_BAD_ARG;
     }
     fxp2_fs_write_req_t req;
-    ptp_memcpy(&req, st->req_buf, sizeof(req));
+    z52_mem_copy64(&req, st->req_buf, sizeof(req));
     if (req.chunk_len != st->req_bulk_len || req.chunk_len > Z52_SD_CHUNK_SIZE) {
         return FXP2_ST_ERR_BAD_ARG;
     }
@@ -526,7 +526,7 @@ uint32_t z52_ptp_exec_fs_write(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     resp.written = written;
     resp.crc32   = ~st->fs_crc_state;
     resp.new_off = st->fs_offset;
-    ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return FXP2_ST_OK;
 }
@@ -546,7 +546,7 @@ uint32_t z52_ptp_exec_fs_read(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         return FXP2_ST_ERR_BAD_ARG;
     }
     fxp2_fs_read_req_t req;
-    ptp_memcpy(&req, st->req_buf, sizeof(req));
+    z52_mem_copy64(&req, st->req_buf, sizeof(req));
     if (req.max_len == 0u || req.max_len > Z52_SD_CHUNK_SIZE) {
         return FXP2_ST_ERR_BAD_ARG;
     }
@@ -566,7 +566,7 @@ uint32_t z52_ptp_exec_fs_read(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
             resp.got     = 0u;
             resp.crc32   = ~st->fs_crc_state;
             resp.new_off = st->fs_offset;
-            ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+            z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
             *out_len = (uint32_t)sizeof(resp);
             return FXP2_ST_OK;
         }
@@ -584,7 +584,7 @@ uint32_t z52_ptp_exec_fs_read(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         } else {
             st->fs_rd_pre_state = 0u; /* Allow worker to prefetch next chunk into other slot */
         }
-        ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+        z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
         *out_len = (uint32_t)sizeof(resp);
         return FXP2_ST_OK;
     }
@@ -606,7 +606,7 @@ uint32_t z52_ptp_exec_fs_read(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     resp.got     = got;
     resp.crc32   = ~st->fs_crc_state;
     resp.new_off = st->fs_offset;
-    ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     st->resp_bulk_slot = 0u;
     st->resp_bulk_len = got;
@@ -627,7 +627,7 @@ uint32_t z52_ptp_exec_fs_close(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     resp.total_bytes = st->fs_offset;
     resp.crc32       = ~st->fs_crc_state;
     resp.close_rc    = z52_ptp_fs_close_active(st);
-    ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     if (pipe_err != 0u) {
         return pipe_err;
@@ -647,7 +647,7 @@ uint32_t z52_ptp_exec_fs_crc32(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         return FXP2_ST_ERR_BAD_ARG;
     }
     fxp2_fs_crc32_req_t req;
-    ptp_memcpy(&req, st->req_buf, sizeof(req));
+    z52_mem_copy64(&req, st->req_buf, sizeof(req));
     req.path[FXP2_FS_LIST_PATH_MAX - 1u] = '\0';
 
     char path[FXP2_FS_LIST_PATH_MAX];
@@ -660,7 +660,7 @@ uint32_t z52_ptp_exec_fs_crc32(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     uint32_t mgen = z52_fs_mount_gen(path[0]);
 
     uint8_t stat_buf[FW_FS_STAT_BUF_SIZE];
-    ptp_memzero(stat_buf, sizeof(stat_buf));
+    z52_mem_zero(stat_buf, sizeof(stat_buf));
     if (fw_fs_stat(path, stat_buf) != 0) {
         return FXP2_ST_ERR_FAULT;
     }
@@ -714,7 +714,7 @@ uint32_t z52_ptp_exec_fs_crc32(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     resp.file_size = fsz;
     resp.crc32     = ~crc;
     resp.fs_rc     = rc;
-    ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return (rc == 0 && rem == 0ULL) ? FXP2_ST_OK : FXP2_ST_ERR_FAULT;
 }

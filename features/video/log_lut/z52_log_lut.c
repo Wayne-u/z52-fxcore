@@ -1,6 +1,8 @@
 #include "z52_log_lut.h"
+#include "z52_cam_state.h"
 #include "z52_log_lut_tables.h"
 #include "z52_lut_hud_icons.h"
+#include "z52_mem.h"
 #include "z52_cube_fit.h"
 #include "z52_disp_va.h"
 #include "z52_gate.h"
@@ -67,7 +69,7 @@ static void log_lut_init_if_needed(volatile z52_log_lut_state_t *st) {
         log_lut_set_empty_slot(st, slot);
     }
 
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
     st->magic = Z52_LOG_LUT_MAGIC;
 }
 
@@ -78,7 +80,7 @@ static void log_lut_sync_from_persist(volatile z52_log_lut_state_t *st) {
     if (status == Z52_SETTING_STATUS_VALID || status == Z52_SETTING_STATUS_OUT_OF_RANGE) {
         st->persist_loaded = 1u;
         st->mode           = saved;
-        __asm__ volatile("dmb ishst" ::: "memory");
+        z52_mem_wmb();
         if (saved != Z52_LOG_LUT_MODE_OFF) z52_gate_arm_from_menu();
     }
 }
@@ -136,7 +138,7 @@ static void log_lut_scan_slots(volatile z52_log_lut_state_t *st) {
     st->sd_probe_done  = 1u;
     st->sd_slot_loaded = (st->imported_mask != 0u) ? 1u : 0u;
     log_lut_update_active_va(st);
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 }
 
 static void log_lut_hw_va_teardown(volatile z52_log_lut_state_t *st) {
@@ -167,15 +169,13 @@ static uint32_t compute_target_hw_va(
     if (!usable) return Z52_LOG_LUT_HW_VA_NONE;
 
     if (st->force_preview == 0u) {
-        uint32_t shoot_mode = *(volatile const uint32_t *)(uintptr_t)FW_SHOOT_MODE_VA;
-        uint8_t  hdr_flag   = *(volatile const uint8_t  *)(uintptr_t)FW_DISP_VA_HDR_VA;
         /* C1.20 uses separate menu/playback tables in state 2. Keep DISP passthrough
          * primed across menu open/close (display == 2) when a 3D LUT slot is active
          * so returning to LiveView never flashes a double-graded Frame 0 (3D LUT +
          * stock Log->Rec.709 baseline) before the next periodic tick / VSYNC. */
         int keep_in_menu = (display == 2u) &&
                            (st->pending_preview != 0u || mode >= Z52_LOG_LUT_USER_MIN);
-        if (shoot_mode != 1u || is_log_tone == 0u || (display > 1u && !keep_in_menu) || hdr_flag != 0u) {
+        if (!z52_cam_is_video_mode() || is_log_tone == 0u || (display > 1u && !keep_in_menu) || z52_cam_is_hdr_disp()) {
             return Z52_LOG_LUT_HW_VA_NONE;
         }
     }
@@ -245,9 +245,9 @@ void z52_log_lut_tick(void) {
 
     uint32_t fc_active = ((z52_core_ram()->osd.active_mask & Z52_OSD_OWNER_FC) != 0u ||
                           z52_lv_pipe_fc_active()) ? 1u : 0u;
-    uint32_t display     = *(volatile const uint32_t *)(uintptr_t)FW_DISP_VA_STATE_VA;
-    uint32_t shoot_mode  = *(volatile const uint32_t *)(uintptr_t)FW_SHOOT_MODE_VA;
-    uint8_t  hdr_flag    = *(volatile const uint8_t  *)(uintptr_t)FW_DISP_VA_HDR_VA;
+    uint32_t display     = z52_cam_disp_state();
+    int      in_video    = z52_cam_is_video_mode();
+    int      hdr_flag    = z52_cam_is_hdr_disp();
     uint32_t is_log_tone = z52_disp_va_is_video_log_tone();
     uint32_t target      = compute_target_hw_va(st, mode, fc_active, display, is_log_tone);
 
@@ -259,7 +259,7 @@ void z52_log_lut_tick(void) {
                     fc_active == 0u &&
                     mode >= Z52_LOG_LUT_USER_MIN && mode <= Z52_LOG_LUT_USER_MAX &&
                     (st->loaded_mask & (1u << (mode - 1u))) != 0u &&
-                    (st->force_preview != 0u || (shoot_mode == 1u && hdr_flag == 0u && is_log_tone != 0u)));
+                    (st->force_preview != 0u || (in_video && !hdr_flag && is_log_tone != 0u)));
     if (want_v3d && log_lut_ensure_v3d_ready(st, mode) &&
         z52_lv_pipe_set_video_3dlut((const z52_video_3dlut_t *)(uintptr_t)Z52_LUT_VIDEO_3D_VA)) {
         /* Armed via Layer-2 LV pipeline driver */
@@ -275,7 +275,7 @@ void z52_log_lut_tick(void) {
         st->pending_preview = 0u;
         st->menu_paused = fc_active;
         st->osd_painted = 0u;
-        uint32_t show_fc = (fc_active != 0u && (shoot_mode == 1u || st->force_preview != 0u)) ? 1u : 0u;
+        uint32_t show_fc = (fc_active != 0u && (in_video || st->force_preview != 0u)) ? 1u : 0u;
         z52_disp_va_set_lut_hud_state(show_fc ? Z52_LUT_HUD_SHOW_FC : Z52_LUT_HUD_STOCK);
         return;
     }
@@ -336,7 +336,7 @@ static void log_lut_select_slot(uint32_t idx) {
     log_lut_update_active_va(st);
     z52_lv_pipe_clear_video_3dlut();
     z52_core_ram()->osd.active_mask &= ~Z52_OSD_OWNER_LOG_LUT;
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 
     if (idx != Z52_LOG_LUT_MODE_OFF) z52_gate_arm_from_menu();
     else log_lut_hw_va_teardown(st);
@@ -489,7 +489,7 @@ static int32_t log_lut_mgr_import_file(const z52_fs_dir_item_t *item, char drive
             st->hw_va_slot = 0u;
             z52_log_lut_tick();
         }
-        __asm__ volatile("dmb ishst" ::: "memory");
+        z52_mem_wmb();
     }
     return rc;
 }

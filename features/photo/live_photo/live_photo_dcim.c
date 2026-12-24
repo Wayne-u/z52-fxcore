@@ -69,7 +69,7 @@ static int lp_io_cancelled(void *v) {
 
 static void lp_io_yield(void *v) {
     (void)v;
-    fw_dly_tsk(1u);
+    z52_rtos_yield();
 }
 
 void z52_lp_init_io_ops(z52_live_io_ops_t *io, lp_fs_ctx_t *fctx,

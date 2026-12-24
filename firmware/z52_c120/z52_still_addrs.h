@@ -71,7 +71,6 @@
 #define FW_STILL_PRECAP_RING_VA       0x0A03D1B0E8ULL /* Pre-release capture frame ring */
 #define FW_STILL_PRECAP_DEPTH_VA      0x0A03D1FC84ULL /* Active pre-release ring depth (u32; 0 = d3 OFF) */
 #define FW_STILL_HSFC_SPEED_CUR_VA    0x0A03D1FC98ULL /* Current HSFC+ speed code (u32) */
-#define FW_STILL_MOVIE_REC_STATE_VA   0x0A03D1C07CULL /* >= 2 while movie recording is active */
 #define FW_STILL_BE_ACTIVE_CNT_VA     0x0A03D1F650ULL /* Active BE_RECPC job counter */
 #define FW_STILL_SLEEP_INHIBIT_VA     0x0A0304E228ULL /* System sleep inhibit bitmask */
 #define FW_STILL_G1_INFLIGHT_JOB_VA   0x0A03CE6B50ULL /* Group 1 (SD slots 0/1) in-flight job ptr */

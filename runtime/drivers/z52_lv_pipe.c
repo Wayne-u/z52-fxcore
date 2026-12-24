@@ -107,9 +107,7 @@ static void lv_prepare_fc_planar(
     }
     c->fc_cache_va  = fc_va;
     c->fc_cache_gen = cur_gen;
-#if defined(__aarch64__)
-    __asm__ volatile("dmb ishst" ::: "memory");
-#endif
+    z52_mem_wmb();
 }
 
 #if defined(__aarch64__) && defined(__ARM_NEON)
@@ -499,8 +497,7 @@ static int lv_pipe_grade_frame(
         }
         return 0;
     }
-    uint32_t shoot_mode = *(volatile const uint32_t *)(uintptr_t)FW_SHOOT_MODE_VA;
-    if (shoot_mode != 1u) {
+    if (!z52_cam_is_video_mode()) {
         lv->active_owner = Z52_LV_OWNER_NONE;
         z52_lv_pipe_note_bypass(owner, Z52_LV_BYPASS_WRONG_SHOOT_MODE);
         lv_fc_reset_pair(cache);

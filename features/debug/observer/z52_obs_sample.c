@@ -103,7 +103,7 @@ void z52_obs_capture_frame_sample(uint64_t req) {
     for (uint32_t r = 0u; r < roi_h; r++) {
         uint64_t off = (uint64_t)(roi_y + r) * (uint64_t)g.ystride + (uint64_t)g.crop_x0 + (uint64_t)roi_x;
         if (off + roi_w <= y_bytes && dst_off + roi_w <= Z52_OBS_FRAME_BUF_MAX) {
-            obs_memcpy(obs->frame_buf + dst_off, y_base + off, roi_w);
+            z52_mem_copy64(obs->frame_buf + dst_off, y_base + off, roi_w);
             dst_off += roi_w;
         }
     }
@@ -137,7 +137,7 @@ void z52_obs_capture_frame_sample(uint64_t req) {
                     uint64_t off = (uint64_t)(uv_roi_y + r) * (uint64_t)g.uvstride
                                  + (uint64_t)g.crop_x0 + (uint64_t)roi_x;
                     if (off + roi_w <= uv_bytes && dst_off + roi_w <= Z52_OBS_FRAME_BUF_MAX) {
-                        obs_memcpy(obs->frame_buf + dst_off, uv_base + off, roi_w);
+                        z52_mem_copy64(obs->frame_buf + dst_off, uv_base + off, roi_w);
                         dst_off += roi_w;
                         uv_copied += roi_w;
                     }
@@ -188,7 +188,7 @@ uint32_t z52_obs_cmd_sample_arm(
         return Z52_OBS_ST_ERR_BAD_ARG;
     }
     z52_obs_sample_arm_req_t req;
-    obs_memcpy(&req, req_buf, sizeof(req));
+    z52_mem_copy64(&req, req_buf, sizeof(req));
 
     if (req.op == Z52_OBS_SAMPLE_OP_CANCEL) {
         uint32_t cur = __atomic_load_n(&obs->frame.state, __ATOMIC_ACQUIRE);
@@ -221,8 +221,8 @@ uint32_t z52_obs_cmd_sample_arm(
     }
 
     z52_obs_frame_hdr_t hdr_snap;
-    obs_memcpy(&hdr_snap, &obs->frame, sizeof(hdr_snap));
-    obs_memcpy(resp_buf, &hdr_snap, sizeof(hdr_snap));
+    z52_mem_copy64(&hdr_snap, &obs->frame, sizeof(hdr_snap));
+    z52_mem_copy64(resp_buf, &hdr_snap, sizeof(hdr_snap));
     *out_len = (uint32_t)sizeof(hdr_snap);
     return Z52_OBS_ST_OK;
 }
@@ -238,14 +238,14 @@ uint32_t z52_obs_cmd_sample_read(
         return Z52_OBS_ST_ERR_BAD_ARG;
     }
     z52_obs_sample_read_req_t req;
-    obs_memcpy(&req, req_buf, sizeof(req));
+    z52_mem_copy64(&req, req_buf, sizeof(req));
 
     uint32_t st = __atomic_load_n(&obs->frame.state, __ATOMIC_ACQUIRE);
     if (st != Z52_OBS_FS_READY) {
         z52_obs_sample_read_resp_t empty;
-        obs_memzero(&empty, sizeof(empty));
+        z52_mem_zero(&empty, sizeof(empty));
         empty.state = st;
-        obs_memcpy(resp_buf, &empty, sizeof(empty));
+        z52_mem_copy64(resp_buf, &empty, sizeof(empty));
         *out_len = (uint32_t)sizeof(empty);
         return Z52_OBS_ST_OK;
     }
@@ -262,7 +262,7 @@ uint32_t z52_obs_cmd_sample_read(
 
     uint8_t *dst = resp_buf + sizeof(z52_obs_sample_read_resp_t);
     if (want > 0u) {
-        obs_memcpy(dst, obs->frame_buf + req.offset, want);
+        z52_mem_copy64(dst, obs->frame_buf + req.offset, want);
     }
 
     z52_obs_sample_read_resp_t resp;
@@ -272,7 +272,7 @@ uint32_t z52_obs_cmd_sample_read(
     resp.chunk_crc32  = z52_obs_crc32(dst, want);
     resp.sample_crc32 = obs->frame.crc32;
     resp.state        = st;
-    obs_memcpy(resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp) + want;
     return Z52_OBS_ST_OK;
 }

@@ -5,16 +5,17 @@
 #include <stdint.h>
 
 #include "fw_api.h"
+#include "z52_cam_state.h"
 #include "z52_fs.h"
 #include "z52_loader.h"
+#include "z52_mem.h"
 #include "z52_ptp_bb.h"
 #include "z52_ptp_proto.h"
 #include "z52_ram_slots.h"
+#include "z52_rtos.h"
 
 #define Z52_PTP_DEBUG_MAGIC       0x5A355054u  /* "Z5PT" */
 #define Z52_PTP_TASK_STACK_BYTES  8192u
-#define Z52_PTP_TASK_PRIO         180u         /* Low priority (1..256; never starves LV/UI/USB) */
-#define Z52_PTP_TASK_CPU          1u           /* Initial processor ID 1 (CPU0), affinity=-1 (any) */
 #define Z52_PTP_GATE_POLL_PERIOD  25u          /* Refresh WL.DBG gate every ~50 ms (25 * 2 ms) */
 #define Z52_PTP_TOMBSTONE_COUNT   8u
 
@@ -42,10 +43,9 @@ typedef struct z52_ptp_debug_ram {
     uint32_t ops_buf[144];
 
     /* Runtime state & gate */
-    uint32_t magic;
-    int32_t  task_id;
-    uint32_t task_started;
-    uint32_t task_ticks;
+    uint32_t        magic;
+    z52_rtos_task_t task;
+    uint32_t        task_ticks;
     uint32_t dbg_gate_active;
     uint32_t dbg_gate_drive;
     uint32_t dbg_gate_mount_gen;
@@ -214,62 +214,8 @@ static inline int ptp_write_is_authorized(const z52_ptp_debug_ram_t *st, uint32_
             cur_sid == req_session) ? 1 : 0;
 }
 
-typedef uint64_t ptp_u64_alias_t __attribute__((__may_alias__));
-typedef uint32_t ptp_u32_alias_t __attribute__((__may_alias__));
-
-static inline void ptp_memzero(void *dst, uint32_t len) {
-    uint8_t *p = (uint8_t *)dst;
-    for (uint32_t i = 0u; i < len; i++) {
-        p[i] = 0u;
-    }
-}
-
-static inline void ptp_memcpy(void *dst, const void *src, uint32_t len) {
-    uint8_t *d = (uint8_t *)dst;
-    const uint8_t *s = (const uint8_t *)src;
-    uintptr_t mis = (uintptr_t)d | (uintptr_t)s;
-    if ((mis & 7u) == 0u) {
-        ptp_u64_alias_t *d64 = (ptp_u64_alias_t *)d;
-        const ptp_u64_alias_t *s64 = (const ptp_u64_alias_t *)s;
-        uint32_t n64 = len >> 3;
-        for (uint32_t i = 0u; i < n64; i++) {
-            d64[i] = s64[i];
-        }
-        uint32_t done = n64 << 3;
-        d += done;
-        s += done;
-        len -= done;
-    } else if ((mis & 3u) == 0u) {
-        /* M1: Stock fw_ptp_payload() returns 4 mod 8; 4-byte fast path gives 4x bulk speed */
-        ptp_u32_alias_t *d32 = (ptp_u32_alias_t *)d;
-        const ptp_u32_alias_t *s32 = (const ptp_u32_alias_t *)s;
-        uint32_t n32 = len >> 2;
-        for (uint32_t i = 0u; i < n32; i++) {
-            d32[i] = s32[i];
-        }
-        uint32_t done = n32 << 2;
-        d += done;
-        s += done;
-        len -= done;
-    }
-    for (uint32_t i = 0u; i < len; i++) {
-        d[i] = s[i];
-    }
-}
-
 static inline int ptp_gate_is_open(const z52_ptp_debug_ram_t *st) {
     return (__atomic_load_n(&st->dbg_gate_active, __ATOMIC_ACQUIRE) != 0u) ? 1 : 0;
-}
-
-static inline void ptp_wake_worker(z52_ptp_debug_ram_t *st) {
-#ifndef Z52_PTP_HOST_TEST
-    int32_t tid = __atomic_load_n(&st->task_id, __ATOMIC_ACQUIRE);
-    if (tid > 0) {
-        (void)fw_wup_tsk(tid);
-    }
-#else
-    (void)st;
-#endif
 }
 
 #ifdef Z52_PTP_HOST_TEST

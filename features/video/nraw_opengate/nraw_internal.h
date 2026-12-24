@@ -3,8 +3,10 @@
 
 #include "nraw_opengate.h"
 #include "nraw_plan.h"
+#include "z52_cam_state.h"
 #include "z52_hud_addrs.h"
 #include "z52_mem.h"
+#include "z52_rtos.h"
 
 /* Feature-internal helpers shared across nraw_opengate.c, nraw_menu.c, and nraw_hooks.c. */
 
@@ -58,16 +60,6 @@ static inline void wle16_u(uint64_t va, uint32_t v) {
 
 static inline uint32_t rle32_u(uint64_t va) {
     return rle16_u(va) | (rle16_u(va + 2ULL) << 16);
-}
-
-static inline uint32_t nraw_og_cpu_slot(void) {
-#ifdef __aarch64__
-    uint64_t mpidr = 0ULL;
-    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
-    return (uint32_t)(mpidr & 3ULL);
-#else
-    return 0u;
-#endif
 }
 
 static inline uint32_t og_block_mixed(uint64_t va) {
@@ -140,7 +132,7 @@ static inline uint32_t og_in_movie_nraw(volatile const z52_nraw_opengate_state_t
     if (st->force_apply != 0u) {
         return 1u;
     }
-    if (rd32(FW_OG_SHOOT_MODE_VA) != 1u) {
+    if (!z52_cam_is_video_mode()) {
         return 0u;
     }
     return (rd32(FW_OG_VIDEO_FILE_TYPE_VA) == Z52_VIDEO_FILE_TYPE_NRAW) ? 1u : 0u;

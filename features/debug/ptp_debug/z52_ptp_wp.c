@@ -11,21 +11,14 @@ void z52_ptp_wp_apply_local(const z52_ptp_blackbox_t *bb) {
     (void)bb;
 #else
     z52_ptp_vbar_ensure_local();
-    uint64_t saved_daif = 0ULL;
+    z52_irq_flags_t saved_daif = z52_rtos_irq_save();
     __asm__ volatile(
-        "mrs %0, daif\n"
-        "msr daifset, #0xf\n"
-        "isb\n"
         "msr oslar_el1, xzr\n"
         "isb\n"
-        : "=&r"(saved_daif)
-        :
-        : "memory"
+        ::: "memory"
     );
 
-    uint64_t mpidr = 0ULL;
-    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
-    uint32_t cpu_id = (uint32_t)(mpidr & 3ULL);
+    uint32_t cpu_id = z52_rtos_cpu_id();
     uint32_t snap_gen = __atomic_load_n(&bb->wp_ctrl.config_gen, __ATOMIC_ACQUIRE);
 
     uint64_t wvr0 = bb->wp_ctrl.slots[0].wvr;
@@ -129,7 +122,7 @@ void z52_ptp_wp_apply_local(const z52_ptp_blackbox_t *bb) {
     if (any_en) {
         saved_daif &= ~(1ULL << 9);
     }
-    __asm__ volatile("msr daif, %0\n" :: "r"(saved_daif) : "memory");
+    z52_rtos_irq_restore(saved_daif);
 #endif
 }
 
@@ -155,7 +148,7 @@ void z52_ptp_wp_sync_all_cores(z52_ptp_blackbox_t *bb) {
 #ifndef Z52_PTP_HOST_TEST
     /* All online EXPEED 7 cores (CPU0/1/2) sync automatically on their next 1 ms tick
      * via z52_ptp_vbar_irq_common (+0x080/+0x280); wait briefly so remote cores settle. */
-    (void)fw_dly_tsk(8u);
+    z52_rtos_sleep_ms(8u);
 #else
     bb->wp_ctrl.cpu_synced_gen[0] = new_gen;
 #endif
@@ -186,7 +179,7 @@ uint32_t z52_ptp_exec_wp_set(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         return FXP2_ST_ERR_BAD_ARG;
     }
     fxp2_wp_set_req_t req;
-    ptp_memcpy(&req, st->req_buf, sizeof(req));
+    z52_mem_copy64(&req, st->req_buf, sizeof(req));
     if (req.slot >= Z52_PTP_WP_MAX_SLOTS || req.mode < 1u || req.mode > 3u) {
         return FXP2_ST_ERR_BAD_ARG;
     }
@@ -240,11 +233,11 @@ uint32_t z52_ptp_exec_wp_set(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     z52_ptp_wp_sync_all_cores(bb);
 
     fxp2_wp_read_hdr_t resp;
-    ptp_memzero(&resp, sizeof(resp));
+    z52_mem_zero(&resp, sizeof(resp));
     resp.active_mask     = __atomic_load_n(&bb->wp_ctrl.active_mask, __ATOMIC_ACQUIRE);
     resp.hit_seq         = __atomic_load_n(&bb->wp_ctrl.hit_seq, __ATOMIC_ACQUIRE);
     resp.synced_cpu_mask = ptp_wp_compute_synced_mask(bb);
-    ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return FXP2_ST_OK;
 }
@@ -256,7 +249,7 @@ uint32_t z52_ptp_exec_wp_clear(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     }
     fxp2_wp_clear_req_t req = { 0xFFFFFFFFu, 0u };
     if (st->req_len >= sizeof(fxp2_wp_clear_req_t)) {
-        ptp_memcpy(&req, st->req_buf, sizeof(req));
+        z52_mem_copy64(&req, st->req_buf, sizeof(req));
     }
     z52_ptp_blackbox_t *bb = ptp_bb();
     uint32_t cur_mask = __atomic_load_n(&bb->wp_ctrl.active_mask, __ATOMIC_ACQUIRE);
@@ -280,18 +273,18 @@ uint32_t z52_ptp_exec_wp_clear(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     /* Only clear hit ring & snapshot when ALL watchpoints & breakpoints are disarmed */
     if (req.reset_hits != 0u && new_mask == 0u) {
         __atomic_store_n(&bb->wp_ctrl.hit_seq, 0u, __ATOMIC_RELEASE);
-        ptp_memzero(bb->wp_hits, (uint32_t)sizeof(bb->wp_hits));
-        ptp_memzero(&bb->hit_snap, (uint32_t)sizeof(bb->hit_snap));
+        z52_mem_zero(bb->wp_hits, (uint32_t)sizeof(bb->wp_hits));
+        z52_mem_zero(&bb->hit_snap, (uint32_t)sizeof(bb->hit_snap));
         for (uint32_t i = 0u; i < 4u; i++) {
             bb->wp_ctrl.cpu_step[i].step_count = 0u;
         }
     }
     fxp2_wp_read_hdr_t resp;
-    ptp_memzero(&resp, sizeof(resp));
+    z52_mem_zero(&resp, sizeof(resp));
     resp.active_mask     = __atomic_load_n(&bb->wp_ctrl.active_mask, __ATOMIC_ACQUIRE);
     resp.hit_seq         = __atomic_load_n(&bb->wp_ctrl.hit_seq, __ATOMIC_ACQUIRE);
     resp.synced_cpu_mask = ptp_wp_compute_synced_mask(bb);
-    ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return FXP2_ST_OK;
 }
@@ -316,24 +309,24 @@ uint32_t z52_ptp_exec_wp_read(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
             uint32_t s1 = __atomic_load_n(&src->seq, __ATOMIC_ACQUIRE);
             if (s1 != s) continue;
             z52_ptp_wp_hit_t snap;
-            ptp_memcpy(&snap, src, sizeof(snap));
+            z52_mem_copy64(&snap, src, sizeof(snap));
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
             if (__atomic_load_n(&src->seq, __ATOMIC_ACQUIRE) != s) continue;
-            ptp_memcpy(hits_dst + copied * (uint32_t)sizeof(snap), &snap, sizeof(snap));
+            z52_mem_copy64(hits_dst + copied * (uint32_t)sizeof(snap), &snap, sizeof(snap));
             copied++;
         }
     }
 
     fxp2_wp_read_hdr_t hdr;
-    ptp_memzero(&hdr, sizeof(hdr));
+    z52_mem_zero(&hdr, sizeof(hdr));
     hdr.active_mask     = __atomic_load_n(&bb->wp_ctrl.active_mask, __ATOMIC_ACQUIRE);
     hdr.hit_seq         = cur_seq;
     hdr.synced_cpu_mask = ptp_wp_compute_synced_mask(bb);
     hdr.hit_count       = copied;
     hdr.step_total      = step_sum;
 
-    ptp_memcpy(st->resp_buf, &hdr, hdr_sz);
-    ptp_memcpy(st->resp_buf + hdr_sz, bb->wp_ctrl.slots, slots_sz);
+    z52_mem_copy64(st->resp_buf, &hdr, hdr_sz);
+    z52_mem_copy64(st->resp_buf + hdr_sz, bb->wp_ctrl.slots, slots_sz);
     *out_len = hdr_sz + slots_sz + copied * (uint32_t)sizeof(z52_ptp_wp_hit_t);
     return FXP2_ST_OK;
 }
@@ -351,7 +344,7 @@ uint32_t z52_ptp_exec_bp_set(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         return FXP2_ST_ERR_BAD_ARG;
     }
     fxp2_bp_set_req_t req;
-    ptp_memcpy(&req, st->req_buf, sizeof(req));
+    z52_mem_copy64(&req, st->req_buf, sizeof(req));
     if (req.slot >= Z52_PTP_BP_MAX_SLOTS) {
         return FXP2_ST_ERR_BAD_ARG;
     }
@@ -401,11 +394,11 @@ uint32_t z52_ptp_exec_bp_set(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     z52_ptp_wp_sync_all_cores(bb);
 
     fxp2_wp_read_hdr_t resp;
-    ptp_memzero(&resp, sizeof(resp));
+    z52_mem_zero(&resp, sizeof(resp));
     resp.active_mask     = __atomic_load_n(&bb->wp_ctrl.active_mask, __ATOMIC_ACQUIRE);
     resp.hit_seq         = __atomic_load_n(&bb->wp_ctrl.hit_seq, __ATOMIC_ACQUIRE);
     resp.synced_cpu_mask = ptp_wp_compute_synced_mask(bb);
-    ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return FXP2_ST_OK;
 }
@@ -417,7 +410,7 @@ uint32_t z52_ptp_exec_bp_clear(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     }
     fxp2_bp_clear_req_t req = { 0xFFFFFFFFu, 0u };
     if (st->req_len >= sizeof(fxp2_bp_clear_req_t)) {
-        ptp_memcpy(&req, st->req_buf, sizeof(req));
+        z52_mem_copy64(&req, st->req_buf, sizeof(req));
     }
     z52_ptp_blackbox_t *bb = ptp_bb();
     uint32_t cur_mask = __atomic_load_n(&bb->wp_ctrl.active_mask, __ATOMIC_ACQUIRE);
@@ -439,18 +432,18 @@ uint32_t z52_ptp_exec_bp_clear(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     __atomic_store_n(&bb->wp_ctrl.active_mask, new_mask, __ATOMIC_RELEASE);
     if (req.reset_hits != 0u && new_mask == 0u) {
         __atomic_store_n(&bb->wp_ctrl.hit_seq, 0u, __ATOMIC_RELEASE);
-        ptp_memzero(bb->wp_hits, (uint32_t)sizeof(bb->wp_hits));
-        ptp_memzero(&bb->hit_snap, (uint32_t)sizeof(bb->hit_snap));
+        z52_mem_zero(bb->wp_hits, (uint32_t)sizeof(bb->wp_hits));
+        z52_mem_zero(&bb->hit_snap, (uint32_t)sizeof(bb->hit_snap));
         for (uint32_t i = 0u; i < 4u; i++) {
             bb->wp_ctrl.cpu_step[i].step_count = 0u;
         }
     }
     fxp2_wp_read_hdr_t resp;
-    ptp_memzero(&resp, sizeof(resp));
+    z52_mem_zero(&resp, sizeof(resp));
     resp.active_mask     = __atomic_load_n(&bb->wp_ctrl.active_mask, __ATOMIC_ACQUIRE);
     resp.hit_seq         = __atomic_load_n(&bb->wp_ctrl.hit_seq, __ATOMIC_ACQUIRE);
     resp.synced_cpu_mask = ptp_wp_compute_synced_mask(bb);
-    ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return FXP2_ST_OK;
 }
@@ -463,19 +456,19 @@ uint32_t z52_ptp_exec_dbg_snap(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     }
 
     z52_ptp_dbg_snap_t snap;
-    ptp_memzero(&snap, sizeof(snap));
+    z52_mem_zero(&snap, sizeof(snap));
     for (uint32_t attempt = 0u; attempt < 4u; attempt++) {
         uint32_t s1 = __atomic_load_n(&bb->hit_snap.seq, __ATOMIC_ACQUIRE);
         if (s1 == 0u) {
             continue;
         }
-        ptp_memcpy(&snap, &bb->hit_snap, sizeof(snap));
+        z52_mem_copy64(&snap, &bb->hit_snap, sizeof(snap));
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         uint32_t s2 = __atomic_load_n(&bb->hit_snap.seq, __ATOMIC_ACQUIRE);
         if (s1 == s2 && __atomic_load_n(&bb->wp_ctrl.snap_lock, __ATOMIC_ACQUIRE) == 0u) {
             break;
         }
-        ptp_memzero(&snap, sizeof(snap));
+        z52_mem_zero(&snap, sizeof(snap));
     }
 
     fxp2_dbg_snap_hdr_t hdr;
@@ -487,9 +480,9 @@ uint32_t z52_ptp_exec_dbg_snap(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     uint32_t hdr_sz = (uint32_t)sizeof(hdr);
     uint32_t bp_sz  = Z52_PTP_BP_MAX_SLOTS * (uint32_t)sizeof(z52_ptp_bp_slot_t);
     uint32_t sn_sz  = (uint32_t)sizeof(snap);
-    ptp_memcpy(st->resp_buf, &hdr, hdr_sz);
-    ptp_memcpy(st->resp_buf + hdr_sz, bb->bp_slots, bp_sz);
-    ptp_memcpy(st->resp_buf + hdr_sz + bp_sz, &snap, sn_sz);
+    z52_mem_copy64(st->resp_buf, &hdr, hdr_sz);
+    z52_mem_copy64(st->resp_buf + hdr_sz, bb->bp_slots, bp_sz);
+    z52_mem_copy64(st->resp_buf + hdr_sz + bp_sz, &snap, sn_sz);
     *out_len = hdr_sz + bp_sz + sn_sz;
     return FXP2_ST_OK;
 }

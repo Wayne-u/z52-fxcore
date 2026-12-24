@@ -120,11 +120,11 @@ static uint32_t build_motion_xmp(uint8_t *out, uint32_t mp4_bytes, uint32_t pres
 
     uint32_t n = 4u;
     mux_put_be(out, 0xFFE10000u, 4u);
-    mux_copy(out + n, p0, (uint32_t)(sizeof(p0) - 1u)); n += (uint32_t)(sizeof(p0) - 1u);
+    z52_mem_copy64(out + n, p0, (uint32_t)(sizeof(p0) - 1u)); n += (uint32_t)(sizeof(p0) - 1u);
     n += fmt_dec(out + n, press_us);
-    mux_copy(out + n, p1, (uint32_t)(sizeof(p1) - 1u)); n += (uint32_t)(sizeof(p1) - 1u);
+    z52_mem_copy64(out + n, p1, (uint32_t)(sizeof(p1) - 1u)); n += (uint32_t)(sizeof(p1) - 1u);
     n += fmt_dec(out + n, mp4_bytes + 32u); /* includes 32-byte Samsung SEFT trailer */
-    mux_copy(out + n, p2, (uint32_t)(sizeof(p2) - 1u)); n += (uint32_t)(sizeof(p2) - 1u);
+    z52_mem_copy64(out + n, p2, (uint32_t)(sizeof(p2) - 1u)); n += (uint32_t)(sizeof(p2) - 1u);
     mux_put_be(out + 2u, n - 2u, 2u);
     return n;
 }
@@ -159,7 +159,7 @@ static uint32_t patch_exif_android_oppo(uint8_t *seg, uint32_t seg_len) {
                             'A','S','C','I','I', 0, 0, 0,
                             'o','p','l','u','s','_','8','3','8','8','6','0','8'
                         };
-                        mux_copy(t + at, oppo, 21u);
+                        z52_mem_copy64(t + at, oppo, 21u);
                     }
                 }
             }
@@ -345,7 +345,7 @@ int z52_live_mux_android_jpeg(const z52_live_io_ops_t *io,
     uint8_t tail[32];
     mux_put_le(tail + 0, 0x0A300000u, 4u);
     mux_put_le(tail + 4, 16u, 4u);
-    mux_copy(tail + 8, "MotionPhoto_Data", 16u);
+    z52_mem_copy64(tail + 8, "MotionPhoto_Data", 16u);
     z52_live_mux_out_write(&o, tail, 24u);
 
     uint8_t mp4h[40];

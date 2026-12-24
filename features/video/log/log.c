@@ -2,6 +2,7 @@
 #include "z52_disp_va.h"
 #include "z52_hud_addrs.h"
 #include "z52_log_hud_icons.h"
+#include "z52_mem.h"
 #include "z52_settings.h"
 #include "z52_log_tables.h"
 
@@ -26,7 +27,7 @@ static void z52_log_init_if_needed(volatile z52_log_state_t *st) {
     st->persist_saves    = 0u;
     st->nctg_tag_count   = 0u;
     st->nctg_name_count  = 0u;
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
     st->magic = Z52_LOG_MAGIC;
 }
 
@@ -40,7 +41,7 @@ void z52_log_sync_from_persist(void) {
     if (z52_setting_read_log_mode(&mode) == Z52_SETTING_STATUS_VALID) {
         st->persist_loaded = 1u;
         st->requested_mode = mode;
-        __asm__ volatile("dmb ishst" ::: "memory");
+        z52_mem_wmb();
         if (mode != Z52_LOG_MODE_NLOG) {
             z52_gate_arm_from_menu();
         }
@@ -80,7 +81,7 @@ static void z52_log_restore_stock(void) {
     copy_u16((volatile uint16_t *)(uintptr_t)FW_DATA_NLG12_NLOG2_VA, bk->nlg12,   229u);
     copy_i16((volatile int16_t *)(uintptr_t)FW_DATA_M2_NLOG_VA,     bk->m2_nlog, 9u);
     copy_i16((volatile int16_t *)(uintptr_t)FW_DATA_CPXS_VA,        bk->cpxs,    32u * 6u);
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 
     /* Register Stock N-Log baseline with Layer-2 DISP VA driver (arbitrated safely) */
     z52_disp_va_set_m1_baseline(Z52_LOG_MODE_NLOG, NULL, NULL, NULL, NULL);
@@ -110,7 +111,7 @@ static void z52_log_apply_custom(uint32_t mode) {
             cpxs[node * 6u + k] = k_z52_cpxs_const[k];
         }
     }
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 
     /* 2. Register S-Log3 / Log3G10 View Assist baseline via Layer-2 DISP VA driver */
     z52_disp_va_set_m1_baseline(mode, va_mlcd, va_mevf, va_blcd, va_bevf);
@@ -178,7 +179,7 @@ void z52_log_menu_pick(uint32_t mode) {
     }
     st->persist_loaded = 1u;
     st->requested_mode = mode;
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 
     if (mode != Z52_LOG_MODE_NLOG) {
         z52_gate_arm_from_menu();

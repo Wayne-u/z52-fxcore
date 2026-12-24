@@ -1,6 +1,8 @@
 #include "z52_wave5.h"
 #include "fw_api.h"
 #include "z52_mem.h"
+#include "z52_rtos.h"
+#include "z52_cam_state.h"
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
@@ -45,8 +47,7 @@ static int w5_imb_borrow(uint32_t bytes, void **out_desc, uint64_t *out_pa, uint
     *out_desc = (void *)0;
     *out_pa = 0ULL;
     *out_actual = 0u;
-    if (W5_RD32(FW_SHOOT_MODE_VA) != 0u ||
-        W5_RD32(FW_STILL_IMB_LAYOUT_SEL_VA) == FW_IMB_LAYOUT_HSFC) return -1;
+    if (!z52_cam_is_photo_mode() || z52_cam_is_hsfc_active()) return -1;
     if (!fw_imb_pid_active(FW_IMB_PID_RAW_WORK)) return -2;
     void *d = fw_imb_alloc(W5_IMB_TAG, FW_IMB_PID_RAW_WORK, bytes);
     if (!d) return -3;
@@ -215,7 +216,7 @@ int z52_w5_open(z52_w5_ctx_t *w) {
                 fail_rc = -12;
                 goto fail_exit;
             }
-            fw_dly_tsk(1u);
+            z52_rtos_sleep_ms(1u);
         }
     }
 
@@ -575,7 +576,7 @@ int z52_w5_encode_nv(z52_w5_ctx_t *w,
         }
         if (__atomic_load_n(&w->release_req, __ATOMIC_ACQUIRE)) { rc = -6; goto done; }
         if (z52_mem_now_us() - t0 > W5_WAIT_US) { rc = -7; goto done; }
-        fw_dly_tsk(1u);
+        z52_rtos_sleep_ms(1u);
     }
 
     uint64_t bs0 = w->region[Z52_W5_R_BS0];
@@ -664,21 +665,15 @@ void z52_w5_close(z52_w5_ctx_t *w) {
                             break;
                         }
                     }
-                    if (!done) fw_dly_tsk(1u);
+                    if (!done) z52_rtos_sleep_ms(1u);
                 }
             }
             (void)fw_w5_trigger(st, 0u, (k + 1u) % Z52_W5_SLOTS, 0u, 0u);
-            uint64_t t1 = z52_mem_now_us();
-            while (W5_WSTATE(st) != 5u && (z52_mem_now_us() - t1) < 1000000ULL) {
-                fw_dly_tsk(1u);
-            }
+            Z52_RTOS_WAIT_UNTIL_US(W5_WSTATE(st) == 5u, 1000000ULL, 1u);
         }
         (void)fw_w5_finish(st);
         (void)fw_w5_exit(FW_W5_LIVE_CLIENT);
-        uint64_t t2 = z52_mem_now_us();
-        while (W5_RD64(FW_W5_VDI_BASE_VA) != 0ULL && (z52_mem_now_us() - t2) < 1000000ULL) {
-            fw_dly_tsk(1u);
-        }
+        Z52_RTOS_WAIT_UNTIL_US(W5_RD64(FW_W5_VDI_BASE_VA) == 0ULL, 1000000ULL, 1u);
         w->closes++;
     }
     if (w->block_desc) {
@@ -702,10 +697,7 @@ void z52_w5_preempt(z52_w5_ctx_t *w) {
     if (!w->magic && !w->arena_desc && !w->block_desc) return;
     __atomic_store_n(&w->release_req, 1u, __ATOMIC_RELEASE);
     w->preempts++;
-    uint64_t t0 = z52_mem_now_us();
-    while (__atomic_load_n(&w->busy, __ATOMIC_ACQUIRE) != 0u &&
-           (z52_mem_now_us() - t0) < W5_PREEMPT_WAIT_US) {
-        fw_dly_tsk(1u);
-    }
+    Z52_RTOS_WAIT_UNTIL_US(
+        __atomic_load_n(&w->busy, __ATOMIC_ACQUIRE) == 0u, W5_PREEMPT_WAIT_US, 1u);
     z52_w5_close(w);
 }

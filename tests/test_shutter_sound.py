@@ -244,7 +244,8 @@ static uint16_t g_persist_raw  = 0u;
 #define Z52_SHUTTER_SND_EN_VA      ((uintptr_t)&g_shutter_en)
 #define Z52_SHUTTER_SND_TYPE_VA    ((uintptr_t)&g_shutter_type)
 #define Z52_SHUTTER_VOL_VA         ((uintptr_t)&g_shutter_vol)
-#define Z52_SILENT_MODE_VA         ((uintptr_t)&g_silent_mode)
+#undef FW_SILENT_MODE_VA
+#define FW_SILENT_MODE_VA          ((uintptr_t)&g_silent_mode)
 
 /* Stubs for gate, persist, fs, wav_io */
 void z52_gate_arm_from_menu(void) { g_armed = 1; }

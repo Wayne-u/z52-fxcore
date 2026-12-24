@@ -3,6 +3,7 @@
 
 #include "z52_isp_mipu.h"
 #include "z52_mem.h"
+#include "z52_cam_state.h"
 
 /* Driver-internal helpers shared between z52_isp_mipu.c (LiveView / Stage-0 / control)
  * and z52_isp_mipu_still.c (MIPU Main still capture). */
@@ -11,14 +12,6 @@ extern const uint16_t z52_isp_mipu_cpxs_col_offs[FW_MIPU_S2_CPXS_ROWS];
 extern const uint8_t  z52_isp_mipu_cpxs_flg_idx[FW_MIPU_S2_CPXS_ROWS];
 extern const uint16_t z52_isp_mipu_rgb65_col_offs[3];
 extern const uint8_t  z52_isp_mipu_rgb65_flg_idx[3];
-
-static inline void mipu_dmb_ishst(void) {
-#ifdef __aarch64__
-    __asm__ volatile("dmb ishst" ::: "memory");
-#else
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-#endif
-}
 
 static inline int mipu_ptr_valid(uint64_t ptr, uint64_t len) {
     if (ptr == 0ULL || (ptr & 3ULL) != 0ULL) {
@@ -60,7 +53,7 @@ static inline int mipu_is_active_now(volatile const z52_isp_mipu_ram_t *st) {
         (st->grade.flags & Z52_MIPU_GRADE_VALID) == 0u) {
         return 0;
     }
-    uint32_t shoot_mode = *(volatile const uint32_t *)(uintptr_t)FW_SHOOT_MODE_VA;
+    uint32_t shoot_mode = z52_cam_shoot_mode();
     if (shoot_mode >= 31u) {
         return 0;
     }

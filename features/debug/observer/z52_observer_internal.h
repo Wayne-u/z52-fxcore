@@ -11,6 +11,7 @@
 #include "z52_mem.h"
 #include "z52_observer.h"
 #include "z52_ram_slots.h"
+#include "z52_rtos.h"
 
 #ifdef Z52_RAM_OBSERVER_SIZE
 _Static_assert(sizeof(z52_observer_ram_t) <= Z52_RAM_OBSERVER_SIZE,
@@ -33,28 +34,11 @@ static inline z52_observer_ram_t *obs_ram(void) {
     return (z52_observer_ram_t *)(uintptr_t)Z52_RAM_OBSERVER_VA;
 }
 
-static inline void obs_memzero(void *dst, uint32_t len) {
-    uint8_t *p = (uint8_t *)dst;
-    for (uint32_t i = 0u; i < len; i++) {
-        p[i] = 0u;
-    }
-}
-
-static inline void obs_memcpy(void *dst, const void *src, uint32_t len) {
-    uint8_t *d = (uint8_t *)dst;
-    const uint8_t *s = (const uint8_t *)src;
-    for (uint32_t i = 0u; i < len; i++) {
-        d[i] = s[i];
-    }
-}
-
 static inline uint64_t obs_read_cntpct(void) {
 #ifdef Z52_OBS_HOST_TEST
     return z52_obs_host_cntpct();
 #else
-    uint64_t v = 0ULL;
-    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(v));
-    return v;
+    return z52_mem_cntpct();
 #endif
 }
 
@@ -62,9 +46,7 @@ static inline uint32_t obs_read_cntfrq(void) {
 #ifdef Z52_OBS_HOST_TEST
     return z52_obs_host_cntfrq();
 #else
-    uint64_t v = 0ULL;
-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(v));
-    return (uint32_t)v;
+    return (uint32_t)z52_mem_cntfrq();
 #endif
 }
 
@@ -75,16 +57,6 @@ static inline uint64_t obs_read_tpidr(void) {
     uint64_t v = 0ULL;
     __asm__ volatile("mrs %0, tpidr_el1" : "=r"(v));
     return v;
-#endif
-}
-
-static inline uint8_t obs_read_cpu_id(void) {
-#ifdef Z52_OBS_HOST_TEST
-    return 0u;
-#else
-    uint64_t v = 0ULL;
-    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(v));
-    return (uint8_t)(v & 3ULL);
 #endif
 }
 

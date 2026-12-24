@@ -2,33 +2,10 @@
 #define Z52_LIVE_MUX_INTERNAL_H
 
 #include "z52_live_mux.h"
+#include "z52_mem.h"
 
 #define MUX_TAG(a, b, c, d) \
     (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
-
-static inline void mux_copy(void *dst, const void *src, uint32_t n) {
-    uint8_t *d = (uint8_t *)dst;
-    const uint8_t *s = (const uint8_t *)src;
-    uint32_t i = 0u;
-    if ((((uintptr_t)d | (uintptr_t)s) & 7u) == 0u) {
-        uint64_t *d64 = (uint64_t *)(void *)d;
-        const uint64_t *s64 = (const uint64_t *)(const void *)s;
-        uint32_t n64 = n >> 3;
-        uint32_t k = 0u;
-        for (; k + 4u <= n64; k += 4u) {
-            uint64_t a = s64[k], b = s64[k + 1u], c = s64[k + 2u], e = s64[k + 3u];
-            d64[k] = a; d64[k + 1u] = b; d64[k + 2u] = c; d64[k + 3u] = e;
-        }
-        for (; k < n64; k++) d64[k] = s64[k];
-        i = n64 << 3;
-    }
-    for (; i < n; i++) d[i] = s[i];
-}
-
-static inline void mux_zero(void *dst, uint32_t n) {
-    uint8_t *d = (uint8_t *)dst;
-    while (n--) *d++ = 0u;
-}
 
 static inline uint32_t mux_strlen(const char *s) {
     uint32_t n = 0u;

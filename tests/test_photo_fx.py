@@ -284,6 +284,7 @@ static uint16_t g_drv_cy1 = 128u;
 #define Z52_RAM_H
 #define Z52_GATE_H
 #define Z52_MEM_H
+static inline void z52_mem_wmb(void) { __atomic_thread_fence(__ATOMIC_RELEASE); }
 #define Z52_DISP_VA_H
 #define Z52_FEAT_PHOTO_FX           (1u << 12)
 typedef struct {

@@ -18,8 +18,8 @@ void z52_og_plan_type_mov_before(uint64_t *regs) {
     if (fmt != Z52_NRAW_FMT_6K_16_9 && fmt != Z52_NRAW_FMT_6K_3_2_OG) {
         return;
     }
-    st->saved_plan_type_ctx[nraw_og_cpu_slot()] = regs[0];
-    __asm__ volatile("dmb ishst" ::: "memory");
+    st->saved_plan_type_ctx[z52_rtos_cpu_id()] = regs[0];
+    z52_mem_wmb();
 }
 
 void z52_og_plan_type_mov_after(uint64_t *regs) {
@@ -27,7 +27,7 @@ void z52_og_plan_type_mov_after(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC) {
         return;
     }
-    uint32_t cpu = nraw_og_cpu_slot();
+    uint32_t cpu = z52_rtos_cpu_id();
     uint64_t ctx = st->saved_plan_type_ctx[cpu];
     st->saved_plan_type_ctx[cpu] = 0ULL;
     if (!dram_ptr_ok(ctx, 0x390ULL)) {
@@ -75,8 +75,8 @@ void z52_og_plan_before(uint64_t *regs) {
         return;
     }
     if (og_active_32_kind(st) != 0u) {
-        st->saved_plan_spec[nraw_og_cpu_slot()] = regs[2];
-        __asm__ volatile("dmb ishst" ::: "memory");
+        st->saved_plan_spec[z52_rtos_cpu_id()] = regs[2];
+        z52_mem_wmb();
     }
 }
 
@@ -85,7 +85,7 @@ void z52_og_plan_after(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC) {
         return;
     }
-    uint32_t cpu  = nraw_og_cpu_slot();
+    uint32_t cpu  = z52_rtos_cpu_id();
     uint64_t spec = st->saved_plan_spec[cpu];
     st->saved_plan_spec[cpu] = 0ULL;
 
@@ -128,10 +128,10 @@ void z52_og_dims_before(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC || og_active_32_kind(st) != 6u) {
         return;
     }
-    uint32_t cpu = nraw_og_cpu_slot();
+    uint32_t cpu = z52_rtos_cpu_id();
     st->saved_dims_spec[cpu] = regs[0];
     st->saved_dims_out[cpu]  = regs[1];
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 }
 
 void z52_og_dims_after(uint64_t *regs) {
@@ -139,7 +139,7 @@ void z52_og_dims_after(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC) {
         return;
     }
-    uint32_t cpu  = nraw_og_cpu_slot();
+    uint32_t cpu  = z52_rtos_cpu_id();
     uint64_t spec = st->saved_dims_spec[cpu];
     uint64_t out  = st->saved_dims_out[cpu];
     st->saved_dims_spec[cpu] = 0ULL;
@@ -167,11 +167,11 @@ void z52_og_sens_copy_before(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC || og_active_32_kind(st) == 0u) {
         return;
     }
-    uint32_t cpu = nraw_og_cpu_slot();
+    uint32_t cpu = z52_rtos_cpu_id();
     st->saved_sens_dst[cpu] = regs[0];
     st->saved_sens_src[cpu] = regs[1];
     st->saved_sens_len[cpu] = (uint32_t)regs[2];
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 }
 
 void z52_og_sens_copy_after(uint64_t *regs) {
@@ -180,7 +180,7 @@ void z52_og_sens_copy_after(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC) {
         return;
     }
-    uint32_t cpu = nraw_og_cpu_slot();
+    uint32_t cpu = z52_rtos_cpu_id();
     uint64_t dst = st->saved_sens_dst[cpu];
     uint64_t src = st->saved_sens_src[cpu];
     uint32_t len = st->saved_sens_len[cpu];
@@ -278,8 +278,8 @@ void z52_og_cls_before(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC || og_active_32_kind(st) == 0u) {
         return;
     }
-    st->saved_cls_in[nraw_og_cpu_slot()] = regs[0];
-    __asm__ volatile("dmb ishst" ::: "memory");
+    st->saved_cls_in[z52_rtos_cpu_id()] = regs[0];
+    z52_mem_wmb();
 }
 
 void z52_og_cls_after(uint64_t *regs) {
@@ -287,7 +287,7 @@ void z52_og_cls_after(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC) {
         return;
     }
-    uint32_t cpu = nraw_og_cpu_slot();
+    uint32_t cpu = z52_rtos_cpu_id();
     uint64_t in  = st->saved_cls_in[cpu];
     st->saved_cls_in[cpu] = 0ULL;
 
@@ -495,10 +495,10 @@ void z52_og_nraw_header_before(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC || og_active_32_kind(st) == 0u) {
         return;
     }
-    uint32_t cpu = nraw_og_cpu_slot();
+    uint32_t cpu = z52_rtos_cpu_id();
     st->saved_nraw_hdr_mode[cpu] = (uint32_t)regs[0];
     st->saved_nraw_hdr_out[cpu]  = regs[3];
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 }
 
 void z52_og_nraw_header_after(uint64_t *regs) {
@@ -507,7 +507,7 @@ void z52_og_nraw_header_after(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC) {
         return;
     }
-    uint32_t cpu  = nraw_og_cpu_slot();
+    uint32_t cpu  = z52_rtos_cpu_id();
     uint32_t mode = st->saved_nraw_hdr_mode[cpu];
     uint64_t out  = st->saved_nraw_hdr_out[cpu];
     st->saved_nraw_hdr_mode[cpu] = 0u;
@@ -548,7 +548,7 @@ static uint64_t scale_rate_bps(
 void z52_nraw_rate_row_before(uint64_t *regs) {
     volatile z52_nraw_opengate_state_t *st = z52_nraw_og_state();
     if (st->magic != Z52_NRAW_OG_MAGIC) return;
-    uint32_t cpu = nraw_og_cpu_slot();
+    uint32_t cpu = z52_rtos_cpu_id();
     st->saved_rate_row_ptr[cpu] = 0ULL;
     if (!og_in_movie_nraw(st) || !z52_feature_enabled(Z52_FEAT_OPENGATE_NRAW) ||
         !dram_ptr_ok(regs[0], 16u)) return;
@@ -557,14 +557,14 @@ void z52_nraw_rate_row_before(uint64_t *regs) {
     if (normal > 1u) return;
     st->rate_normal[cpu] = (uint8_t)normal;
     st->saved_rate_row_ptr[cpu] = regs[1];
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 }
 
 void z52_nraw_rate_row_after(uint64_t *regs) {
     (void)regs;
     volatile z52_nraw_opengate_state_t *st = z52_nraw_og_state();
     if (st->magic != Z52_NRAW_OG_MAGIC) return;
-    uint32_t cpu = nraw_og_cpu_slot();
+    uint32_t cpu = z52_rtos_cpu_id();
     uint64_t row_va = st->saved_rate_row_ptr[cpu];
     st->saved_rate_row_ptr[cpu] = 0ULL;
     if (!dram_ptr_ok(row_va, sizeof(z52_nraw_rate_row_t)) || (row_va & 7u) ||
@@ -609,10 +609,10 @@ void z52_og_active_geom_before(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC || og_effective_format(st) == Z52_NRAW_FMT_4K_16_9) {
         return;
     }
-    uint32_t cpu = nraw_og_cpu_slot();
+    uint32_t cpu = z52_rtos_cpu_id();
     st->saved_active_in[cpu]       = regs[0];
     st->saved_active_geom_ptr[cpu] = regs[1];
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 }
 
 void z52_og_active_geom_after(uint64_t *regs) {
@@ -621,7 +621,7 @@ void z52_og_active_geom_after(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC) {
         return;
     }
-    uint32_t cpu    = nraw_og_cpu_slot();
+    uint32_t cpu    = z52_rtos_cpu_id();
     uint64_t in_va  = st->saved_active_in[cpu];
     uint64_t out_va = st->saved_active_geom_ptr[cpu];
     st->saved_active_in[cpu]       = 0ULL;
@@ -667,10 +667,10 @@ void z52_og_coded_geom_before(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC || og_effective_format(st) == Z52_NRAW_FMT_4K_16_9) {
         return;
     }
-    uint32_t cpu = nraw_og_cpu_slot();
+    uint32_t cpu = z52_rtos_cpu_id();
     st->saved_coded_in[cpu]       = regs[0];
     st->saved_coded_geom_ptr[cpu] = regs[1];
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 }
 
 void z52_og_coded_geom_after(uint64_t *regs) {
@@ -679,7 +679,7 @@ void z52_og_coded_geom_after(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC) {
         return;
     }
-    uint32_t cpu    = nraw_og_cpu_slot();
+    uint32_t cpu    = z52_rtos_cpu_id();
     uint64_t in_va  = st->saved_coded_in[cpu];
     uint64_t out_va = st->saved_coded_geom_ptr[cpu];
     st->saved_coded_in[cpu]       = 0ULL;
@@ -712,10 +712,10 @@ void z52_og_reduced_geom_before(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC || og_effective_format(st) == Z52_NRAW_FMT_4K_16_9) {
         return;
     }
-    uint32_t cpu = nraw_og_cpu_slot();
+    uint32_t cpu = z52_rtos_cpu_id();
     st->saved_reduced_in[cpu]       = regs[0];
     st->saved_reduced_geom_ptr[cpu] = regs[1];
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 }
 
 void z52_og_reduced_geom_after(uint64_t *regs) {
@@ -724,7 +724,7 @@ void z52_og_reduced_geom_after(uint64_t *regs) {
     if (st->magic != Z52_NRAW_OG_MAGIC) {
         return;
     }
-    uint32_t cpu    = nraw_og_cpu_slot();
+    uint32_t cpu    = z52_rtos_cpu_id();
     uint64_t in_va  = st->saved_reduced_in[cpu];
     uint64_t out_va = st->saved_reduced_geom_ptr[cpu];
     st->saved_reduced_in[cpu]       = 0ULL;

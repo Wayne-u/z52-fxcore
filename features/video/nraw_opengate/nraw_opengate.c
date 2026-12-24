@@ -22,7 +22,7 @@ static uint32_t og_swap16(uint64_t va, uint32_t stock_v, uint32_t open_v, uint32
     }
     if (cur == other) {
         wr16(va, (uint16_t)want);
-        __asm__ volatile("dmb ishst" ::: "memory");
+        z52_mem_wmb();
         return ((uint32_t)rd16(va) == want) ? 0u : 1u;
     }
     return 1u;
@@ -56,7 +56,7 @@ void z52_nraw_og_init_if_needed(volatile z52_nraw_opengate_state_t *st) {
     st->stock_tenc0_idx7    = 15u;
     st->stock_tenc1_idx7    = 15u;
     update_bitrate_estimate(st, 4032u, 2268u, 15u);
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
     st->magic = Z52_NRAW_OG_MAGIC;
 }
 
@@ -228,7 +228,7 @@ static void og_sync_data_tables(volatile z52_nraw_opengate_state_t *st, uint32_t
         }
     }
 
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
     st->og_sync_foreign   = bad;
     st->og_synced_kind    = kind;
     st->og_tables_swapped = (kind != 0u) ? 1u : 0u;
@@ -272,7 +272,7 @@ static void nraw_og_backup_stock(volatile z52_nraw_opengate_state_t *st) {
         st->stock_rec6_block[i] = rd8(FW_OG_REC6_VA + 0x202ULL + i);
         st->stock_rec4_block[i] = rd8(FW_OG_REC4_VA + 0x202ULL + i);
     }
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
     st->backup_ready = 1u;
 }
 
@@ -336,7 +336,7 @@ static void og_apply_format(volatile z52_nraw_opengate_state_t *st, uint32_t fmt
         set_nctg_hooks(st, 1u);
         st->apply_count++;
     }
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
     st->applied_format = fmt;
 }
 
@@ -440,12 +440,12 @@ void z52_og_settings_before(uint64_t *regs) {
         }
         __atomic_store_n(&st->restore_checked, 0u, __ATOMIC_RELEASE);
         st->shadow_saves++;
-        __asm__ volatile("dmb ishst" ::: "memory");
+        z52_mem_wmb();
         return;
     }
 
     /* Runtime save: copy descriptors and only the bank(s) needing compatibility conversion. */
-    volatile z52_og_snapshot_t *s = &st->snapshots[nraw_og_cpu_slot()];
+    volatile z52_og_snapshot_t *s = &st->snapshots[z52_rtos_cpu_id()];
     for (unsigned i = 0; i < FW_OG_SETTINGS_COUNT; i++)
         for (unsigned j = 0; j < 3; j++)
             s->descriptors[i][j] = rd64(FW_OG_SETTINGS_TABLE + 24u * i + 8u * j);
@@ -460,7 +460,7 @@ void z52_og_settings_before(uint64_t *regs) {
     for (unsigned i = 0; i < 4; i++) s->header[i] = rd64(hdr + 8u * i);
     s->header[1] = (uintptr_t)s->descriptors;
     st->shadow_saves++;
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
     regs[2] = (uintptr_t)s->header;
 }
 
@@ -473,10 +473,10 @@ static void og_restore_once(volatile z52_nraw_opengate_state_t *st) {
         !z52_feature_enabled(Z52_FEAT_OPENGATE_NRAW) || st->pending_format ||
         rd32(FW_OG_POWER_STATE_VA) >= FW_OG_POWER_SHUTDOWN ||
         rd32(FW_OG_LV_MODE_VA) == 7u || rd32(FW_OG_LV_PHASE_VA) == 3u ||
-        rd32(FW_STILL_MOVIE_REC_STATE_VA) >= 2u || og_release_held()) return;
+        z52_cam_is_recording() || og_release_held()) return;
 
     uint32_t size = rd32(FW_OG_NRAW_SIZE_VA), rate = rd32(FW_OG_NRAW_RATE_VA);
-    if (!rate || (size != 6u && (size != 4u || rd32(FW_OG_SHOOT_MODE_VA) != 1u ||
+    if (!rate || (size != 6u && (size != 4u || !z52_cam_is_video_mode() ||
         rd32(FW_OG_VIDEO_FILE_TYPE_VA) != Z52_VIDEO_FILE_TYPE_NRAW ||
         !__atomic_load_n(&st->persist_loaded, __ATOMIC_ACQUIRE)))) return;
     uint32_t tag = og_restore_tag(st->format_mode, rate);
@@ -606,7 +606,7 @@ void z52_nraw_opengate_tick(void) {
 void z52_og_compare_before(uint64_t *regs) {
     volatile z52_nraw_opengate_state_t *st = z52_nraw_og_state();
     if (st->magic != Z52_NRAW_OG_MAGIC) return;
-    uint32_t cpu = nraw_og_cpu_slot();
+    uint32_t cpu = z52_rtos_cpu_id();
     st->compare_format[cpu] = 0u;
     uint64_t old = regs[0], next = regs[1];
     if (!og_in_movie_nraw(st) || st->force_apply ||
@@ -632,7 +632,7 @@ void z52_og_compare_before(uint64_t *regs) {
 void z52_og_compare_after(uint64_t *regs) {
     volatile z52_nraw_opengate_state_t *st = z52_nraw_og_state();
     if (st->magic != Z52_NRAW_OG_MAGIC) return;
-    uint32_t cpu = nraw_og_cpu_slot();
+    uint32_t cpu = z52_rtos_cpu_id();
     uint8_t mark = st->compare_format[cpu];
     st->compare_format[cpu] = 0u;
     if (!mark || (regs[0] & 1u) || mark == st->replan_mark || og_release_held() ||

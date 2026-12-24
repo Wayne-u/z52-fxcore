@@ -1,5 +1,7 @@
 #include "false_color.h"
+#include "z52_cam_state.h"
 #include "z52_lv_pipe.h"
+#include "z52_mem.h"
 #include "z52_osd.h"
 #include "z52_settings.h"
 
@@ -125,7 +127,7 @@ static void fc_init_if_needed(volatile z52_false_color_state_t *st) {
     st->last_astride   = 0u;
     st->_reserved[0]   = 0u;
     (void)z52_lv_pipe_clear_fc_lut();
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
     st->magic = Z52_FC_MAGIC;
 }
 
@@ -139,7 +141,7 @@ void z52_false_color_sync_from_persist(void) {
     if (z52_setting_read_false_color_mode(&mode) == Z52_SETTING_STATUS_VALID) {
         st->persist_loaded = 1u;
         st->mode           = mode;
-        __asm__ volatile("dmb ishst" ::: "memory");
+        z52_mem_wmb();
         if (mode != Z52_FC_MODE_OFF) {
             z52_gate_arm_from_menu();
         }
@@ -161,8 +163,8 @@ void z52_false_color_tick(void) {
 
     /* False Color (Custom Setting g: Video) is strictly gated to Video mode + active LiveView.
      * Actual pixel grading executes frame-synchronously inside runtime/drivers/z52_lv_pipe.c on NV12. */
-    uint32_t shoot_mode = *(volatile const uint32_t *)(uintptr_t)FW_SHOOT_MODE_VA;
-    uint32_t disp_state = *(volatile const uint32_t *)(uintptr_t)FW_DISP_VA_STATE_VA;
+    uint32_t shoot_mode = z52_cam_shoot_mode();
+    uint32_t disp_state = z52_cam_disp_state();
 
     if (target == Z52_FC_MODE_OFF || shoot_mode != 1u) {
         if (z52_lv_pipe_clear_fc_lut()) {
@@ -224,7 +226,7 @@ void z52_false_color_menu_pick(uint32_t mode) {
     st->persist_loaded = 1u;
     st->mode           = mode;
     st->tick_counter   = Z52_FC_TICK_DIV;
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 
     if (mode != Z52_FC_MODE_OFF) {
         z52_gate_arm_from_menu();

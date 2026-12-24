@@ -33,7 +33,7 @@ static void ptp_refresh_gate(z52_ptp_debug_ram_t *st) {
         if (mount_ok) {
 #ifndef Z52_PTP_HOST_TEST
             /* M6: Avoid SD IPC polling during active movie recording; preserve last gate state */
-            if (*(const volatile uint32_t *)(uintptr_t)FW_MOVIE_REC_STATE_VA >= 2u) {
+            if (z52_cam_is_recording()) {
                 active = __atomic_load_n(&st->dbg_gate_active, __ATOMIC_ACQUIRE);
             } else
 #endif
@@ -86,7 +86,7 @@ void z52_ptp_on_session_change(z52_ptp_debug_ram_t *st, uint32_t new_sid) {
     /* C2: Auto-disarm all hardware watchpoints & close any open SD stream on session change */
     z52_ptp_wp_request_disarm(st);
     __atomic_store_n(&st->fs_close_pending, 1u, __ATOMIC_RELEASE);
-    ptp_wake_worker(st);
+    (void)z52_rtos_signal(z52_rtos_task_id(&st->task));
     z52_ptp_ext_session_fn_t sess_fn = __atomic_load_n(&st->ext_sess_fn, __ATOMIC_ACQUIRE);
     if (sess_fn) {
         sess_fn(new_sid);
@@ -125,13 +125,13 @@ void z52_ptp_tombstone_record(z52_ptp_debug_ram_t *st, uint32_t req_id) {
 static uint32_t ptp_exec_identity(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     volatile z52_loader_state_t *lst = z52_loader_state();
     fxp2_identity_resp_t resp;
-    ptp_memzero(&resp, sizeof(resp));
+    z52_mem_zero(&resp, sizeof(resp));
     resp.magic = FXP2_MAGIC;
     resp.abi_version = lst->abi_version;
     resp.loader_id = lst->loader_id;
     resp.profile = lst->profile;
     resp.feature_mask = lst->feature_mask;
-    resp.task_id = (uint32_t)st->task_id;
+    resp.task_id = (uint32_t)z52_rtos_task_id(&st->task);
     resp.task_ticks = st->task_ticks;
 #ifdef Z52_PTP_HOST_TEST
     resp.max_tskid = 513u;
@@ -141,8 +141,8 @@ static uint32_t ptp_exec_identity(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     resp.tcb_table_va = FW_RTOS_TCB_PTR_TABLE_VA;
     resp.state_ram_va = Z52_STATE_RAM_VA;
     const char tag[9] = "z52_c120";
-    ptp_memcpy(resp.target, tag, 9u);
-    ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(resp.target, tag, 9u);
+    z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return FXP2_ST_OK;
 }
@@ -150,7 +150,7 @@ static uint32_t ptp_exec_identity(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
 static uint32_t ptp_exec_status(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     volatile z52_loader_state_t *lst = z52_loader_state();
     fxp2_status_resp_t resp;
-    ptp_memzero(&resp, sizeof(resp));
+    z52_mem_zero(&resp, sizeof(resp));
     resp.session_id = ptp_fw_session_id();
     resp.generation = st->generation;
     resp.write_unlocked = st->write_unlocked;
@@ -168,26 +168,26 @@ static uint32_t ptp_exec_status(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     resp.shoot_mode = 0u;
     resp.disp_va_state = 1u;
 #else
-    resp.shoot_mode = *(const volatile uint32_t *)(uintptr_t)FW_SHOOT_MODE_VA;
-    resp.disp_va_state = *(const volatile uint32_t *)(uintptr_t)FW_DISP_VA_STATE_VA;
+    resp.shoot_mode = z52_cam_shoot_mode();
+    resp.disp_va_state = z52_cam_disp_state();
 #endif
     resp.loader_loaded = lst->loaded;
-    ptp_memcpy(st->resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return FXP2_ST_OK;
 }
 
 static uint32_t ptp_exec_log_read(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     fxp2_log_req_t req;
-    ptp_memzero(&req, sizeof(req));
+    z52_mem_zero(&req, sizeof(req));
     if (st->req_len >= sizeof(fxp2_log_req_t)) {
-        ptp_memcpy(&req, st->req_buf, sizeof(req));
+        z52_mem_copy64(&req, st->req_buf, sizeof(req));
     }
     uint32_t max_payload = FXP2_MAX_RESP_BODY - (uint32_t)sizeof(fxp2_log_resp_t);
     uint32_t want = (req.max_bytes == 0u || req.max_bytes > max_payload) ? max_payload : req.max_bytes;
 
     fxp2_log_resp_t hdr;
-    ptp_memzero(&hdr, sizeof(hdr));
+    z52_mem_zero(&hdr, sizeof(hdr));
     uint32_t n = z52_ptp_rtos_log_read(
         req.from_seq,
         want,
@@ -197,7 +197,7 @@ static uint32_t ptp_exec_log_read(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         &hdr.dropped_bytes,
         &hdr.entry_count);
     hdr.chunk_len = n;
-    ptp_memcpy(st->resp_buf, &hdr, sizeof(hdr));
+    z52_mem_copy64(st->resp_buf, &hdr, sizeof(hdr));
     *out_len = (uint32_t)sizeof(hdr) + n;
     return FXP2_ST_OK;
 }
@@ -207,10 +207,8 @@ static int ptp_should_refresh_gate(z52_ptp_debug_ram_t *st) {
 #ifdef Z52_PTP_HOST_TEST
     return ((st->task_ticks % Z52_PTP_GATE_POLL_PERIOD) == 1u) ? 1 : 0;
 #else
-    uint64_t now = 0ULL;
-    uint64_t freq = 0ULL;
-    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+    uint64_t now = z52_mem_cntpct();
+    uint64_t freq = z52_mem_cntfrq();
     uint64_t interval = (freq >= 20ULL) ? (freq / 20ULL) : 1200000ULL; /* ~50 ms */
     if (st->gate_next_cnt == 0ULL || now >= st->gate_next_cnt) {
         st->gate_next_cnt = now + interval;
@@ -340,7 +338,7 @@ static int z52_ptp_has_immediate_work(const z52_ptp_debug_ram_t *st) {
     return 0;
 }
 
-static void z52_ptp_task_entry(uint64_t exinf) {
+static void z52_ptp_task_entry(uintptr_t exinf) {
     (void)exinf;
     z52_ptp_debug_ram_t *st = ptp_ram();
     z52_ptp_vbar_sync_all_cores();
@@ -348,14 +346,14 @@ static void z52_ptp_task_entry(uint64_t exinf) {
     uint32_t burst = 0u;
     for (;;) {
         z52_ptp_poll();
-        /* Opt 4: Sleep up to 2 ms via fw_tslp_tsk(2); woken immediately (<10 us) by fw_wup_tsk on SUBMIT/FETCH.
+        /* Opt 4: Sleep up to 2 ms via z52_rtos_wait_signal_ms(2); woken immediately (<10 us) by z52_rtos_signal on SUBMIT/FETCH.
          * Cap continuous non-sleeping bursts at 32 iterations (~8 MiB) so prio > 180 tasks never starve. */
         if (!z52_ptp_has_immediate_work(st)) {
             burst = 0u;
-            (void)fw_tslp_tsk(2);
+            (void)z52_rtos_wait_signal_ms(2u);
         } else if (++burst >= 32u) {
             burst = 0u;
-            (void)fw_dly_tsk(1u);
+            z52_rtos_sleep_ms(1u);
         }
     }
 }
@@ -363,10 +361,10 @@ static void z52_ptp_task_entry(uint64_t exinf) {
 /* ---- Patch Initialization: Initialize RAM & Spawn Independent RTOS Task ---- */
 void z52_ptp_debug_init(void) {
     z52_ptp_debug_ram_t *st = ptp_ram();
-    if (st->magic == Z52_PTP_DEBUG_MAGIC && st->task_started != 0u) {
+    if (st->magic == Z52_PTP_DEBUG_MAGIC && z52_rtos_task_is_running(&st->task)) {
         return;
     }
-    ptp_memzero(st, sizeof(*st));
+    z52_mem_zero(st, sizeof(*st));
     st->generation = 1u;
     st->session_id = ptp_fw_session_id();
     st->fs_fd = -1;
@@ -376,13 +374,13 @@ void z52_ptp_debug_init(void) {
     /* Initialize 5 KiB Crash Blackbox (preserve existing crash snapshot across warm re-init if valid) */
     z52_ptp_blackbox_t *bb = ptp_bb();
     if (bb->magic != Z52_PTP_BB_MAGIC) {
-        ptp_memzero(bb, sizeof(*bb));
+        z52_mem_zero(bb, sizeof(*bb));
         bb->magic = Z52_PTP_BB_MAGIC;
         bb->version = Z52_PTP_BB_VERSION;
     } else {
         /* Clear transient per-CPU scratch/in_dump & WP step flags while keeping recorded crash */
-        ptp_memzero(bb->cpu_scratch, sizeof(bb->cpu_scratch));
-        ptp_memzero(&bb->wp_ctrl, sizeof(bb->wp_ctrl));
+        z52_mem_zero(bb->cpu_scratch, sizeof(bb->cpu_scratch));
+        z52_mem_zero(&bb->wp_ctrl, sizeof(bb->wp_ctrl));
         bb->vbar_installed_mask = 0u;
     }
     /* All CPUs start synced at config_gen=1 with watchpoints disarmed (IRQ fast path) */
@@ -398,22 +396,14 @@ void z52_ptp_debug_init(void) {
 
     ptp_refresh_gate(st);
 
-    fw_rtos_task_attr_t attr;
-    ptp_memzero(&attr, sizeof(attr));
-    attr.attr        = 0u;
-    attr.exinf       = 0ULL;
-    attr.entry       = (uint64_t)(uintptr_t)z52_ptp_task_entry;
-    attr.prio        = Z52_PTP_TASK_PRIO;
-    attr.stack_bytes = Z52_PTP_TASK_STACK_BYTES;
-    attr.stack       = (uint64_t)(uintptr_t)st->task_stack;
-    attr.processor   = Z52_PTP_TASK_CPU;
-    attr.affinity    = -1;
-
-    int32_t tid = fw_cre_tsk(&attr);
-    if (tid > 0) {
-        st->task_id = tid;
-        if (fw_sta_tsk(tid, 0ULL) == 0) {
-            st->task_started = 1u;
-        }
-    }
+    const z52_rtos_task_cfg_t cfg = {
+        .entry       = z52_ptp_task_entry,
+        .ctx         = 0u,
+        .stack       = st->task_stack,
+        .stack_bytes = Z52_PTP_TASK_STACK_BYTES,
+        .prio        = FW_RTOS_PRIO_BG_NORMAL,
+        .cpu_hint    = FW_RTOS_CPU_MAIN,
+        .pin_cpu     = 0,
+    };
+    (void)z52_rtos_task_spawn_once(&st->task, &cfg);
 }

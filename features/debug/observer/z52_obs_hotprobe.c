@@ -205,7 +205,7 @@ static uint32_t obs_detach_slot(z52_observer_ram_t *obs, uint32_t idx, int allow
         }
 #ifndef Z52_OBS_HOST_TEST
         if (allow_delay) {
-            (void)fw_dly_tsk(1u);
+            z52_rtos_sleep_ms(1u);
         } else {
             __asm__ volatile("yield" ::: "memory");
         }
@@ -246,7 +246,7 @@ uint32_t z52_obs_cmd_probe_attach(
         return Z52_OBS_ST_ERR_BAD_ARG;
     }
     z52_obs_probe_attach_req_t req;
-    obs_memcpy(&req, req_buf, sizeof(req));
+    z52_mem_copy64(&req, req_buf, sizeof(req));
 
     /* Alignment check */
     if (req.callsite_va == 0ULL || (req.callsite_va & 3ULL) != 0ULL) {
@@ -340,7 +340,7 @@ uint32_t z52_obs_cmd_probe_attach(
     z52_obs_probe_filter_t *flt = &obs->probe_filters[free_idx];
     uint64_t filter_x0 = 0ULL;
     if (req_len >= (uint32_t)(sizeof(z52_obs_probe_attach_req_t) + sizeof(uint64_t))) {
-        obs_memcpy(&filter_x0, req_buf + sizeof(z52_obs_probe_attach_req_t), (uint32_t)sizeof(filter_x0));
+        z52_mem_copy64(&filter_x0, req_buf + sizeof(z52_obs_probe_attach_req_t), (uint32_t)sizeof(filter_x0));
     }
     flt->flags = req.flags & (Z52_OBS_PROBE_FLAG_COUNT_ONLY | Z52_OBS_PROBE_FLAG_FILTER_X0_EQ | Z52_OBS_PROBE_FLAG_FILTER_X0_NE);
     flt->skip_hits = (req.flags >> Z52_OBS_PROBE_SKIP_SHIFT) & Z52_OBS_PROBE_SKIP_MASK;
@@ -371,7 +371,7 @@ uint32_t z52_obs_cmd_probe_attach(
     resp.orig_target  = orig_target;
     resp.orig_insn    = req.expected_orig_insn;
     resp.patched_insn = patched_insn;
-    obs_memcpy(resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return Z52_OBS_ST_OK;
 }
@@ -392,7 +392,7 @@ uint32_t z52_obs_cmd_probe_detach(
         return Z52_OBS_ST_ERR_BAD_ARG;
     }
     z52_obs_probe_detach_req_t req;
-    obs_memcpy(&req, req_buf, sizeof(req));
+    z52_mem_copy64(&req, req_buf, sizeof(req));
 
     uint32_t detached = 0u;
     if (req.probe_id == 0xFFFFFFFFu) {
@@ -411,7 +411,7 @@ uint32_t z52_obs_cmd_probe_detach(
     z52_obs_probe_detach_resp_t resp;
     resp.detached_count   = detached;
     resp.active_remaining = __atomic_load_n(&obs->active_probe_count, __ATOMIC_ACQUIRE);
-    obs_memcpy(resp_buf, &resp, sizeof(resp));
+    z52_mem_copy64(resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return Z52_OBS_ST_OK;
 }
@@ -431,8 +431,8 @@ uint32_t z52_obs_cmd_probe_list(
     hdr.active_count = __atomic_load_n(&obs->active_probe_count, __ATOMIC_ACQUIRE);
     hdr.attach_total = __atomic_load_n(&obs->probe_attach_total, __ATOMIC_ACQUIRE);
     hdr.detach_total = __atomic_load_n(&obs->probe_detach_total, __ATOMIC_ACQUIRE);
-    obs_memcpy(resp_buf, &hdr, sizeof(hdr));
-    obs_memcpy(resp_buf + sizeof(hdr), obs->probes, Z52_OBS_HOTPROBE_SLOTS * (uint32_t)sizeof(z52_obs_probe_slot_t));
+    z52_mem_copy64(resp_buf, &hdr, sizeof(hdr));
+    z52_mem_copy64(resp_buf + sizeof(hdr), obs->probes, Z52_OBS_HOTPROBE_SLOTS * (uint32_t)sizeof(z52_obs_probe_slot_t));
     *out_len = need;
     return Z52_OBS_ST_OK;
 }

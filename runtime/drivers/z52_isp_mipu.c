@@ -94,7 +94,7 @@ void z52_isp_mipu_init_if_needed(volatile z52_isp_mipu_ram_t *st) {
     st->still_pipe.was_applied = 0u;
     st->lv_s0_ok             = 0u;
     st->still_s0_ok          = 0u;
-    mipu_dmb_ishst();
+    z52_mem_wmb();
     st->magic = Z52_ISP_MIPU_MAGIC;
 }
 
@@ -108,7 +108,7 @@ void z52_isp_mipu_set_grade(const z52_mipu_grade_t *grade, uint32_t grade_key, u
         if (st->active != 0u) {
             st->active = 0u;
             st->grade_gen++;
-            mipu_dmb_ishst();
+            z52_mem_wmb();
         }
         return;
     }
@@ -130,7 +130,7 @@ void z52_isp_mipu_set_grade(const z52_mipu_grade_t *grade, uint32_t grade_key, u
     }
 
     st->shoot_mode_mask = shoot_mode_mask;
-    mipu_dmb_ishst();
+    z52_mem_wmb();
     st->active = 1u;
 }
 
@@ -141,7 +141,7 @@ void z52_isp_mipu_set_still_mask(uint32_t still_mask) {
     if (st->still_enable != m) {
         st->still_enable = m;
         st->grade_gen++;
-        mipu_dmb_ishst();
+        z52_mem_wmb();
     }
 }
 
@@ -154,7 +154,7 @@ void z52_isp_mipu_set_base_profile(uint32_t base_profile) {
         st->base_profile = bp;
         st->grade_gen++;
         st->native_pc_gen++;
-        mipu_dmb_ishst();
+        z52_mem_wmb();
     }
 }
 
@@ -177,7 +177,7 @@ void z52_isp_mipu_set_native_pc(const uint8_t *recipe_344, const uint8_t *curve_
             st->lv_s0_ok    = 0u;
             st->still_s0_ok = 0u;
         }
-        mipu_dmb_ishst();
+        z52_mem_wmb();
     }
 }
 
@@ -187,7 +187,7 @@ void z52_isp_mipu_set_native_pc_flags(uint32_t flags) {
     if (st->native_pc_flags != flags) {
         st->native_pc_flags = flags;
         st->grade_gen++;
-        mipu_dmb_ishst();
+        z52_mem_wmb();
     }
 }
 
@@ -202,7 +202,7 @@ void z52_isp_mipu_clear(void) {
         st->still_s0_ok         = 0u;
         st->grade_gen++;
         st->native_pc_gen++;
-        mipu_dmb_ishst();
+        z52_mem_wmb();
     }
 }
 
@@ -430,12 +430,6 @@ static void mipu_apply_s2_pipe(
     st->s2_apply_count++;
 }
 
-static inline void mipu_copy_bytes_vol(volatile uint8_t *dst, volatile const uint8_t *src, uint32_t n) {
-    for (uint32_t i = 0u; i < n; i++) {
-        dst[i] = src[i];
-    }
-}
-
 /* ---- Native Picture Control Stage-0 & Stage-2 Injection ----
  * Stage 0 (0x4102B394 LV / 0x4102C37C Still FE & BE) compiles the 0x158-byte
  * Picture Control recipe into pc_s1 (884 B) and pc_s2 (134 B) BEFORE Stage 0.5,
@@ -452,8 +446,7 @@ static inline int mipu_native_pc_env_ok(volatile const z52_isp_mipu_ram_t *st, i
         if ((st->still_enable & (Z52_MIPU_STILL_EN_FE | Z52_MIPU_STILL_EN_BE)) == 0u) {
             return 0;
         }
-        uint32_t disp_state = *(volatile const uint32_t *)(uintptr_t)FW_DISP_VA_STATE_VA;
-        if (disp_state == 2u || disp_state == 3u) {
+        if (z52_cam_is_menu_or_pb()) {
             return 0;
         }
     }
@@ -478,8 +471,8 @@ static inline void mipu_stage0_swap_in(
     }
     volatile uint8_t *dst = (volatile uint8_t *)(uintptr_t)recipe_va;
     const uint8_t    *src = (const uint8_t *)(uintptr_t)st->native_pc_recipe_va;
-    mipu_copy_bytes_vol(save_p, dst, FW_PC_RECIPE_SIZE);
-    mipu_copy_bytes_vol(dst, src, FW_PC_RECIPE_SIZE);
+    z52_mem_copy_vol(save_p, dst, FW_PC_RECIPE_SIZE);
+    z52_mem_copy_to_vol(dst, src, FW_PC_RECIPE_SIZE);
     *(volatile uint64_t *)(uintptr_t)(recipe_va + FW_PC_RECIPE_CURVE_PTR_OFF) = st->native_pc_curve_va;
     *(volatile uint32_t *)(uintptr_t)(recipe_va + FW_PC_RECIPE_CURVE_GEN_OFF) =
         (st->native_pc_curve_va != 0ULL) ? st->native_pc_gen : 0u;
@@ -500,7 +493,7 @@ static inline void mipu_stage0_restore(uint64_t *regs, int is_still) {
     volatile z52_isp_mipu_ram_t *st = z52_isp_mipu_ram();
     volatile uint8_t  *save_p = is_still ? st->still_s0_saved_recipe : st->lv_s0_saved_recipe;
     volatile uint32_t *lock_p = is_still ? &st->still_s0_in_use : &st->lv_s0_in_use;
-    mipu_copy_bytes_vol((volatile uint8_t *)(uintptr_t)regs[4], save_p, FW_PC_RECIPE_SIZE);
+    z52_mem_copy_vol((volatile uint8_t *)(uintptr_t)regs[4], save_p, FW_PC_RECIPE_SIZE);
     __atomic_store_n(lock_p, 0u, __ATOMIC_RELEASE);
     regs[4] = 0ULL;
     regs[5] = 0ULL;

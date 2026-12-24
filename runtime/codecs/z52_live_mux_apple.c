@@ -341,18 +341,18 @@ static int patch_exif_apple_uuid(uint8_t *seg, uint32_t seg_len, const char *uui
                 /* Need: "Apple iOS\0\0\1MM" (14) + count(2) + entry(12) + next(4) + uuid(37) = 69 B */
                 if (mn_len < 72u || mn_off + mn_len > n) return -3;
                 uint8_t *mn = t + mn_off;
-                mux_zero(mn, mn_len);
+                z52_mem_zero(mn, mn_len);
                 static const uint8_t apple_hdr[14] = {
                     'A','p','p','l','e',' ','i','O','S', 0, 0, 1, 'M', 'M'
                 };
-                mux_copy(mn, apple_hdr, 14u);
+                z52_mem_copy64(mn, apple_hdr, 14u);
                 mux_put_be(mn + 14u, 1u, 2u);           /* 1 IFD entry */
                 mux_put_be(mn + 16u, 0x0011u, 2u);      /* Tag 0x0011: ContentIdentifier */
                 mux_put_be(mn + 18u, 2u, 2u);           /* Type 2 = ASCII */
                 mux_put_be(mn + 20u, 37u, 4u);          /* 36 chars + NUL */
                 mux_put_be(mn + 24u, 32u, 4u);          /* Offset relative to mn */
                 mux_put_be(mn + 28u, 0u, 4u);           /* Next IFD = 0 */
-                mux_copy(mn + 32u, uuid_36, 36u);
+                z52_mem_copy64(mn + 32u, uuid_36, 36u);
                 mn[68] = '\0';
                 /* Keep MakerNote entry length unchanged so all TIFF/MPO offsets remain exact */
                 if (out_orient) *out_orient = orient;

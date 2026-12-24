@@ -204,7 +204,7 @@ void z52_fsfr_pick_nraw(void *nav) {
     /* Cancel deferred restore before the stock OK handler. */
     __atomic_store_n(&st->restore_checked, 1u, __ATOMIC_RELEASE);
     st->pending_format = next_fmt + 1u;
-    __asm__ volatile("dmb ish" ::: "memory");
+    z52_mem_mb();
     fw_fsfr_ok(nav);
     st->format_mode = next_fmt;
     st->pending_format = 0u;

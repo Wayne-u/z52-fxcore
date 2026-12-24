@@ -61,9 +61,6 @@
 #ifndef Z52_SHUTTER_SND_TYPE_VA
 #define Z52_SHUTTER_SND_TYPE_VA   FW_SHUTTER_SND_TYPE_VA
 #endif
-#ifndef Z52_SILENT_MODE_VA
-#define Z52_SILENT_MODE_VA        FW_SILENT_MODE_VA
-#endif
 
 /* Periodic re-verify divider (~8-9 Hz at ~140 Hz tick) to survive late init / mode switches */
 #define Z52_SHUTTER_VERIFY_DIV    16u

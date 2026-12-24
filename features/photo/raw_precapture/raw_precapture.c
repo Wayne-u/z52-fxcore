@@ -1,6 +1,7 @@
 #include "raw_precapture.h"
 #include "z52_hud.h"
 #include "z52_loader_api.h"
+#include "z52_mem.h"
 
 #ifdef Z52_STILL_HOST_TEST
 static inline z52_raw_precap_state_t *rp_state(void) {
@@ -14,12 +15,6 @@ static inline z52_raw_precap_state_t *rp_state(void) {
     return (z52_raw_precap_state_t *)(uintptr_t)Z52_RAM_RAW_PRECAPTURE_VA;
 }
 #endif
-
-static inline void rp_dmb_st(void) {
-#if defined(__aarch64__)
-    __asm__ volatile("dmb ishst" ::: "memory");
-#endif
-}
 
 static inline uint32_t rp_rd32(uint64_t base, uint32_t off) {
     return *(const uint32_t *)(uintptr_t)(base + (uint64_t)off);
@@ -55,7 +50,7 @@ static z52_raw_precap_state_t *rp_init_if_needed(void) {
     st->min_free_3e = Z52_RP_DEFAULT_MIN_FREE_3E;
     st->min_free_29 = Z52_RP_DEFAULT_MIN_FREE_29;
     st->diag.warm_init_count = 1u;
-    rp_dmb_st();
+    z52_mem_wmb();
     st->magic = Z52_RAW_PRECAP_MAGIC;
     return st;
 }

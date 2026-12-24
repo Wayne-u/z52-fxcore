@@ -66,8 +66,7 @@ static int16_t *lp_aud_frozen_va(const z52_live_photo_state_t *st) {
 }
 
 static int lp_is_photo_imb_ready(void) {
-    if (*(const volatile uint32_t *)(uintptr_t)FW_SHOOT_MODE_VA != 0u) return 0;
-    if (*(const volatile uint32_t *)(uintptr_t)FW_STILL_IMB_LAYOUT_SEL_VA == FW_IMB_LAYOUT_HSFC) return 0;
+    if (!z52_cam_is_photo_mode() || z52_cam_is_hsfc_active()) return 0;
     return fw_imb_pid_active(FW_IMB_PID_RAW_WORK) ? 1 : 0;
 }
 
@@ -271,20 +270,15 @@ static int lp_mux_cancel_and_drain(z52_live_photo_state_t *st, uint64_t max_wait
         __atomic_store_n(&st->capture_state, Z52_LIVE_CAP_IDLE, __ATOMIC_RELEASE);
         return 1;
     }
-    uint64_t t0 = z52_mem_now_us();
-    while (__atomic_load_n(&st->mux_state, __ATOMIC_ACQUIRE) != Z52_LIVE_MUX_IDLE &&
-           (z52_mem_now_us() - t0) < max_wait_us) {
-        fw_dly_tsk(2u);
-    }
+    Z52_RTOS_WAIT_UNTIL_US(
+        __atomic_load_n(&st->mux_state, __ATOMIC_ACQUIRE) == Z52_LIVE_MUX_IDLE,
+        max_wait_us, 2u);
     return (__atomic_load_n(&st->mux_state, __ATOMIC_ACQUIRE) == Z52_LIVE_MUX_IDLE) ? 1 : 0;
 }
 
 static void lp_stop_audio_wait(z52_live_photo_state_t *st, uint64_t max_wait_us) {
     if (st->aud.phase == Z52_AUD_PHASE_IDLE) return;
-    uint64_t t0 = z52_mem_now_us();
-    while (z52_audio_rec_stop(&st->aud) != 0 && (z52_mem_now_us() - t0) < max_wait_us) {
-        fw_dly_tsk(2u);
-    }
+    Z52_RTOS_WAIT_UNTIL_US(z52_audio_rec_stop(&st->aud) == 0, max_wait_us, 2u);
 }
 
 static void lp_worker_step_capture(z52_live_photo_state_t *st, uint64_t now) {
@@ -306,7 +300,7 @@ static void lp_worker_step_capture(z52_live_photo_state_t *st, uint64_t now) {
         uint32_t fid = __atomic_load_n(&st->capture_file_id, __ATOMIC_ACQUIRE);
         if (fid != 0u) {
             __atomic_store_n(&st->capture_state, Z52_LIVE_CAP_MUXING, __ATOMIC_RELEASE);
-            if (st->mux_task_id > 0) {
+            if (z52_rtos_task_is_running(&st->mux_task)) {
                 /* Publish fid & clear cancel BEFORE atomic MUX_PENDING handoff */
                 st->mux_job_fid = fid;
                 __atomic_store_n(&st->mux_cancel, 0u, __ATOMIC_RELEASE);
@@ -327,13 +321,13 @@ static void lp_worker_step_capture(z52_live_photo_state_t *st, uint64_t now) {
     }
 }
 
-static void lp_mux_entry(uint64_t exinf) {
-    z52_live_photo_state_t *st = (z52_live_photo_state_t *)(uintptr_t)exinf;
+static void lp_mux_entry(uintptr_t exinf) {
+    z52_live_photo_state_t *st = (z52_live_photo_state_t *)exinf;
     for (;;) {
         uint32_t exp = Z52_LIVE_MUX_PENDING;
         if (!__atomic_compare_exchange_n(&st->mux_state, &exp, Z52_LIVE_MUX_RUNNING, 0,
                                          __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-            fw_dly_tsk(5u);
+            z52_rtos_sleep_ms(5u);
             continue;
         }
         uint32_t fid = st->mux_job_fid;
@@ -348,7 +342,7 @@ static void lp_mux_entry(uint64_t exinf) {
         __atomic_store_n(&st->capture_file_id, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&st->capture_state, Z52_LIVE_CAP_IDLE, __ATOMIC_RELEASE);
         __atomic_store_n(&st->mux_state, Z52_LIVE_MUX_IDLE, __ATOMIC_RELEASE);
-        fw_dly_tsk(5u);
+        z52_rtos_sleep_ms(5u);
     }
 }
 
@@ -364,8 +358,8 @@ static void lp_stop_all_worker(z52_live_photo_state_t *st) {
 }
 
 /* ---- Background RTOS worker task (realtime Wave5 + audio capture, preemptible) ---- */
-static void lp_worker_entry(uint64_t exinf) {
-    z52_live_photo_state_t *st = (z52_live_photo_state_t *)(uintptr_t)exinf;
+static void lp_worker_entry(uintptr_t exinf) {
+    z52_live_photo_state_t *st = (z52_live_photo_state_t *)exinf;
     uint32_t last_seq = 0u;
     for (;;) {
         if (__atomic_load_n(&st->release_req, __ATOMIC_ACQUIRE) ||
@@ -373,7 +367,7 @@ static void lp_worker_entry(uint64_t exinf) {
             !z52_feature_enabled(Z52_FEAT_LIVE_PHOTO)) {
             lp_stop_all_worker(st);
             __atomic_store_n(&st->worker_busy, 0u, __ATOMIC_RELEASE);
-            fw_dly_tsk(20u);
+            z52_rtos_sleep_ms(20u);
             continue;
         }
 
@@ -381,7 +375,7 @@ static void lp_worker_entry(uint64_t exinf) {
         if (!lp_is_photo_imb_ready() || !z52_fs_is_mounted() ||
             (st->preempt_until_us != 0ULL && z52_mem_now_us() < st->preempt_until_us)) {
             lp_stop_all_worker(st);
-            fw_dly_tsk(25u);
+            z52_rtos_sleep_ms(25u);
             continue;
         }
 
@@ -399,7 +393,7 @@ static void lp_worker_entry(uint64_t exinf) {
                 st->last_err = (rrc != 0) ? (uint32_t)(rrc - 100) : (uint32_t)(wrc - 200);
                 lp_ring_release(st);
                 __atomic_store_n(&st->worker_busy, 0u, __ATOMIC_RELEASE);
-                fw_dly_tsk(100u);
+                z52_rtos_sleep_ms(100u);
                 continue;
             }
         }
@@ -472,40 +466,32 @@ static void lp_worker_entry(uint64_t exinf) {
 
         __atomic_store_n(&st->worker_busy, 0u, __ATOMIC_RELEASE);
         /* Always yield >= 2 ms so Core 3 AF / LiveView never starves during half-press */
-        fw_dly_tsk((__atomic_load_n(&st->lv_mbox.seq, __ATOMIC_ACQUIRE) != last_seq) ? 2u : 4u);
+        z52_rtos_sleep_ms((__atomic_load_n(&st->lv_mbox.seq, __ATOMIC_ACQUIRE) != last_seq) ? 2u : 4u);
     }
 }
 
 void z52_lp_ensure_worker(z52_live_photo_state_t *st) {
-    if (st->task_started) return;
-    fw_rtos_task_attr_t ctsk;
-    /* 1. Spawn low-priority async AAC-LC + SD mux task (pri 185, 4 KiB stack) */
-    z52_mem_zero(&ctsk, (uint32_t)sizeof(ctsk));
-    ctsk.exinf = (uint64_t)(uintptr_t)st;
-    ctsk.entry = (uint64_t)(uintptr_t)lp_mux_entry;
-    ctsk.prio = 185u;
-    ctsk.stack_bytes = Z52_LIVE_MUX_STACK_SZ;
-    ctsk.stack = (uint64_t)(uintptr_t)st->mux_stack;
-    ctsk.processor = 3u;
-    ctsk.affinity = -1;
-    int32_t mtid = fw_cre_tsk(&ctsk);
-    if (mtid > 0 && fw_sta_tsk(mtid, (uint64_t)(uintptr_t)st) == 0) {
-        st->mux_task_id = mtid;
-    }
-    /* 2. Spawn realtime Wave5 + audio capture task (pri 180, 4.75 KiB stack) */
-    z52_mem_zero(&ctsk, (uint32_t)sizeof(ctsk));
-    ctsk.exinf = (uint64_t)(uintptr_t)st;
-    ctsk.entry = (uint64_t)(uintptr_t)lp_worker_entry;
-    ctsk.prio = 180u;
-    ctsk.stack_bytes = Z52_LIVE_CAP_STACK_SZ;
-    ctsk.stack = (uint64_t)(uintptr_t)st->cap_stack;
-    ctsk.processor = 3u;
-    ctsk.affinity = -1;
-    int32_t tid = fw_cre_tsk(&ctsk);
-    if (tid > 0 && fw_sta_tsk(tid, (uint64_t)(uintptr_t)st) == 0) {
-        st->task_id = tid;
-        st->task_started = 1u;
-    }
+    /* Independent idempotent 3-state spawn for each task: partial failure never clobbers the other's stack. */
+    const z52_rtos_task_cfg_t mux_cfg = {
+        .entry       = lp_mux_entry,
+        .ctx         = (uintptr_t)st,
+        .stack       = st->mux_stack,
+        .stack_bytes = Z52_LIVE_MUX_STACK_SZ,
+        .prio        = FW_RTOS_PRIO_BG_LOW,
+        .cpu_hint    = FW_RTOS_CPU_WORKER,
+        .pin_cpu     = 0,
+    };
+    const z52_rtos_task_cfg_t cap_cfg = {
+        .entry       = lp_worker_entry,
+        .ctx         = (uintptr_t)st,
+        .stack       = st->cap_stack,
+        .stack_bytes = Z52_LIVE_CAP_STACK_SZ,
+        .prio        = FW_RTOS_PRIO_BG_REALTIME,
+        .cpu_hint    = FW_RTOS_CPU_WORKER,
+        .pin_cpu     = 0,
+    };
+    (void)z52_rtos_task_spawn_once(&st->mux_task, &mux_cfg);
+    (void)z52_rtos_task_spawn_once(&st->cap_task, &cap_cfg);
 }
 
 /* ---- Shared preemption routine (Slot 10 audio_post, Slot 14 w5_bringup, Slot 46 imb_layout_check) ---- */
@@ -517,11 +503,8 @@ void z52_lp_preempt_all(z52_live_photo_state_t *st) {
     st->preempt_count++;
     z52_w5_preempt(&st->w5);
     int mux_idle = lp_mux_cancel_and_drain(st, 1500000ULL);
-    uint64_t t0 = z52_mem_now_us();
-    while (__atomic_load_n(&st->worker_busy, __ATOMIC_ACQUIRE) != 0u &&
-           (z52_mem_now_us() - t0) < 1500000ULL) {
-        fw_dly_tsk(2u);
-    }
+    Z52_RTOS_WAIT_UNTIL_US(
+        __atomic_load_n(&st->worker_busy, __ATOMIC_ACQUIRE) == 0u, 1500000ULL, 2u);
     /* Never free PID 0x29 ring_desc unless BOTH cap_task and mux_task are provably idle */
     if (mux_idle && __atomic_load_n(&st->worker_busy, __ATOMIC_ACQUIRE) == 0u) {
         lp_ring_release(st);

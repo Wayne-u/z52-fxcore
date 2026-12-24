@@ -67,9 +67,6 @@ class TestNrawOpengateFeature(unittest.TestCase):
             )
             generate_vft_fsfr_header(Image(STOCK_MAIN_BI.read_bytes()[:-2]),
                                      tmp / "z52_nraw_vft_fsfr_gen.h", fsfr_slot_base=292)
-            for cname in ("nraw_opengate.c", "nraw_menu.c", "nraw_hooks.c"):
-                src = (NRAW_DIR / cname).read_text()
-                (tmp / cname).write_text(re.sub(r'"dmb ish(st)?"', '""', src))
             compile_and_run_host_c(
                 self,
                 ROOT / "tests" / "nraw_transition.c",
@@ -205,8 +202,8 @@ class TestNrawOpengateFeature(unittest.TestCase):
         self.assertIn("wle16_u(ifd + 2ULL, 2u);", src)
         self.assertNotIn("wr8(ratio + 1ULL, 6u);", src)
 
-        # Must gate on FW_OG_SHOOT_MODE_VA (Photo mode restore) and must NOT redirect 6K rows 75..77 to 4K
-        self.assertIn("FW_OG_SHOOT_MODE_VA", src)
+        # Must gate on z52_cam_is_video_mode (Photo mode restore) and must NOT redirect 6K rows 75..77 to 4K
+        self.assertIn("z52_cam_is_video_mode", src)
         self.assertNotIn("row + 12u", src)
 
         # Verify all callback symbols exist

@@ -129,8 +129,7 @@ void z52_live_photo_lv_submit_before(uint64_t *regs) {
     if (!regs || !regs[0]) return;
     z52_live_photo_state_t *st = z52_lp_init_if_needed();
     if (!st->active || st->mode == Z52_LIVE_MODE_OFF) return;
-    if (*(const volatile uint32_t *)(uintptr_t)FW_SHOOT_MODE_VA != 0u ||
-        *(const volatile uint32_t *)(uintptr_t)FW_DISP_VA_STATE_VA > 1u) {
+    if (!z52_cam_is_photo_mode() || !z52_cam_is_lv_visible()) {
         return;
     }
 
@@ -227,9 +226,9 @@ static void lp_paint_badge(z52_live_photo_state_t *st) {
         st->active &&
         !__atomic_load_n(&st->release_req, __ATOMIC_ACQUIRE) &&
         z52_feature_enabled(Z52_FEAT_LIVE_PHOTO) &&
-        *(const volatile uint32_t *)(uintptr_t)FW_SHOOT_MODE_VA == 0u &&
-        *(const volatile uint32_t *)(uintptr_t)FW_DISP_VA_STATE_VA <= 1u &&
-        *(const volatile uint32_t *)(uintptr_t)FW_STILL_IMB_LAYOUT_SEL_VA != FW_IMB_LAYOUT_HSFC) {
+        z52_cam_is_photo_mode() &&
+        z52_cam_is_lv_visible() &&
+        !z52_cam_is_hsfc_active()) {
         uint32_t cstate = __atomic_load_n(&st->capture_state, __ATOMIC_ACQUIRE);
         badge = (cstate != Z52_LIVE_CAP_IDLE) ? 2u : 1u;
     }

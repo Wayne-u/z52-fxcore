@@ -39,7 +39,7 @@ void z52_live_mux_out_write(mux_out_t *o, const void *src, uint32_t n) {
     while (n && o->ok) {
         uint32_t k = o->cap - o->used;
         if (k > n) k = n;
-        mux_copy(o->buf + o->used, p, k);
+        z52_mem_copy64(o->buf + o->used, p, k);
         o->used += k;
         p += k;
         n -= k;
@@ -119,7 +119,7 @@ int z52_live_mux_parse_hevc_aus(const z52_live_au_t *aus, uint32_t count,
                                 mux_nal_t *nal_buf, uint32_t max_nals,
                                 mux_sample_t *samp_buf, uint32_t max_samps) {
     if (!aus || count == 0u || count > max_samps) return -1;
-    mux_zero(m, (uint32_t)sizeof(*m));
+    z52_mem_zero(m, (uint32_t)sizeof(*m));
     m->nals = nal_buf;
     m->samples = samp_buf;
 

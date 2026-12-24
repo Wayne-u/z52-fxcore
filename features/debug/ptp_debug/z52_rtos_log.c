@@ -45,30 +45,6 @@ static inline z52_ptp_log_ring_t *log_ring(void) {
     return ptp_log_ring();
 }
 
-static inline uint64_t log_irq_save(void) {
-#ifdef Z52_PTP_HOST_TEST
-    return 0ULL;
-#else
-    uint64_t daif = 0ULL;
-    __asm__ volatile(
-        "mrs %0, daif\n"
-        "msr daifset, #0xf\n"
-        : "=&r"(daif)
-        :
-        : "memory"
-    );
-    return daif;
-#endif
-}
-
-static inline void log_irq_restore(uint64_t daif) {
-#ifdef Z52_PTP_HOST_TEST
-    (void)daif;
-#else
-    __asm__ volatile("msr daif, %0\n" :: "r"(daif) : "memory");
-#endif
-}
-
 static int log_try_lock(z52_ptp_log_ring_t *r) {
     for (uint32_t i = 0u; i < Z52_LOG_LOCK_SPINS; i++) {
         uint32_t expected = 0u;
@@ -372,9 +348,9 @@ void z52_ptp_rtos_log_write(const uint8_t *data, uint32_t len) {
         return;
     }
 
-    uint64_t daif = log_irq_save();
+    z52_irq_flags_t daif = z52_rtos_irq_save();
     if (!log_try_lock(r)) {
-        log_irq_restore(daif);
+        z52_rtos_irq_restore(daif);
         __atomic_fetch_add(&r->dropped_bytes, (uint64_t)len, __ATOMIC_RELAXED);
         return;
     }
@@ -403,7 +379,7 @@ void z52_ptp_rtos_log_write(const uint8_t *data, uint32_t len) {
     r->entry_count++;
 
     log_unlock(r);
-    log_irq_restore(daif);
+    z52_rtos_irq_restore(daif);
 }
 
 void z52_ptp_rtos_log_init(void) {
@@ -433,9 +409,9 @@ uint32_t z52_ptp_rtos_log_read(
         return 0u;
     }
 
-    uint64_t daif = log_irq_save();
+    z52_irq_flags_t daif = z52_rtos_irq_save();
     if (!log_try_lock(r)) {
-        log_irq_restore(daif);
+        z52_rtos_irq_restore(daif);
         *out_next_seq = from_seq;
         *out_total_written = r->write_seq;
         *out_dropped_bytes = r->dropped_bytes;
@@ -468,7 +444,7 @@ uint32_t z52_ptp_rtos_log_read(
     *out_entry_count = r->entry_count;
 
     log_unlock(r);
-    log_irq_restore(daif);
+    z52_rtos_irq_restore(daif);
     return n;
 }
 

@@ -12,9 +12,8 @@ static inline int mipu_still_env_ok(volatile const z52_isp_mipu_ram_t *st, uint3
     if ((st->still_enable & path_bit) == 0u) {
         return 0;
     }
-    uint32_t disp_state = *(volatile const uint32_t *)(uintptr_t)FW_DISP_VA_STATE_VA;
     /* Never grade Playback / Retouch in-camera develop (disp_state == 2 or 3) */
-    if (disp_state == 2u || disp_state == 3u) {
+    if (z52_cam_is_menu_or_pb()) {
         return 0;
     }
     return 1;

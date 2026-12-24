@@ -263,6 +263,7 @@ static uint64_t g_queue[4 * FW_LV_QUEUE_STRIDE / 8];
 #define FW_LV_QUEUE_VA            ((uint64_t)(uintptr_t)g_queue)
 
 #define Z52_MEM_H
+static inline void z52_mem_wmb(void) { __atomic_thread_fence(__ATOMIC_RELEASE); }
 #define Z52_RAM_H
 #define Z52_GATE_H
 typedef struct {

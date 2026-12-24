@@ -1,5 +1,6 @@
 #include "photo_lut.h"
 #include "photo_lut_neutral.h"
+#include "z52_cam_state.h"
 #include "z52_pc_lut_icon.h"
 #include "z52_cube_fit.h"
 #include "z52_i18n.h"
@@ -13,14 +14,6 @@
  * All 16 slots are user-managed .ZPL files imported in-camera from SD:/IMPORT/PHOTO .cube
  * into SD:/Z52/LIB/PHOTO/S01.ZPL..S16.ZPL. No built-in presets, no legacy .ZPLUT scanning.
  */
-
-static inline void photo_lut_dmb_ishst(void) {
-#ifdef __aarch64__
-    __asm__ volatile("dmb ishst" ::: "memory");
-#else
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-#endif
-}
 
 static void copy_str_vol(volatile char *dst, uint32_t cap, const char *src) {
     uint32_t i = 0u;
@@ -64,7 +57,7 @@ static void photo_lut_init_if_needed(volatile z52_photo_lut_state_t *st) {
     for (uint32_t s = 1u; s <= Z52_PHOTO_LUT_SLOTS; s++) {
         photo_lut_set_empty_slot(st, s);
     }
-    photo_lut_dmb_ishst();
+    z52_mem_wmb();
     st->magic = Z52_PHOTO_LUT_MAGIC;
 }
 
@@ -102,7 +95,7 @@ static void photo_lut_sync_from_persist(void) {
 
     if (any_ok) {
         st->persist_loaded = 1u;
-        photo_lut_dmb_ishst();
+        z52_mem_wmb();
     }
 }
 
@@ -130,7 +123,7 @@ static void photo_lut_scan_slots(volatile z52_photo_lut_state_t *st) {
     st->scan_done    = 1u;
     st->rescan_req   = 0u;
     st->tick_div     = 0u;
-    photo_lut_dmb_ishst();
+    z52_mem_wmb();
 }
 
 static const z52_mipu_grade_t *photo_lut_get_grade(
@@ -231,7 +224,7 @@ void z52_photo_lut_menu_pick(uint32_t mode) {
         if (strength > Z52_PHOTO_LUT_STRENGTH_MAX) strength = Z52_PHOTO_LUT_STRENGTH_100;
         photo_lut_publish_grade(st, mode, strength);
     }
-    photo_lut_dmb_ishst();
+    z52_mem_wmb();
 
     (void)z52_setting_set_photo_lut_slot(mode);
     st->persist_saves++;
@@ -333,7 +326,7 @@ void z52_photo_lut_strength_menu_pick(uint32_t idx) {
     if (st->mode != Z52_PHOTO_LUT_MODE_OFF) {
         photo_lut_publish_grade(st, st->mode, idx);
     }
-    photo_lut_dmb_ishst();
+    z52_mem_wmb();
     (void)z52_setting_set_photo_lut_strength(photo_lut_strength_to_persist(idx));
     st->persist_saves++;
 }
@@ -379,7 +372,7 @@ static int32_t photo_lut_mgr_import_file(const z52_fs_dir_item_t *item, char dri
             (void)z52_lv_pipe_bump_lut_gen();
             photo_lut_publish_grade(st, slot, st->strength);
         }
-        photo_lut_dmb_ishst();
+        z52_mem_wmb();
     }
     return rc;
 }
@@ -419,8 +412,7 @@ void z52_photo_lut_select_png(const z52_png_select_req_t *req, z52_png_select_re
     if (!req || !res) return;
     res->bypass_cache = 1u;
 
-    uint32_t shoot_mode = *(volatile const uint32_t *)(uintptr_t)FW_SHOOT_MODE_VA;
-    if (shoot_mode != 0u) return;
+    if (!z52_cam_is_photo_mode()) return;
     volatile z52_isp_mipu_ram_t *mipu = z52_isp_mipu_ram();
     if (mipu->magic != Z52_ISP_MIPU_MAGIC || mipu->active == 0u) return;
 

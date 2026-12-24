@@ -200,7 +200,21 @@ static inline void z52_gate_arm_from_menu(void) { g_mock_armed = 1; }
 """,
                 encoding="utf-8",
             )
-            (mock_inc / "z52_mem.h").write_text("#ifndef Z52_MEM_H\n#define Z52_MEM_H\n#endif\n", encoding="utf-8")
+            (mock_inc / "z52_mem.h").write_text(
+                "#ifndef Z52_MEM_H\n#define Z52_MEM_H\n"
+                "#include <stddef.h>\n#include <stdint.h>\n"
+                "static inline void z52_mem_wmb(void) { __atomic_thread_fence(__ATOMIC_RELEASE); }\n"
+                "static inline void z52_mem_copy_to_vol(volatile void *d, const void *s, size_t n) {\n"
+                "    volatile uint8_t *dp = (volatile uint8_t *)d; const uint8_t *sp = (const uint8_t *)s;\n"
+                "    for (size_t i = 0; i < n; i++) dp[i] = sp[i];\n"
+                "}\n"
+                "static inline void z52_mem_copy_vol(volatile void *d, const volatile void *s, size_t n) {\n"
+                "    volatile uint8_t *dp = (volatile uint8_t *)d; const volatile uint8_t *sp = (const volatile uint8_t *)s;\n"
+                "    for (size_t i = 0; i < n; i++) dp[i] = sp[i];\n"
+                "}\n"
+                "#endif\n",
+                encoding="utf-8",
+            )
             (mock_inc / "z52_osd.h").write_text("#ifndef Z52_OSD_H\n#define Z52_OSD_H\n#define Z52_OSD_OWNER_PHOTO_LUT (1u << 2)\n#endif\n", encoding="utf-8")
             (mock_inc / "z52_disp_va.h").write_text(
                 "#ifndef Z52_DISP_VA_H\n#define Z52_DISP_VA_H\n#include <stdint.h>\n#endif\n",
@@ -216,6 +230,7 @@ static inline void z52_gate_arm_from_menu(void) { g_mock_armed = 1; }
             )
             (mock_inc / "z52_persist.h").write_text((RUNTIME_DIR / "services" / "z52_persist.h").read_text(encoding="utf-8"), encoding="utf-8")
             (mock_inc / "z52_settings.h").write_text((RUNTIME_DIR / "services" / "z52_settings.h").read_text(encoding="utf-8"), encoding="utf-8")
+            (mock_inc / "z52_cam_state.h").write_text((RUNTIME_DIR / "services" / "z52_cam_state.h").read_text(encoding="utf-8"), encoding="utf-8")
             from z52patch.settings_gen import collect_and_validate_settings, generate_settings_header
             from z52patch.target import Z52_C120_PROFILE
             generate_settings_header(

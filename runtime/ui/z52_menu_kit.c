@@ -1,4 +1,5 @@
 #include "z52_menu_kit.h"
+#include "z52_mem.h"
 
 #define Z52_FN(f) ((uint64_t)(uintptr_t)(f))
 
@@ -74,7 +75,7 @@ static void apply_font_record(uint32_t slot, uint32_t rec_idx, uint32_t base_sty
     volatile uint64_t *to = (volatile uint64_t *)(uintptr_t)record;
     to[0] = lo;
     to[1] = hi;
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
     *(volatile uint32_t *)(uintptr_t)(FW_STYLE_WORDS_VA + (uint64_t)slot * 24u + 16u) =
         (uint32_t)((record - cache) >> 4);
 }
@@ -109,11 +110,11 @@ static void menu_store_utf8_ext(const char *s, uint32_t slot, uint32_t style) {
             dst[n++] = (cp <= 0xFFFFu) ? (uint16_t)cp : (uint16_t)'?';
         }
         dst[n] = 0u;
-        __asm__ volatile("dmb ishst" ::: "memory");
+        z52_mem_wmb();
         uint64_t desc = FW_STYLE_WORDS_VA + (uint64_t)slot * 24u;
         *(volatile uint64_t *)(uintptr_t)(desc + 8u) = (uint64_t)(uintptr_t)dst;
         *(volatile uint32_t *)(uintptr_t)(desc + 0u) = n;
-        __asm__ volatile("dmb ishst" ::: "memory");
+        z52_mem_wmb();
     } else {
         fw_text_store_utf8(s, slot, style);
     }
@@ -185,7 +186,7 @@ __attribute__((noinline)) static void set_sub_descriptor_for(
     } else {
         *(volatile uint16_t *)(uintptr_t)(page_va + 0x20ULL) = count;
     }
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 }
 
 static const uint64_t *select_events_for_snapshot(const z52_ui_view_snapshot_t *snap) {
@@ -344,7 +345,7 @@ static void render_view_snapshot(void *window, const z52_menu_entry_t *entry, co
         }
     }
     *(volatile uint16_t *)(uintptr_t)(page + 0x20u) = (uint16_t)visible;
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 
     /* 5. Cursor & optional checkmark */
     uint32_t cursor = (visible > 0u && snap->cursor < visible) ? (uint32_t)snap->cursor : 0u;
@@ -614,7 +615,7 @@ static void dispatch_subpage_fw_event(struct z52_nav *n, uint32_t fw_evt, int16_
 #ifdef Z52_CONFIRM_DESC_VA
             *(volatile uint64_t *)(uintptr_t)(Z52_CONFIRM_DESC_VA + 0x08ULL) =
                 (uint64_t)(uintptr_t)z52_confirm_elements;
-            __asm__ volatile("dmb ishst" ::: "memory");
+            z52_mem_wmb();
 #endif
             fw_menu_goto_page(FW_CONFIRM_PAGE_ID);
             return;
@@ -655,7 +656,7 @@ static void confirm_popup_finish(uint32_t fw_evt) {
     uint32_t sub_domain = z52_ui_confirm_take_domain();
 #ifdef Z52_CONFIRM_DESC_VA
     *(volatile uint64_t *)(uintptr_t)(Z52_CONFIRM_DESC_VA + 0x08ULL) = Z52_CONFIRM_STOCK_ELEMS_VA;
-    __asm__ volatile("dmb ishst" ::: "memory");
+    z52_mem_wmb();
 #endif
     int idx = find_active_custom_item_in_domain(sub_domain);
     if (idx >= 0) {
