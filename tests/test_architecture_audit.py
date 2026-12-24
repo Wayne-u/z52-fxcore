@@ -833,6 +833,78 @@ int main(void) {
             exe_name="test_z52_mem_copy64",
         )
 
+    @unittest.skipUnless(shutil.which("clang") or shutil.which("cc"), "host C compiler required")
+    def test_z52_crc32_vectors_and_chunked_streaming(self) -> None:
+        import zlib
+
+        cc = shutil.which("clang") or shutil.which("cc")
+        payload = bytes(((i * 73 + (i >> 3) * 19 + 0x5A) & 0xFF) for i in range(4099))
+        expected_payload_crc = zlib.crc32(payload) & 0xFFFFFFFF
+        harness = f"""
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "z52_crc32.h"
+
+int main(void) {{
+    /* 1. Standard IEEE 802.3 test vectors */
+    assert(z52_crc32(NULL, 0u) == 0x00000000u);
+    assert(z52_crc32("", 0u) == 0x00000000u);
+    static const char k_check[] = "123456789";
+    assert(z52_crc32(k_check, 9u) == 0xCBF43926u);
+    static const uint8_t k_zero32[32] = {{ 0 }};
+    assert(z52_crc32(k_zero32, 32u) == 0x190A55ADu);
+
+    /* 2. Streaming equivalence across prime & mixed chunk boundaries */
+    uint8_t data[4099];
+    for (size_t i = 0u; i < sizeof(data); i++) {{
+        data[i] = (uint8_t)((i * 73u + (i >> 3) * 19u + 0x5Au) & 0xFFu);
+    }}
+    const uint32_t expected = {expected_payload_crc:#010x}u;
+    assert(z52_crc32(data, sizeof(data)) == expected);
+
+    static const size_t k_steps[] = {{ 1u, 2u, 3u, 5u, 7u, 13u, 64u, 257u, 1024u, 4099u }};
+    for (size_t si = 0u; si < sizeof(k_steps) / sizeof(k_steps[0]); si++) {{
+        size_t step = k_steps[si];
+        uint32_t st = Z52_CRC32_INIT;
+        for (size_t off = 0u; off < sizeof(data); off += step) {{
+            size_t n = sizeof(data) - off;
+            if (n > step) n = step;
+            st = z52_crc32_update(st, data + off, n);
+        }}
+        assert(z52_crc32_final(st) == expected);
+    }}
+
+    /* Mixed irregular chunking with zero-length & NULL no-op updates */
+    uint32_t st = Z52_CRC32_INIT;
+    size_t pos = 0u;
+    static const size_t k_pattern[] = {{ 0u, 1u, 0u, 17u, 3u, 128u, 7u, 511u, 2u, 37u }};
+    size_t pi = 0u;
+    while (pos < sizeof(data)) {{
+        size_t n = k_pattern[pi % (sizeof(k_pattern) / sizeof(k_pattern[0]))];
+        pi++;
+        if (n > sizeof(data) - pos) n = sizeof(data) - pos;
+        st = z52_crc32_update(st, (n == 0u) ? NULL : (data + pos), n);
+        pos += n;
+    }}
+    assert(z52_crc32_final(st) == expected);
+    return 0;
+}}
+"""
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            main_c = td_p / "test_crc32.c"
+            main_c.write_text(harness, encoding="utf-8")
+            compile_and_run_host_c(
+                self,
+                [ROOT / "runtime" / "services" / "z52_crc32.c", main_c],
+                extra_flags=("-Wall", "-Wextra", "-Werror"),
+                compiler=cc,
+                work_dir=td_p,
+                exe_name="test_z52_crc32",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

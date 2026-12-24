@@ -153,7 +153,7 @@ class TestMultiMenuAndLogLut(unittest.TestCase):
                 self,
                 [
                     ROOT / "runtime" / "ui" / "z52_menu_kit.c",
-                    ROOT / "runtime" / "services" / "z52_lut_io.c",
+                    ROOT / "runtime" / "services" / "z52_crc32.c",
                     LOG_LUT_DIR / "z52_log_lut.c",
                 ],
                 include_dirs=[

@@ -172,7 +172,7 @@ void z52_obs_capture_frame_sample(uint64_t req) {
     fh->y_bytes     = y_copied;
     fh->uv_bytes    = uv_copied;
     fh->total_bytes = dst_off;
-    fh->crc32       = z52_obs_crc32(obs->frame_buf, dst_off);
+    fh->crc32       = z52_crc32(obs->frame_buf, dst_off);
 
     __atomic_store_n(&fh->state, Z52_OBS_FS_READY, __ATOMIC_RELEASE);
 }
@@ -269,7 +269,7 @@ uint32_t z52_obs_cmd_sample_read(
     resp.offset       = req.offset;
     resp.chunk_len    = want;
     resp.total_bytes  = total;
-    resp.chunk_crc32  = z52_obs_crc32(dst, want);
+    resp.chunk_crc32  = z52_crc32(dst, want);
     resp.sample_crc32 = obs->frame.crc32;
     resp.state        = st;
     z52_mem_copy64(resp_buf, &resp, sizeof(resp));

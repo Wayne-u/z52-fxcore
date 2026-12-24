@@ -5,26 +5,10 @@ from pathlib import Path
 
 from z52patch.builder import Feature
 from z52patch.hooks import HookSpec
+from z52patch.image import ROOT
 from z52patch.target import TargetProfile, load_target
 
 _HERE = Path(__file__).resolve().parent
-
-
-def _hook(t: TargetProfile, key: str, fn: str, stage: str, *, priority: int = 90) -> HookSpec:
-    entry = t.require_hook(key, feature="observer")
-    if len(entry) == 3:
-        va, orig, kind = int(entry[0]), int(entry[1]), str(entry[2])
-    else:
-        va, orig, kind = int(entry[0]), int(entry[1]), "bl"
-    return HookSpec(
-        target_va=va,
-        orig_callee=orig,
-        fn=fn,
-        stage=stage,
-        kind=kind,
-        priority=priority,
-        purpose=f"observer {key} ({stage})",
-    )
 
 
 class ObserverFeature(Feature):
@@ -36,6 +20,7 @@ class ObserverFeature(Feature):
     required_capabilities = ("loader_debug_profile",)
     requires = ("gate", "ptp_debug")
     c_sources = (
+        ROOT / "runtime" / "services" / "z52_crc32.c",
         _HERE / "z52_observer.c",
         _HERE / "z52_obs_sample.c",
         _HERE / "z52_obs_hotprobe.c",
@@ -52,8 +37,12 @@ class ObserverFeature(Feature):
         # Passive read-only observers on Slot 53 (lv_disp_task_submit) & Slot 5 (lv_window_0)
         # so EventTrace and FrameSample always have live LiveView frames even in minimal debug builds.
         return [
-            _hook(t, "lv_disp_task_submit", "z52_obs_lv_task_before", "before", priority=95),
-            _hook(t, "lv_disp_task_submit", "z52_obs_lv_task_after", "after", priority=95),
-            _hook(t, "lv_window_0", "z52_obs_lv_window_before", "before", priority=95),
-            _hook(t, "lv_window_0", "z52_obs_lv_window_after", "after", priority=95),
+            t.make_hook("lv_disp_task_submit", "z52_obs_lv_task_before", stage="before", priority=95,
+                        purpose="observer lv_disp_task_submit (before)", feature=self.name),
+            t.make_hook("lv_disp_task_submit", "z52_obs_lv_task_after", stage="after", priority=95,
+                        purpose="observer lv_disp_task_submit (after)", feature=self.name),
+            t.make_hook("lv_window_0", "z52_obs_lv_window_before", stage="before", priority=95,
+                        purpose="observer lv_window_0 (before)", feature=self.name),
+            t.make_hook("lv_window_0", "z52_obs_lv_window_after", stage="after", priority=95,
+                        purpose="observer lv_window_0 (after)", feature=self.name),
         ]

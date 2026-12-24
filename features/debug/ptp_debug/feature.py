@@ -5,25 +5,10 @@ from pathlib import Path
 
 from z52patch.builder import Feature
 from z52patch.hooks import HookSpec
+from z52patch.image import ROOT
 from z52patch.target import TargetProfile, load_target
 
 _HERE = Path(__file__).resolve().parent
-
-
-def _hook(t: TargetProfile, key: str, fn: str, stage: str) -> HookSpec:
-    entry = t.require_hook(key, feature="ptp_debug")
-    if len(entry) == 3:
-        va, orig, kind = int(entry[0]), int(entry[1]), str(entry[2])
-    else:
-        va, orig, kind = int(entry[0]), int(entry[1]), "bl"
-    return HookSpec(
-        target_va=va,
-        orig_callee=orig,
-        fn=fn,
-        stage=stage,
-        kind=kind,
-        purpose=f"ptp_debug {key} ({stage})",
-    )
 
 
 class PtpDebugFeature(Feature):
@@ -35,6 +20,7 @@ class PtpDebugFeature(Feature):
     required_capabilities = ("loader_debug_profile",)
     requires = ("gate",)
     c_sources = (
+        ROOT / "runtime" / "services" / "z52_crc32.c",
         _HERE / "z52_ptp_debug.c",
         _HERE / "z52_ptp_mem.c",
         _HERE / "z52_ptp_usb.c",
@@ -54,16 +40,24 @@ class PtpDebugFeature(Feature):
         specs: list[HookSpec] = []
         # Slot 64: ptp_lookup (shared across 6 physical sites)
         for i in range(6):
-            specs.append(_hook(t, f"ptp_lookup_{i}", "z52_ptp_lookup_before", "before"))
-            specs.append(_hook(t, f"ptp_lookup_{i}", "z52_ptp_lookup_after", "after"))
+            specs.append(t.make_hook(f"ptp_lookup_{i}", "z52_ptp_lookup_before", stage="before",
+                                     purpose=f"ptp_debug ptp_lookup_{i} (before)", feature=self.name))
+            specs.append(t.make_hook(f"ptp_lookup_{i}", "z52_ptp_lookup_after", stage="after",
+                                     purpose=f"ptp_debug ptp_lookup_{i} (after)", feature=self.name))
         # Slot 65: ptp_session_open
-        specs.append(_hook(t, "ptp_session_open", "z52_ptp_session_open_after", "after"))
+        specs.append(t.make_hook("ptp_session_open", "z52_ptp_session_open_after", stage="after",
+                                 purpose="ptp_debug ptp_session_open (after)", feature=self.name))
         # Slot 66: ptp_session_clear (shared across 2 physical sites)
-        specs.append(_hook(t, "ptp_session_clear_0", "z52_ptp_session_clear_after", "after"))
-        specs.append(_hook(t, "ptp_session_clear_1", "z52_ptp_session_clear_after", "after"))
+        specs.append(t.make_hook("ptp_session_clear_0", "z52_ptp_session_clear_after", stage="after",
+                                 purpose="ptp_debug ptp_session_clear_0 (after)", feature=self.name))
+        specs.append(t.make_hook("ptp_session_clear_1", "z52_ptp_session_clear_after", stage="after",
+                                 purpose="ptp_debug ptp_session_clear_1 (after)", feature=self.name))
         # Slot 67: ptp_operations
-        specs.append(_hook(t, "ptp_operations", "z52_ptp_operations_before", "before"))
+        specs.append(t.make_hook("ptp_operations", "z52_ptp_operations_before", stage="before",
+                                 purpose="ptp_debug ptp_operations (before)", feature=self.name))
         # Slots 68..69: rtos_printf & 82-module stock log sink real-time stream
-        specs.append(_hook(t, "rtos_printf_log", "z52_ptp_rtos_log_before", "before"))
-        specs.append(_hook(t, "rtos_mod_log", "z52_ptp_rtos_mod_log_after", "after"))
+        specs.append(t.make_hook("rtos_printf_log", "z52_ptp_rtos_log_before", stage="before",
+                                 purpose="ptp_debug rtos_printf_log (before)", feature=self.name))
+        specs.append(t.make_hook("rtos_mod_log", "z52_ptp_rtos_mod_log_after", stage="after",
+                                 purpose="ptp_debug rtos_mod_log (after)", feature=self.name))
         return specs

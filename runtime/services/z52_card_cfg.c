@@ -1,4 +1,5 @@
 #include "z52_card_cfg.h"
+#include "z52_crc32.h"
 #ifndef Z52_CARD_CFG_HOST_STANDALONE
 #include "z52_fs.h"
 #include "z52_loader.h"
@@ -48,26 +49,15 @@ static void wr_u32_le(uint8_t *p, uint32_t v) {
     p[3] = (uint8_t)((v >> 24u) & 0xFFu);
 }
 
-static uint32_t crc32_update(uint32_t crc, const uint8_t *data, uint32_t len) {
-    for (uint32_t i = 0u; i < len; i++) {
-        crc ^= (uint32_t)data[i];
-        for (uint32_t b = 0u; b < 8u; b++) {
-            uint32_t mask = (uint32_t)-(int32_t)(crc & 1u);
-            crc = (crc >> 1u) ^ (0xEDB88320u & mask);
-        }
-    }
-    return crc;
-}
-
 uint32_t z52_card_cfg_crc32(const uint8_t *hdr_body_12, const uint8_t *payload, uint32_t payload_len) {
-    uint32_t crc = 0xFFFFFFFFu;
+    uint32_t crc = Z52_CRC32_INIT;
     if (hdr_body_12) {
-        crc = crc32_update(crc, hdr_body_12, 12u);
+        crc = z52_crc32_update(crc, hdr_body_12, 12u);
     }
     if (payload && payload_len > 0u) {
-        crc = crc32_update(crc, payload, payload_len);
+        crc = z52_crc32_update(crc, payload, payload_len);
     }
-    return ~crc;
+    return z52_crc32_final(crc);
 }
 
 int z52_card_cfg_seq_is_newer(uint32_t seq_a, uint32_t seq_b) {

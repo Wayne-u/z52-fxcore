@@ -2,6 +2,8 @@
 #define Z52_LIVE_PHOTO_H
 
 #include <stdint.h>
+#include "z52_imb.h"
+#include "z52_osd_badge.h"
 #include "z52_rtos.h"
 #include "z52_wave5.h"
 #include "z52_audio_rec.h"
@@ -94,8 +96,7 @@ typedef struct z52_live_photo_state {
     char     scan_best_file[16];
 
     /* Ring buffer borrowed from PID 0x29 */
-    void    *ring_desc;
-    uint64_t ring_pa;
+    z52_imb_buf_t ring_buf;
     uint32_t ring_head;         /* monotonic AU write index */
     uint32_t ring_byte_wr;      /* write offset inside ring_bytes */
     uint32_t frozen_count;
@@ -114,10 +115,8 @@ typedef struct z52_live_photo_state {
     uint32_t raw_only_expired;
     uint32_t dcf_filtered;
 
-    /* LiveView OSD LIVE badge state (3-plane MRU ring matching photo_fx) */
-    uint32_t badge_busy;
-    uint32_t _pad2;
-    uint64_t badge_planes[3];
+    /* LiveView OSD LIVE badge state (Slot 1 via z52_osd_badge) */
+    z52_osd_badge_state_t badge;
 
     /* Diagnostics */
     uint32_t exposures;

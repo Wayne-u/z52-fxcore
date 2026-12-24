@@ -1,18 +1,7 @@
 #include "z52_wav_io.h"
+#include "z52_crc32.h"
 #include "z52_str.h"
 #include "z52_lut_io.h"
-
-static uint32_t wav_crc32(const uint8_t *data, uint32_t len) {
-    uint32_t crc = 0xFFFFFFFFu;
-    for (uint32_t i = 0u; i < len; i++) {
-        crc ^= (uint32_t)data[i];
-        for (uint32_t b = 0u; b < 8u; b++) {
-            uint32_t mask = (uint32_t)(-(int32_t)(crc & 1u));
-            crc = (crc >> 1u) ^ (0xEDB88320u & mask);
-        }
-    }
-    return ~crc;
-}
 
 static uint16_t rd_u16_le(const uint8_t *p) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8u);
@@ -111,8 +100,7 @@ int32_t z52_wav_import_to_slot(
     uint32_t                 out_short_cap) {
     if (!item || !zsm_staging || slot < 1u || slot > 16u) return Z52_WAV_ERR_ARG;
 
-    volatile uint32_t *lock = (volatile uint32_t *)(uintptr_t)Z52_LUT_SCRATCH_LOCK_VA;
-    if (__atomic_exchange_n(lock, 1u, __ATOMIC_ACQUIRE) != 0u) {
+    if (!z52_lut_scratch_try_lock()) {
         return Z52_WAV_ERR_OPEN;
     }
 
@@ -132,21 +120,21 @@ int32_t z52_wav_import_to_slot(
         fd = wav_open_rel(rel, src_drive, &used_drv);
     }
     if (fd < 0) {
-        __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+        z52_lut_scratch_unlock();
         return Z52_WAV_ERR_OPEN;
     }
 
     uint32_t rd_len = wav_read_chunk(fd, wav_buf, wav_cap);
     if (rd_len < 44u) {
         (void)fw_fs_close(fd);
-        __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+        z52_lut_scratch_unlock();
         return Z52_WAV_ERR_OPEN;
     }
 
     if (rd_u32_le(wav_buf + 0u) != 0x46464952u || /* "RIFF" */
         rd_u32_le(wav_buf + 8u) != 0x45564157u) { /* "WAVE" */
         (void)fw_fs_close(fd);
-        __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+        z52_lut_scratch_unlock();
         return Z52_WAV_ERR_FORMAT;
     }
 
@@ -178,7 +166,7 @@ int32_t z52_wav_import_to_slot(
         sample_rate < 8000u || sample_rate > 192000u ||
         data_off == 0u || data_off >= rd_len) {
         (void)fw_fs_close(fd);
-        __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+        z52_lut_scratch_unlock();
         return Z52_WAV_ERR_FORMAT;
     }
 
@@ -187,7 +175,7 @@ int32_t z52_wav_import_to_slot(
     uint32_t total_src_frames = data_bytes / frame_bytes;
     if (total_src_frames == 0u) {
         (void)fw_fs_close(fd);
-        __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+        z52_lut_scratch_unlock();
         return Z52_WAV_ERR_FORMAT;
     }
 
@@ -330,7 +318,7 @@ int32_t z52_wav_import_to_slot(
     hdr->version      = Z52_ZSM_VERSION;
     hdr->flags        = 0u;
     hdr->pcm_bytes    = out_pcm_bytes;
-    hdr->pcm_crc32    = wav_crc32(dst_pcm, out_pcm_bytes);
+    hdr->pcm_crc32    = z52_crc32(dst_pcm, out_pcm_bytes);
     hdr->src_rate     = sample_rate;
     hdr->src_channels = channels;
     hdr->src_bits     = bits;
@@ -346,7 +334,7 @@ int32_t z52_wav_import_to_slot(
     (void)z52_fs_mkdir_p("Z52\\LIB\\SOUND", used_drv);
     int32_t wrc = z52_fs_replace_file(dst_path, zsm_staging, Z52_ZSM_HDR_SIZE + out_pcm_bytes, used_drv);
 
-    __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+    z52_lut_scratch_unlock();
     return (wrc == Z52_FS_OK) ? Z52_WAV_OK : Z52_WAV_ERR_WRITE;
 }
 
@@ -355,8 +343,7 @@ int32_t z52_zsm_read_header(uint32_t slot, z52_zsm_header_t *out_hdr) {
     char path[48];
     z52_zsm_slot_path(slot, path, sizeof(path));
 
-    volatile uint32_t *lock = (volatile uint32_t *)(uintptr_t)Z52_LUT_SCRATCH_LOCK_VA;
-    if (__atomic_exchange_n(lock, 1u, __ATOMIC_ACQUIRE) != 0u) {
+    if (!z52_lut_scratch_try_lock()) {
         return Z52_WAV_ERR_OPEN;
     }
     uint8_t *scratch = (uint8_t *)(uintptr_t)Z52_LUT_SCRATCH_VA;
@@ -370,7 +357,7 @@ int32_t z52_zsm_read_header(uint32_t slot, z52_zsm_header_t *out_hdr) {
             for (uint32_t i = 0u; i < Z52_ZSM_HDR_SIZE; i++) buf[i] = scratch[i];
         }
     }
-    __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+    z52_lut_scratch_unlock();
 
     if (rd != Z52_ZSM_HDR_SIZE) return Z52_WAV_ERR_OPEN;
     const z52_zsm_header_t *h = (const z52_zsm_header_t *)buf;
@@ -402,7 +389,7 @@ int32_t z52_zsm_load_slot(
         return Z52_WAV_ERR_FORMAT;
     }
     const uint8_t *pcm = zsm_staging + Z52_ZSM_HDR_SIZE;
-    if (wav_crc32(pcm, h->pcm_bytes) != h->pcm_crc32) {
+    if (z52_crc32(pcm, h->pcm_bytes) != h->pcm_crc32) {
         return Z52_WAV_ERR_CRC;
     }
     if (out_pcm_bytes) *out_pcm_bytes = h->pcm_bytes;

@@ -441,7 +441,8 @@ int main(void) {
     def test_all_relocated_drivers_codecs_and_str_are_aarch64_pure_ro(self) -> None:
         sources = (
             RUNTIME_DIR / "services" / "z52_str.c",
-            RUNTIME_DIR / "services" / "z52_lut_io.c",
+            RUNTIME_DIR / "services" / "z52_crc32.c",
+            RUNTIME_DIR / "drivers" / "z52_osd_badge.c",
             RUNTIME_DIR / "drivers" / "z52_lv_pipe.c",
             RUNTIME_DIR / "drivers" / "z52_lv_lut3d.c",
             RUNTIME_DIR / "drivers" / "z52_disp_va.c",

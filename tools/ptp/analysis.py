@@ -11,7 +11,7 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from z52patch.target import TargetProfile, Z52_C120_PROFILE
+from z52patch.target import TargetProfile, load_target
 
 from .dwarf import DwarfResolver, SourceLocation, StructLayout, decode_struct_fields
 from .proto import (
@@ -52,7 +52,7 @@ class SymbolTable:
         self._va_to_name: dict[int, str] = {}
         self.dwarf = DwarfResolver()
 
-        tgt = target or Z52_C120_PROFILE
+        tgt = target or load_target()
         for name, va in tgt.fw_funcs.items():
             if isinstance(va, int):
                 self.name_to_va[name] = va
@@ -472,7 +472,7 @@ def load_known_target_props(target: TargetProfile | None = None) -> dict[int, st
     """Discover known FW_PROP_* scalar property IDs from `target.firmware_dir/*.h`."""
     import re  # noqa: PLC0415
 
-    tgt = target or Z52_C120_PROFILE
+    tgt = target or load_target()
     cache_key = str(tgt.firmware_dir or tgt.id)
     if cache_key in _PROP_DEF_RE_CACHE:
         return dict(_PROP_DEF_RE_CACHE[cache_key])

@@ -6,7 +6,7 @@ from pathlib import Path
 from z52patch.builder import Feature, HookSpec, LvPipeRequest, PngOverride, SettingSpec
 from z52patch.image import ROOT
 from z52patch.menu_gen import AssetManagerWidget, ListWidget, PageSpec, Text
-from z52patch.target import Z52_C120_PROFILE, TargetProfile
+from z52patch.target import TargetProfile, load_target
 
 FEAT_DIR = Path(__file__).resolve().parent
 
@@ -30,7 +30,7 @@ class VideoLogLutFeature(Feature):
     c_sources = (
         ROOT / "runtime" / "services" / "z52_fs.c",
         ROOT / "runtime" / "services" / "z52_fs_replace.c",
-        ROOT / "runtime" / "services" / "z52_lut_io.c",
+        ROOT / "runtime" / "services" / "z52_crc32.c",
         ROOT / "runtime" / "services" / "z52_str.c",
         ROOT / "runtime" / "drivers" / "z52_osd.c",
         ROOT / "runtime" / "drivers" / "z52_disp_va.c",
@@ -133,13 +133,14 @@ class VideoLogLutFeature(Feature):
         )
 
     def hooks(self, target: TargetProfile | None = None) -> list[HookSpec]:
-        t = target or Z52_C120_PROFILE
-        specs: list[HookSpec] = []
-        for idx in range(6):
-            entry = t.require_hook(f"hud_assist_vis_set_{idx}", feature=self.name)
-            site, callee = int(entry[0]), int(entry[1])  # type: ignore[arg-type]
-            specs.append(HookSpec(site, callee, "z52_log_lut_assist_vis_set_before", stage="before", priority=10))
-        c_entry = t.require_hook("hud_assist_slot45_commit_0", feature=self.name)
-        site, callee = int(c_entry[0]), int(c_entry[1])  # type: ignore[arg-type]
-        specs.append(HookSpec(site, callee, "z52_log_lut_slot45_commit_before", stage="before", priority=10))
+        t = target or load_target()
+        specs = [
+            t.make_hook(f"hud_assist_vis_set_{idx}", "z52_log_lut_assist_vis_set_before",
+                        stage="before", priority=10, feature=self.name)
+            for idx in range(6)
+        ]
+        specs.append(
+            t.make_hook("hud_assist_slot45_commit_0", "z52_log_lut_slot45_commit_before",
+                        stage="before", priority=10, feature=self.name)
+        )
         return specs

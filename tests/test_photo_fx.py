@@ -87,12 +87,16 @@ class TestPhotoFxPureRoAarch64(unittest.TestCase):
                 "#define Z52_RAM_GATE_VA (Z52_STATE_RAM_VA + 0x0100ULL)\n"
                 "#define Z52_RAM_GATE_SIZE 0x640u\n"
                 "#define Z52_RAM_PHOTO_FX_VA (Z52_STATE_RAM_VA + 0xCE00ULL)\n"
-                "#define Z52_RAM_PHOTO_FX_SIZE 192u\n"
+                "#define Z52_RAM_PHOTO_FX_SIZE 256u\n"
                 "#endif\n",
             )
             objs = []
-            for cname in ("photo_fx.c", "photo_fx_kernel.c"):
-                obj = td_p / f"{Path(cname).stem}.o"
+            for src_path in (
+                ROOT / "runtime" / "drivers" / "z52_osd_badge.c",
+                ROOT / "features" / "photo" / "photo_fx" / "photo_fx.c",
+                ROOT / "features" / "photo" / "photo_fx" / "photo_fx_kernel.c",
+            ):
+                obj = td_p / f"{src_path.stem}.o"
                 subprocess.check_call(
                     [
                         "clang",
@@ -113,7 +117,7 @@ class TestPhotoFxPureRoAarch64(unittest.TestCase):
                         f"-I{ROOT / 'features' / 'photo' / 'photo_fx'}",
                         f"-I{td_p}",
                         "-c",
-                        str(ROOT / "features" / "photo" / "photo_fx" / cname),
+                        str(src_path),
                         "-o",
                         str(obj),
                     ]
@@ -171,7 +175,7 @@ class TestPhotoFxPureRoAarch64(unittest.TestCase):
             # addresses unmapped so any accidental call fails the test.
             unused = ("z52_feature_enabled", "z52_gate_arm_from_menu", "z52_osd_acquire",
                       "z52_osd_clear_rect", "z52_osd_draw_text_2x", "z52_osd_fill_box",
-                      "fw_save_settings")
+                      "z52_osd_badge_sync", "fw_save_settings")
             blob, symbols, _ = compile_and_link(
                 src, 0x100000, 0x180000, external_symbols=dict.fromkeys(unused, 0x800000),
                 include_dirs=[ROOT / "firmware/z52_c120", ROOT / "runtime/core", ROOT / "runtime/services", ROOT / "runtime/drivers",
@@ -266,7 +270,7 @@ static uint16_t g_drv_cy1 = 128u;
 #define Z52_RAM_GATE_VA             (Z52_STATE_RAM_VA + 0x200ULL)
 #define Z52_RAM_GATE_SIZE           1600u
 #define Z52_RAM_PHOTO_FX_VA         (Z52_STATE_RAM_VA + 0x100ULL)
-#define Z52_RAM_PHOTO_FX_SIZE       192u
+#define Z52_RAM_PHOTO_FX_SIZE       256u
 #define FW_SHOOT_MODE_VA            ((uint64_t)(uintptr_t)&g_shoot_mode)
 #define FW_DISP_VA_STATE_VA         ((uint64_t)(uintptr_t)&g_disp_state)
 #define FW_JPEG0_MMIO               ((uint64_t)(uintptr_t)g_jpeg0_mmio)
@@ -329,8 +333,15 @@ static int g_armed = 1;
 static inline void z52_gate_arm_from_menu(void) { g_armed = 1; }
 static inline int  z52_feature_enabled(uint32_t bit) { (void)bit; return g_armed; }
 
+#include "z52_osd_badge.c"
 #include "photo_fx.c"
 #include "photo_fx_kernel.c"
+
+enum {
+    FX_X = Z52_OSD_BADGE_DEFAULT_X,
+    FX_Y = Z52_OSD_BADGE_SLOT_Y(Z52_OSD_BADGE_SLOT_0),
+    FX_ALPHA = Z52_OSD_BADGE_SLOT_ALPHA(Z52_OSD_BADGE_SLOT_0),
+};
 
 static void setup_bright_spot(uint8_t *buf, uint32_t w, uint32_t h) {
     memset(buf, 20, w * h); /* Dark background Y=20 */
@@ -444,10 +455,10 @@ int main(void) {
     z52_photo_fx_tick();
     assert(!alpha[FX_Y][FX_X]);
     g_shoot_mode = 0;
-    z52_photo_fx_state()->badge_busy = 1;
+    z52_photo_fx_state()->badge.busy = 1;
     fx_update_badge(z52_photo_fx_state());
-    assert(!alpha[FX_Y][FX_X] && z52_photo_fx_state()->badge_busy);
-    z52_photo_fx_state()->badge_busy = 0;
+    assert(!alpha[FX_Y][FX_X] && z52_photo_fx_state()->badge.busy);
+    z52_photo_fx_state()->badge.busy = 0;
     alpha[FX_Y+1][FX_X+1] = 255;
     z52_photo_fx_tick();
     assert(!alpha[FX_Y][FX_X] && alpha[FX_Y+1][FX_X+1] == 255);

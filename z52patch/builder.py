@@ -35,7 +35,7 @@ from .png_gen import (
 )
 from .lv_gen import LvPipeRequest
 from .settings_gen import SettingSpec, generate_settings_header
-from .target import Z52_C120_PROFILE, TargetProfile, load_target
+from .target import TargetProfile, load_target
 from .verify import verify_package_pair
 
 _DEFAULT_TARGET = load_target()
@@ -304,6 +304,7 @@ def write_memory_map_header(target: TargetProfile, out_h: Path) -> Path:
         "/* Auto-generated from firmware/<target>/layout.toml. Do not edit. */",
         "#ifndef Z52_MEMORY_MAP_GEN_H",
         "#define Z52_MEMORY_MAP_GEN_H",
+        *_ifndef("Z52_TARGET_ID", f'"{target.id}"'),
         f"#define Z52_MM_CAVE_CODE_START        {b.cave_code_start:#x}ULL",
         f"#define Z52_MM_WL_LOAD_VA             {b.wl_load_va:#x}ULL",
         f"#define Z52_MM_WL_CODE_MAX            {b.wl_code_max:#x}u",
@@ -421,7 +422,7 @@ class BuildContext:
     gen_dir: Path
     enabled_features: tuple[str, ...]
     profile: str = "release"
-    target: TargetProfile = field(default_factory=lambda: Z52_C120_PROFILE)
+    target: TargetProfile = field(default_factory=load_target)
     plan: BuildPlan | None = None
     ram_slots: dict[str, dict] = field(default_factory=dict)
     text_slots: TextSlotAllocator = field(default_factory=TextSlotAllocator)
@@ -507,8 +508,9 @@ class PatchBuilder:
         aes_path: Path | None = None,
         salt_path: Path | None = None,
         *,
-        target: TargetProfile = Z52_C120_PROFILE,
+        target: TargetProfile | None = None,
     ) -> None:
+        target = target or load_target()
         self.target = target
         stock_name = target.stock_filename or "Z5_2_0120.bin"
         self.stock_path = stock_path or (ROOT / "local" / "origin_bin" / stock_name)

@@ -2,6 +2,7 @@
 #define Z52_CUBE_FIT_INTERNAL_H
 
 #include "z52_cube_fit.h"
+#include "z52_crc32.h"
 #include "z52_str.h"
 #include "z52_lut_io.h"
 
@@ -135,9 +136,8 @@ static inline void cf_ycbcr_to_rgb(float y, float cb, float cr, float *r, float 
 }
 
 
-/* Shared compiled helpers in runtime/z52_cube_fit.c */
+/* Shared compiled helpers in runtime/codecs/z52_cube_fit.c */
 void     z52_cf_copy_bytes(void *dst, const void *src, uint32_t len);
-uint32_t z52_cf_crc32(const uint8_t *data, uint32_t len);
 int      z52_cf_solve3x3(const float A[3][3], const float b[3], float out[3]);
 void     z52_cf_eval_rgb17(const uint8_t *rgb17, float r, float g, float b,
                            float *or_, float *og, float *ob);

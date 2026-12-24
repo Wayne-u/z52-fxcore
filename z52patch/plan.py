@@ -32,7 +32,7 @@ from .settings_gen import (
     ResolvedSetting,
     collect_and_validate_settings,
 )
-from .target import Z52_C120_PROFILE, TargetProfile
+from .target import TargetProfile, load_target
 from .manifest import ValidatedLoaderManifest
 from .slots import (
     DEFAULT_PROFILE,
@@ -888,6 +888,11 @@ def _stage_collect_sources(
             )
         if has_card_settings:
             _add_linked(
+                RUNTIME_SERVICES_DIR / "z52_crc32.c",
+                "crc32",
+                "Linked into WL.PATCH for streaming IEEE 802.3 CRC32",
+            )
+            _add_linked(
                 RUNTIME_SERVICES_DIR / "z52_card_cfg.c",
                 "card_cfg",
                 "Linked into WL.PATCH for dual-copy on-card configuration service",
@@ -941,6 +946,11 @@ def _stage_collect_sources(
             )
         if has_card_settings:
             _add_linked(
+                RUNTIME_SERVICES_DIR / "z52_crc32.c",
+                "crc32",
+                "Linked into static image for streaming IEEE 802.3 CRC32",
+            )
+            _add_linked(
                 RUNTIME_SERVICES_DIR / "z52_card_cfg.c",
                 "card_cfg",
                 "Linked into static image for dual-copy on-card configuration service",
@@ -961,7 +971,7 @@ def plan_build(
     *,
     mode: str,
     profile: str = DEFAULT_PROFILE,
-    target: TargetProfile = Z52_C120_PROFILE,
+    target: TargetProfile | None = None,
     img: Image | None = None,
     loader_manifest: ValidatedLoaderManifest | None = None,
     registry: Mapping[str, type[Feature]] | None = None,
@@ -969,6 +979,7 @@ def plan_build(
     allow_ext_ram: bool = True,
 ) -> BuildPlan:
     """Resolve features, validate bindings/profile/capabilities, allocate resources, and freeze BuildPlan."""
+    target = target or load_target()
     if mode not in VALID_BUILD_MODES:
         raise ValueError(f"Unsupported build mode: {mode!r} (expected {VALID_BUILD_MODES})")
     if profile not in VALID_PROFILES:

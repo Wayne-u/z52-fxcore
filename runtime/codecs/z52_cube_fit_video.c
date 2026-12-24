@@ -86,7 +86,7 @@ void z52_cube_bake_video_3dlut(
     out_v3d->c_lo  = c_lo;
     out_v3d->c_hi  = c_hi;
     out_v3d->slot  = slot;
-    out_v3d->crc32 = z52_cf_crc32(out_v3d->y1d, sizeof(out_v3d->y1d) + sizeof(out_v3d->table));
+    out_v3d->crc32 = z52_crc32(out_v3d->y1d, sizeof(out_v3d->y1d) + sizeof(out_v3d->table));
 }
 
 int32_t z52_zvl_import_cube(
@@ -97,15 +97,14 @@ int32_t z52_zvl_import_cube(
     z52_video_3dlut_t       *out_v3d) {
     if (!item || slot < 2u || slot > 16u) return Z52_CUBE_ERR_ARG;
 
-    volatile uint32_t *lock = (volatile uint32_t *)(uintptr_t)Z52_LUT_SCRATCH_LOCK_VA;
-    if (__atomic_exchange_n(lock, 1u, __ATOMIC_ACQUIRE) != 0u) return Z52_CUBE_ERR_BUSY;
+    if (!z52_lut_scratch_try_lock()) return Z52_CUBE_ERR_BUSY;
 
     uint8_t *rgb17 = (uint8_t *)(uintptr_t)Z52_LUT_SCRATCH_VA;
     char title[64];
     uint16_t cube_sz = 0u;
     int32_t rc = z52_cf_stream_parse_cube("IMPORT\\VIDEO", item, src_drive, rgb17, title, sizeof(title), &cube_sz);
     if (rc != Z52_CUBE_OK) {
-        __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+        z52_lut_scratch_unlock();
         return rc;
     }
 
@@ -132,14 +131,13 @@ int32_t z52_zvl_import_cube(
         if (out_hdr) z52_cf_copy_bytes(out_hdr, hdr, sizeof(*hdr));
         if (out_v3d) z52_cf_copy_bytes(out_v3d, v3d, sizeof(*v3d));
     }
-    __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+    z52_lut_scratch_unlock();
     return (wrc == Z52_FS_OK) ? Z52_CUBE_OK : Z52_CUBE_ERR_WRITE;
 }
 
 int32_t z52_zvl_load_slot(uint32_t slot, z52_zvl_header_t *out_hdr, z52_video_3dlut_t *out_v3d) {
     if (slot < 2u || slot > 16u) return Z52_CUBE_ERR_ARG;
-    volatile uint32_t *lock = (volatile uint32_t *)(uintptr_t)Z52_LUT_SCRATCH_LOCK_VA;
-    if (__atomic_exchange_n(lock, 1u, __ATOMIC_ACQUIRE) != 0u) return Z52_CUBE_ERR_BUSY;
+    if (!z52_lut_scratch_try_lock()) return Z52_CUBE_ERR_BUSY;
 
     char path[48];
     z52_zvl_slot_path(slot, path, sizeof(path));
@@ -147,19 +145,19 @@ int32_t z52_zvl_load_slot(uint32_t slot, z52_zvl_header_t *out_hdr, z52_video_3d
     uint32_t rd = 0u;
     int32_t rc = z52_fs_read_file(path, buf, (uint32_t)Z52_ZVL_FILE_SIZE, &rd, NULL);
     if (rc != Z52_FS_OK || rd != Z52_ZVL_FILE_SIZE) {
-        __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+        z52_lut_scratch_unlock();
         return (rc == Z52_FS_OK) ? Z52_CUBE_ERR_FORMAT : Z52_CUBE_ERR_OPEN;
     }
     const z52_zvl_header_t  *h   = (const z52_zvl_header_t *)buf;
     const z52_video_3dlut_t *v3d = (const z52_video_3dlut_t *)(buf + Z52_ZVL_HDR_SIZE);
     if (h->magic != Z52_ZVL_MAGIC || h->version != Z52_ZVL_VERSION ||
         v3d->magic != Z52_V3D_MAGIC || v3d->grid != Z52_V3D_GRID || v3d->c_hi <= v3d->c_lo) {
-        __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+        z52_lut_scratch_unlock();
         return Z52_CUBE_ERR_FORMAT;
     }
-    uint32_t calc = z52_cf_crc32(v3d->y1d, sizeof(v3d->y1d) + sizeof(v3d->table));
+    uint32_t calc = z52_crc32(v3d->y1d, sizeof(v3d->y1d) + sizeof(v3d->table));
     if (calc != v3d->crc32 || calc != h->va_crc32) {
-        __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+        z52_lut_scratch_unlock();
         return Z52_CUBE_ERR_CRC;
     }
     if (out_hdr) {
@@ -171,7 +169,7 @@ int32_t z52_zvl_load_slot(uint32_t slot, z52_zvl_header_t *out_hdr, z52_video_3d
         z52_cf_copy_bytes(out_v3d, v3d, sizeof(*v3d));
         out_v3d->slot = slot;
     }
-    __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+    z52_lut_scratch_unlock();
     return Z52_CUBE_OK;
 }
 

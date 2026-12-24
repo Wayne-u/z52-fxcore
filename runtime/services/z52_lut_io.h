@@ -7,7 +7,7 @@
 #include "z52_fs.h"
 
 /*
- * Shared Fixed 256 KB DRAM LUT Pool Layout & IEEE CRC32 Helper (Pure-RO).
+ * Shared Fixed 256 KB DRAM LUT Pool Layout & Scratch Lock Helpers (Pure-RO Header).
  *
  * Fixed 256 KB DRAM Pool (linear RW alias of unused cave_primary 0x40BA0000..0x40BDFFFF):
  *   - 0x0A165A0000..0x0A165AFFFF (64 KB) : Photo LUT Slots 1..16 (4 KB stride, .ZPL 3,264 B)
@@ -79,9 +79,16 @@ typedef struct z52_video_3dlut {
 _Static_assert(sizeof(z52_video_3dlut_t) == 19972u, "z52_video_3dlut_t must be 19,972 B");
 #endif
 
-/* ---- Compiled Pure-RO Helper (runtime/services/z52_lut_io.c) ---- */
+/* ---- Shared LUT Scratch Atomic Try-Lock (z52_core_ram_t.lut_scratch_lock) ---- */
 
-/* Compute IEEE 802.3 CRC32 over `len` bytes. */
-uint32_t z52_lut_crc32(const uint8_t *buf, uint32_t len);
+static inline int z52_lut_scratch_try_lock(void) {
+    volatile uint32_t *lock = (volatile uint32_t *)(uintptr_t)Z52_LUT_SCRATCH_LOCK_VA;
+    return (__atomic_exchange_n(lock, 1u, __ATOMIC_ACQUIRE) == 0u) ? 1 : 0;
+}
+
+static inline void z52_lut_scratch_unlock(void) {
+    volatile uint32_t *lock = (volatile uint32_t *)(uintptr_t)Z52_LUT_SCRATCH_LOCK_VA;
+    __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+}
 
 #endif /* Z52_LUT_IO_H */

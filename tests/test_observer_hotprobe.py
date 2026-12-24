@@ -138,6 +138,7 @@ class TestObserverArchitectureAndPureRo(unittest.TestCase):
             assert_aarch64_pure_ro(
                 self,
                 [
+                    RUNTIME_DIR / "services" / "z52_crc32.c",
                     OBS_DIR / "z52_observer.c",
                     OBS_DIR / "z52_obs_sample.c",
                     OBS_DIR / "z52_obs_hotprobe.c",
@@ -156,6 +157,7 @@ class TestObserverArchitectureAndPureRo(unittest.TestCase):
             _patch, hdr, syms = build_wl_patch(
                 [
                     stub_c,
+                    RUNTIME_DIR / "services" / "z52_crc32.c",
                     OBS_DIR / "z52_observer.c",
                     OBS_DIR / "z52_obs_sample.c",
                     OBS_DIR / "z52_obs_hotprobe.c",
@@ -339,6 +341,7 @@ void z52_obs_host_note_dcache_inv(const void *addr, uint64_t len) {
 }
 void z52_obs_host_yield(void) { sched_yield(); }
 
+#include "z52_crc32.c"
 #include "z52_obs_sample.c"
 #include "z52_obs_hotprobe.c"
 #include "z52_observer.c"
@@ -392,7 +395,7 @@ int main(void) {
         assert(g_ext_cmd(Z52_OBS_CMD_TRACE_READ, 0, 0, (const uint8_t *)&tr, sizeof(tr), resp, sizeof(resp), &out_len) == Z52_OBS_ST_OK);
         z52_obs_trace_read_resp_t rh;
         memcpy(&rh, resp, sizeof(rh));
-        uint32_t calc = z52_obs_crc32(resp + sizeof(rh), rh.count * 64u);
+        uint32_t calc = z52_crc32(resp + sizeof(rh), rh.count * 64u);
         assert(calc == rh.payload_crc32);
         for (uint32_t j = 0u; j < rh.count; j++) {
             z52_obs_event_t ev;
@@ -562,7 +565,7 @@ int main(void) {
     z52_obs_sample_read_resp_t srsp;
     memcpy(&srsp, resp, sizeof(srsp));
     assert(srsp.chunk_len == 768u && srsp.chunk_crc32 == fhdr.crc32);
-    assert(z52_obs_crc32(resp + sizeof(srsp), 768u) == srsp.chunk_crc32);
+    assert(z52_crc32(resp + sizeof(srsp), 768u) == srsp.chunk_crc32);
     /* Verify first copied Y byte matches y_cache[8 * 320 + 16] */
     assert(resp[sizeof(srsp)] == y_cache[8u * 320u + 16u]);
 

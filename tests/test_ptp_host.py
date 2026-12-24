@@ -43,7 +43,7 @@ from tools.ptp import (
 )
 from tools.ptp.sd import _temp_sibling_path
 from tools.ptp.wpd_bridge import WslWpdTransport
-from z52patch.target import TargetProfile, Z52_C120_PROFILE, make_mock_target_profile
+from z52patch.target import TargetProfile, Z52_C120_PROFILE, load_target, make_mock_target_profile
 from z52patch.wl_patch import WL_DATA_VA, WL_EFFECTIVE_CODE_MAX, WL_LOAD_VA, pack_wl_patch
 
 
@@ -235,9 +235,9 @@ class _FakeSdFxp2Client:
         loader_id: int = 0x71C6FE73,
         caps: int = FXP2_CAP_FS_LIST | FXP2_CAP_FS_STREAM,
         max_chunk: int = 4096,
-        target: TargetProfile = Z52_C120_PROFILE,
+        target: TargetProfile | None = None,
     ) -> None:
-        self.target = target
+        self.target = target or load_target()
         self.loader_id = loader_id
         self.caps = caps
         self.max_chunk = max_chunk

@@ -5,7 +5,7 @@ import struct
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Protocol
 
-from z52patch.target import TargetProfile, Z52_C120_PROFILE
+from z52patch.target import TargetProfile, load_target
 
 from .proto import FXP2_MAX_MEM_READ, Fxp2Error, RtosStackInfo, RtosTaskInfo
 from .transport import PtpError
@@ -116,7 +116,7 @@ def read_rtos_tasks(
     limit: int | None = None,
 ) -> list[RtosTaskInfo]:
     """Enumerate live SOLID-OS / TOPPERS-FMP tasks via target RTOS TCB pointer table."""
-    tgt = target or Z52_C120_PROFILE
+    tgt = target or load_target()
     max_tskid_va, tcb_table_va, dram_base, dram_limit, _, _ = _rtos_bounds(tgt)
 
     max_tskid = struct.unpack("<I", client.mem_read(max_tskid_va, 4, width=4))[0]
@@ -210,7 +210,7 @@ def read_rtos_task_stack(
     """Inspect a task's stack watermark and AArch64 FP/LR backtrace via direct TCB lookup."""
     if tid <= 0:
         raise ValueError(f"Invalid task ID: {tid}")
-    tgt = target or Z52_C120_PROFILE
+    tgt = target or load_target()
     max_tskid_va, tcb_table_va, dram_base, dram_limit, rom_base, rom_limit = _rtos_bounds(tgt)
 
     max_tskid = struct.unpack("<I", client.mem_read(max_tskid_va, 4, width=4))[0]

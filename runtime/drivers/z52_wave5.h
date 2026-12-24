@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "z52_imb.h"
 
 /*
  * Layer 2 (runtime/drivers/): Pure-RO EXPEED 7 Wave5 hardware HEVC encoder driver
@@ -60,8 +61,8 @@ typedef struct z52_w5_ctx {
     uint64_t block_pa;
     uint64_t region[Z52_W5_R_COUNT];
     uint64_t slot[Z52_W5_SLOTS];
-    void    *arena_desc;
-    void    *block_desc;
+    z52_imb_buf_t arena_buf;
+    z52_imb_buf_t block_buf;
     uint64_t native_instance;
     uint8_t  hdr_buf[Z52_W5_HDR_MAX];   /* Cached VPS+SPS+PPS Annex-B headers */
 } z52_w5_ctx_t;

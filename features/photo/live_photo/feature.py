@@ -65,6 +65,7 @@ class LivePhotoFeature(Feature):
     requires = ("gate",)
     c_sources = (
         ROOT / "runtime" / "drivers" / "z52_osd.c",
+        ROOT / "runtime" / "drivers" / "z52_osd_badge.c",
         ROOT / "runtime" / "drivers" / "z52_wave5.c",
         ROOT / "runtime" / "drivers" / "z52_audio_rec.c",
         ROOT / "runtime" / "codecs" / "z52_aac_enc.c",
@@ -147,119 +148,108 @@ class LivePhotoFeature(Feature):
 
     def hooks(self, target: TargetProfile | None = None) -> list[HookSpec]:
         t = target or load_target()
-        aud_p = t.require_hook("audio_post_preempt", feature=self.name)
-        dcf_f = t.require_hook("dcf_dir_filter", feature=self.name)
-        w5_0 = t.require_hook("w5_bringup_0", feature=self.name)
-        w5_1 = t.require_hook("w5_bringup_1", feature=self.name)
-        imb_0 = t.require_hook("imb_layout_check_0", feature=self.name)
-        imb_1 = t.require_hook("imb_layout_check_1", feature=self.name)
-        handoff = t.require_hook("still_fe_be_handoff", feature=self.name)
-        fw0 = t.require_hook("file_write_0", feature=self.name)
-        fw1 = t.require_hook("file_write_1", feature=self.name)
-        lv_task = t.require_hook("lv_disp_task_submit", feature=self.name)
         return [
             # Slot 10: Audio driver preemption guard
-            HookSpec(
-                target_va=int(aud_p[0]),  # type: ignore[arg-type]
-                orig_callee=int(aud_p[1]),  # type: ignore[arg-type]
-                fn="z52_live_photo_audio_post_before",
+            t.make_hook(
+                "audio_post_preempt",
+                "z52_live_photo_audio_post_before",
                 stage="before",
                 priority=10,
                 purpose="Preempt Live Photo audio capture before stock movie/playback audio post",
+                feature=self.name,
             ),
             # Slot 15: DCF 100LIVE_ directory filter (hides duplicate Apple pairs in camera playback)
-            HookSpec(
-                target_va=int(dcf_f[0]),  # type: ignore[arg-type]
-                orig_callee=int(dcf_f[1]),  # type: ignore[arg-type]
-                fn="z52_live_photo_dcf_dir_filter_before",
+            t.make_hook(
+                "dcf_dir_filter",
+                "z52_live_photo_dcf_dir_filter_before",
                 stage="before",
                 priority=10,
                 purpose="Hide DCIM/100LIVE_/ from stock in-camera DCF playback index",
+                feature=self.name,
             ),
             # Slot 14: Wave5 bringup preemption guard
-            HookSpec(
-                target_va=int(w5_0[0]),  # type: ignore[arg-type]
-                orig_callee=int(w5_0[1]),  # type: ignore[arg-type]
-                fn="z52_live_photo_w5_bringup_before",
+            t.make_hook(
+                "w5_bringup_0",
+                "z52_live_photo_w5_bringup_before",
                 stage="before",
                 priority=10,
                 purpose="Preempt Live Photo Wave5 before stock movie/playback bringup (site 0)",
+                feature=self.name,
             ),
-            HookSpec(
-                target_va=int(w5_1[0]),  # type: ignore[arg-type]
-                orig_callee=int(w5_1[1]),  # type: ignore[arg-type]
-                fn="z52_live_photo_w5_bringup_before",
+            t.make_hook(
+                "w5_bringup_1",
+                "z52_live_photo_w5_bringup_before",
                 stage="before",
                 priority=10,
                 purpose="Preempt Live Photo Wave5 before stock movie/playback bringup (site 1)",
+                feature=self.name,
             ),
             # Slot 46: IMB layout switch guard
-            HookSpec(
-                target_va=int(imb_0[0]),  # type: ignore[arg-type]
-                orig_callee=int(imb_0[1]),  # type: ignore[arg-type]
-                fn="z52_live_photo_imb_layout_before",
+            t.make_hook(
+                "imb_layout_check_0",
+                "z52_live_photo_imb_layout_before",
                 stage="before",
                 priority=10,
                 purpose="Release PID 0x29 & Wave5 before IMB layout change (site 0)",
+                feature=self.name,
             ),
-            HookSpec(
-                target_va=int(imb_1[0]),  # type: ignore[arg-type]
-                orig_callee=int(imb_1[1]),  # type: ignore[arg-type]
-                fn="z52_live_photo_imb_layout_before",
+            t.make_hook(
+                "imb_layout_check_1",
+                "z52_live_photo_imb_layout_before",
                 stage="before",
                 priority=10,
                 purpose="Release PID 0x29 & Wave5 before IMB layout change (site 1)",
+                feature=self.name,
             ),
             # Slot 48: Normal still capture FE->BE handoff (true exposure timestamp)
-            HookSpec(
-                target_va=int(handoff[0]),  # type: ignore[arg-type]
-                orig_callee=int(handoff[1]),  # type: ignore[arg-type]
-                fn="z52_live_photo_exposure_before",
+            t.make_hook(
+                "still_fe_be_handoff",
+                "z52_live_photo_exposure_before",
                 stage="before",
                 priority=40,
                 purpose="Record true normal-still exposure timestamp for Live Photo window",
+                feature=self.name,
             ),
             # Slot 34: Still file write completion (shared with raw_precapture)
-            HookSpec(
-                target_va=int(fw0[0]),  # type: ignore[arg-type]
-                orig_callee=int(fw0[1]),  # type: ignore[arg-type]
-                fn="z52_live_photo_file_write_before",
+            t.make_hook(
+                "file_write_0",
+                "z52_live_photo_file_write_before",
                 stage="before",
                 priority=60,
                 purpose="Capture still JPEG file_id before G1 write (site 0)",
+                feature=self.name,
             ),
-            HookSpec(
-                target_va=int(fw1[0]),  # type: ignore[arg-type]
-                orig_callee=int(fw1[1]),  # type: ignore[arg-type]
-                fn="z52_live_photo_file_write_before",
+            t.make_hook(
+                "file_write_1",
+                "z52_live_photo_file_write_before",
                 stage="before",
                 priority=60,
                 purpose="Capture still JPEG file_id before G1 write (site 1)",
+                feature=self.name,
             ),
-            HookSpec(
-                target_va=int(fw0[0]),  # type: ignore[arg-type]
-                orig_callee=int(fw0[1]),  # type: ignore[arg-type]
-                fn="z52_live_photo_file_write_after",
+            t.make_hook(
+                "file_write_0",
+                "z52_live_photo_file_write_after",
                 stage="after",
                 priority=60,
                 purpose="Enqueue Live Photo mux once stock JPEG write finishes (site 0)",
+                feature=self.name,
             ),
-            HookSpec(
-                target_va=int(fw1[0]),  # type: ignore[arg-type]
-                orig_callee=int(fw1[1]),  # type: ignore[arg-type]
-                fn="z52_live_photo_file_write_after",
+            t.make_hook(
+                "file_write_1",
+                "z52_live_photo_file_write_after",
                 stage="after",
                 priority=60,
                 purpose="Enqueue Live Photo mux once stock JPEG write finishes (site 1)",
+                feature=self.name,
             ),
             # Slot 53: LiveView display task submit (read-only tap via lv_requests)
-            HookSpec(
-                target_va=int(lv_task[0]),  # type: ignore[arg-type]
-                orig_callee=int(lv_task[1]),  # type: ignore[arg-type]
-                fn="z52_live_photo_lv_submit_before",
+            t.make_hook(
+                "lv_disp_task_submit",
+                "z52_live_photo_lv_submit_before",
                 stage="before",
-                kind="b_call",
                 priority=70,
                 purpose="Read-only tap of LiveView NV12/NV16 frame for Live Photo ring",
+                feature=self.name,
             ),
         ]

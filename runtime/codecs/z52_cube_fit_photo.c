@@ -527,15 +527,14 @@ int32_t z52_zpl_import_cube(
     z52_mipu_grade_t         out_grades[4]) {
     if (!item || slot < 1u || slot > 16u) return Z52_CUBE_ERR_ARG;
 
-    volatile uint32_t *lock = (volatile uint32_t *)(uintptr_t)Z52_LUT_SCRATCH_LOCK_VA;
-    if (__atomic_exchange_n(lock, 1u, __ATOMIC_ACQUIRE) != 0u) return Z52_CUBE_ERR_BUSY;
+    if (!z52_lut_scratch_try_lock()) return Z52_CUBE_ERR_BUSY;
 
     uint8_t *rgb17 = (uint8_t *)(uintptr_t)Z52_LUT_SCRATCH_VA;
     char title[64];
     uint16_t cube_sz = 0u;
     int32_t rc = z52_cf_stream_parse_cube("IMPORT\\PHOTO", item, src_drive, rgb17, title, sizeof(title), &cube_sz);
     if (rc != Z52_CUBE_OK) {
-        __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+        z52_lut_scratch_unlock();
         return rc;
     }
 
@@ -550,7 +549,7 @@ int32_t z52_zpl_import_cube(
     hdr->version       = Z52_ZPL_VERSION;
     hdr->grade_count   = Z52_ZPL_GRADE_COUNT;
     hdr->base_profile  = Z52_ZLUT_BASE_NEUTRAL;
-    hdr->payload_crc32 = z52_cf_crc32(gbytes, Z52_ZPL_PAYLOAD_SIZE);
+    hdr->payload_crc32 = z52_crc32(gbytes, Z52_ZPL_PAYLOAD_SIZE);
     hdr->cube_size     = cube_sz;
     z52_cf_choose_name(title, item->name, hdr->name, sizeof(hdr->name), hdr->short_name, sizeof(hdr->short_name));
 
@@ -565,7 +564,7 @@ int32_t z52_zpl_import_cube(
         z52_cf_copy_bytes(out_grades, gbytes, Z52_ZPL_PAYLOAD_SIZE);
         if (out_hdr) z52_cf_copy_bytes(out_hdr, hdr, sizeof(*hdr));
     }
-    __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+    z52_lut_scratch_unlock();
     return (wrc == Z52_FS_OK) ? Z52_CUBE_OK : Z52_CUBE_ERR_WRITE;
 }
 
@@ -574,25 +573,24 @@ int32_t z52_zpl_load_slot(uint32_t slot, z52_zpl_header_t *out_hdr, z52_mipu_gra
     char path[48];
     z52_zpl_slot_path(slot, path, sizeof(path));
 
-    volatile uint32_t *lock = (volatile uint32_t *)(uintptr_t)Z52_LUT_SCRATCH_LOCK_VA;
-    if (__atomic_exchange_n(lock, 1u, __ATOMIC_ACQUIRE) != 0u) return Z52_CUBE_ERR_BUSY;
+    if (!z52_lut_scratch_try_lock()) return Z52_CUBE_ERR_BUSY;
 
     uint8_t *buf = (uint8_t *)(uintptr_t)Z52_LUT_SCRATCH_VA;
     uint32_t rd = 0u;
     int32_t rc = z52_fs_read_file(path, buf, Z52_ZPL_FILE_SIZE, &rd, NULL);
     if (rc != Z52_FS_OK || rd != Z52_ZPL_FILE_SIZE) {
-        __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+        z52_lut_scratch_unlock();
         return Z52_CUBE_ERR_OPEN;
     }
     const z52_zpl_header_t *h = (const z52_zpl_header_t *)buf;
     if (h->magic != Z52_ZPL_MAGIC || h->version != Z52_ZPL_VERSION ||
         h->grade_count != Z52_ZPL_GRADE_COUNT) {
-        __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+        z52_lut_scratch_unlock();
         return Z52_CUBE_ERR_FORMAT;
     }
     const uint8_t *pay = buf + Z52_ZPL_HDR_SIZE;
-    if (z52_cf_crc32(pay, Z52_ZPL_PAYLOAD_SIZE) != h->payload_crc32) {
-        __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+    if (z52_crc32(pay, Z52_ZPL_PAYLOAD_SIZE) != h->payload_crc32) {
+        z52_lut_scratch_unlock();
         return Z52_CUBE_ERR_CRC;
     }
     if (out_grades) {
@@ -604,7 +602,7 @@ int32_t z52_zpl_load_slot(uint32_t slot, z52_zpl_header_t *out_hdr, z52_mipu_gra
         out_hdr->name[Z52_CUBE_NAME_MAX - 1u] = '\0';
         out_hdr->short_name[Z52_CUBE_SHORT_MAX - 1u] = '\0';
     }
-    __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+    z52_lut_scratch_unlock();
     return Z52_CUBE_OK;
 }
 

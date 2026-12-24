@@ -147,5 +147,5 @@
 | 阶段 | 状态 | 宿主 / `selftest` | QEMU 回归 | 常驻零漂移 | 文档同步 | 目标提交 |
 | --- | --- | :---: | :---: | :---: | :---: | :---: |
 | Phase 1（后端/内存/运行态/RTOS） | 已完成 | `selftest` 205/205 通过（含 `z52_mem_copy64` 严格别名） | `qemu_ptp_e2e` + `qemu_observer_e2e` 全绿 | `release` / `debug` 双档逐字节零漂移 | 第 4 节已同步，`check_docs` 0 问题 | Commit 1 |
-| Phase 2（构建助手/IMB/OSD/CRC32） | 待开始 | — | — | — | — | Commit 2 |
+| Phase 2（构建助手/IMB/OSD/CRC32） | 已完成 | `selftest` 207/207 通过（含 `z52_crc32` + `make_hook`） | `qemu_ptp_e2e` + `qemu_observer_e2e` 全绿 | `release` / `debug` 双档逐字节零漂移 | 第 4 节已同步，`check_docs` 0 问题 | Commit 2 |
 | Phase 3（对抗评审/文档同步/快验单） | 待开始 | — | — | — | — | Commit 3 |

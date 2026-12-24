@@ -91,10 +91,19 @@ typedef struct z52_video_3dlut {
     uint8_t  table[Z52_V3D_ENTRIES][4];
 } z52_video_3dlut_t;
 static inline uint8_t *z52_lut_slot_ptr(uint32_t k, uint32_t s) { (void)k; (void)s; return NULL; }
+static inline int z52_lut_scratch_try_lock(void) {
+    volatile uint32_t *lock = (volatile uint32_t *)(uintptr_t)Z52_LUT_SCRATCH_LOCK_VA;
+    return (__atomic_exchange_n(lock, 1u, __ATOMIC_ACQUIRE) == 0u) ? 1 : 0;
+}
+static inline void z52_lut_scratch_unlock(void) {
+    volatile uint32_t *lock = (volatile uint32_t *)(uintptr_t)Z52_LUT_SCRATCH_LOCK_VA;
+    __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+}
 #endif
 """,
                 encoding="utf-8",
             )
+            (mock / "z52_crc32.h").write_text((RUNTIME_DIR / "services" / "z52_crc32.h").read_text(encoding="utf-8"), encoding="utf-8")
             (mock / "z52_isp_mipu.h").write_text((RUNTIME_DIR / "drivers" / "z52_isp_mipu.h").read_text(encoding="utf-8"), encoding="utf-8")
             (mock / "z52_str.h").write_text((RUNTIME_DIR / "services" / "z52_str.h").read_text(encoding="utf-8"), encoding="utf-8")
             (mock / "z52_view_stack.h").write_text((RUNTIME_DIR / "ui" / "z52_view_stack.h").read_text(encoding="utf-8"), encoding="utf-8")
@@ -104,6 +113,7 @@ static inline uint8_t *z52_lut_slot_ptr(uint32_t k, uint32_t s) { (void)k; (void
 
             # Copy sources so #include "..." resolves cleanly
             for rel_src in (
+                "services/z52_crc32.c",
                 "services/z52_str.c",
                 "ui/z52_ui_kit.c",
                 "codecs/z52_cube_fit.c",
@@ -389,6 +399,7 @@ int main(void) {
             run = compile_and_run_host_c(
                 self,
                 [
+                    td_p / "z52_crc32.c",
                     td_p / "z52_str.c",
                     td_p / "z52_ui_kit.c",
                     ROOT / "runtime" / "ui" / "z52_view_stack.c",

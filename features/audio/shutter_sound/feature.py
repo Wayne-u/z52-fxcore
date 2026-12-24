@@ -19,6 +19,7 @@ class ShutterSoundFeature(Feature):
     c_sources = (
         ROOT / "runtime" / "services" / "z52_fs.c",
         ROOT / "runtime" / "services" / "z52_fs_replace.c",
+        ROOT / "runtime" / "services" / "z52_crc32.c",
         ROOT / "runtime" / "services" / "z52_str.c",
         ROOT / "runtime" / "ui" / "z52_ui_kit.c",
         ROOT / "runtime" / "codecs" / "z52_wav_io.c",

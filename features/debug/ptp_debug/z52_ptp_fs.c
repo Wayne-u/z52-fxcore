@@ -6,27 +6,10 @@
  * background RTOS task via the reserved 256 KiB Z52_SD_STAGING_VA buffer.
  */
 #include "z52_ptp_internal.h"
+#include "z52_crc32.h"
 
 #define Z52_PTP_FS_LIST_MAX_PER_PAGE \
     ((FXP2_MAX_RESP_BODY - (uint32_t)sizeof(fxp2_fs_list_resp_hdr_t)) / (uint32_t)sizeof(fxp2_fs_dir_entry_t))
-
-/* Pure-RO 4-bit nibble IEEE 802.3 CRC32 table (64 B .rodata; zero writable state) */
-static const uint32_t k_ptp_crc32_nib[16] = {
-    0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu,
-    0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
-    0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu,
-    0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu,
-};
-
-static uint32_t ptp_crc32_update(uint32_t crc, const uint8_t *buf, uint32_t len) {
-    for (uint32_t i = 0u; i < len; i++) {
-        uint8_t b = buf[i];
-        crc ^= (uint32_t)b;
-        crc = (crc >> 4) ^ k_ptp_crc32_nib[crc & 0xFu];
-        crc = (crc >> 4) ^ k_ptp_crc32_nib[crc & 0xFu];
-    }
-    return crc;
-}
 
 static int ptp_fs_norm_and_check_path(const char *raw_in, char out[FXP2_FS_LIST_PATH_MAX], int allow_root) {
     if (!raw_in || raw_in[0] == '\0') return 0;
@@ -227,7 +210,7 @@ void z52_ptp_fs_drain_pipe_one(z52_ptp_debug_ram_t *st) {
             if (rc != 0 || written != len) {
                 err = FXP2_ST_ERR_FAULT;
             } else {
-                st->fs_crc_state = ptp_crc32_update(st->fs_crc_state, buf, written);
+                st->fs_crc_state = z52_crc32_update(st->fs_crc_state, buf, written);
                 st->fs_offset += (uint64_t)written;
             }
         }
@@ -295,7 +278,7 @@ void z52_ptp_fs_prefetch_one(z52_ptp_debug_ram_t *st) {
         /* M2: Do NOT commit st->fs_crc_state / st->fs_offset until exec_fs_read consumes chunk */
         st->fs_rd_pre_slot  = next_slot;
         st->fs_rd_pre_len   = got;
-        st->fs_rd_pre_crc   = ptp_crc32_update(st->fs_crc_state, buf, got);
+        st->fs_rd_pre_crc   = z52_crc32_update(st->fs_crc_state, buf, got);
         st->fs_rd_pre_off   = st->fs_offset + (uint64_t)got;
         st->fs_rd_pre_state = 1u; /* READY */
     } else {
@@ -517,7 +500,7 @@ uint32_t z52_ptp_exec_fs_write(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
         if (rc != 0 || written != req.chunk_len) {
             return FXP2_ST_ERR_FAULT;
         }
-        st->fs_crc_state = ptp_crc32_update(st->fs_crc_state, buf, written);
+        st->fs_crc_state = z52_crc32_update(st->fs_crc_state, buf, written);
         st->fs_offset += (uint64_t)written;
         st->fs_pipe_queued_off = st->fs_offset;
     }
@@ -598,7 +581,7 @@ uint32_t z52_ptp_exec_fs_read(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     }
     if (got > 0u) {
         fw_dcache_inv(buf, got);
-        st->fs_crc_state = ptp_crc32_update(st->fs_crc_state, buf, got);
+        st->fs_crc_state = z52_crc32_update(st->fs_crc_state, buf, got);
         st->fs_offset += (uint64_t)got;
     }
 
@@ -702,7 +685,7 @@ uint32_t z52_ptp_exec_fs_crc32(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
             break;
         }
         fw_dcache_inv(buf, got);
-        crc = ptp_crc32_update(crc, buf, got);
+        crc = z52_crc32_update(crc, buf, got);
         rem -= (uint64_t)got;
     }
     int32_t close_rc = fw_fs_close(fd);

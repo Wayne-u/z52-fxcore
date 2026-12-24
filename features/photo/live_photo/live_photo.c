@@ -47,8 +47,7 @@ static uint32_t lp_ring_total_bytes(void) {
 }
 
 static uint8_t *lp_ring_base_va(const z52_live_photo_state_t *st) {
-    uint64_t wb = z52_mem_to_cacheable(st->ring_pa, lp_ring_total_bytes());
-    return (uint8_t *)(uintptr_t)(wb ? wb : st->ring_pa);
+    return st->ring_buf.va;
 }
 
 uint8_t *z52_lp_snap_slot_va(const z52_live_photo_state_t *st, uint32_t slot) {
@@ -65,24 +64,11 @@ static int16_t *lp_aud_frozen_va(const z52_live_photo_state_t *st) {
     return (int16_t *)(void *)(lp_aud_buf_va(st) + Z52_AUD_STAGE_BYTES + Z52_AUD_RING_BYTES);
 }
 
-static int lp_is_photo_imb_ready(void) {
-    if (!z52_cam_is_photo_mode() || z52_cam_is_hsfc_active()) return 0;
-    return fw_imb_pid_active(FW_IMB_PID_RAW_WORK) ? 1 : 0;
-}
-
 static int lp_ring_acquire(z52_live_photo_state_t *st) {
-    if (st->ring_desc) return 0;
-    if (!lp_is_photo_imb_ready()) return -1;
-    uint32_t need = lp_ring_total_bytes();
-    void *d = fw_imb_alloc(0x4C505247u /* "LPRG" */, FW_IMB_PID_RAW_WORK, need);
-    if (!d) return -3;
-    const uint64_t *rec = *(const uint64_t *const *)((const uint8_t *)d + 8u);
-    if (!rec || (uint32_t)rec[1] < need) {
-        fw_imb_free(d);
-        return -4;
-    }
-    st->ring_desc = d;
-    st->ring_pa = rec[0];
+    if (st->ring_buf.desc) return 0;
+    int rc = z52_imb_borrow(&st->ring_buf, 0x4C505247u /* "LPRG" */,
+                            FW_IMB_PID_RAW_WORK, lp_ring_total_bytes());
+    if (rc != 0) return rc;
     st->ring_head = 0u;
     st->ring_byte_wr = 0u;
     st->frozen_count = 0u;
@@ -93,11 +79,7 @@ static int lp_ring_acquire(z52_live_photo_state_t *st) {
 }
 
 static void lp_ring_release(z52_live_photo_state_t *st) {
-    if (st->ring_desc) {
-        fw_imb_free(st->ring_desc);
-        st->ring_desc = (void *)0;
-    }
-    st->ring_pa = 0ULL;
+    z52_imb_release(&st->ring_buf);
     st->ring_head = 0u;
     st->ring_byte_wr = 0u;
     st->frozen_count = 0u;
@@ -334,7 +316,7 @@ static void lp_mux_entry(uintptr_t exinf) {
         if (fid != 0u &&
             !__atomic_load_n(&st->release_req, __ATOMIC_ACQUIRE) &&
             !__atomic_load_n(&st->mux_cancel, __ATOMIC_ACQUIRE) &&
-            st->ring_pa != 0ULL && st->frozen_ready) {
+            st->ring_buf.va != (uint8_t *)0 && st->frozen_ready) {
             lp_mux_ticket(st, fid);
         }
         st->frozen_ready = 0u;
@@ -351,7 +333,7 @@ static void lp_stop_all_worker(z52_live_photo_state_t *st) {
     /* Strictly drain mux_task before ever releasing PID 0x29 ring_desc (zero UAF) */
     int mux_idle = lp_mux_cancel_and_drain(st, 3000000ULL);
     lp_stop_audio_wait(st, 400000ULL);
-    if (mux_idle && (st->active || st->ring_desc || st->w5.magic)) {
+    if (mux_idle && (st->active || st->ring_buf.desc || st->w5.magic)) {
         z52_w5_close(&st->w5);
         lp_ring_release(st);
     }
@@ -372,7 +354,7 @@ static void lp_worker_entry(uintptr_t exinf) {
         }
 
         /* Only operate in Photo mode (non-HSFC+ IMB layout with PID 0x29 active) & SD mounted */
-        if (!lp_is_photo_imb_ready() || !z52_fs_is_mounted() ||
+        if (!z52_imb_photo_pool_ready(FW_IMB_PID_RAW_WORK) || !z52_fs_is_mounted() ||
             (st->preempt_until_us != 0ULL && z52_mem_now_us() < st->preempt_until_us)) {
             lp_stop_all_worker(st);
             z52_rtos_sleep_ms(25u);
@@ -496,7 +478,7 @@ void z52_lp_ensure_worker(z52_live_photo_state_t *st) {
 
 /* ---- Shared preemption routine (Slot 10 audio_post, Slot 14 w5_bringup, Slot 46 imb_layout_check) ---- */
 void z52_lp_preempt_all(z52_live_photo_state_t *st) {
-    if (!st->active && !st->ring_desc && !st->w5.magic && st->aud.phase == Z52_AUD_PHASE_IDLE) return;
+    if (!st->active && !st->ring_buf.desc && !st->w5.magic && st->aud.phase == Z52_AUD_PHASE_IDLE) return;
     __atomic_store_n(&st->release_req, 1u, __ATOMIC_RELEASE);
     z52_audio_rec_abort_irq(&st->aud);
     lp_shutter_mute_apply(st, 0);

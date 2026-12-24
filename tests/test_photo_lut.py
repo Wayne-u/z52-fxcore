@@ -50,7 +50,7 @@ class TestPhotoLutFeature(unittest.TestCase):
             assert_aarch64_pure_ro(
                 self,
                 (
-                    RUNTIME_DIR / "services" / "z52_lut_io.c",
+                    RUNTIME_DIR / "services" / "z52_crc32.c",
                     RUNTIME_DIR / "services" / "z52_str.c",
                     RUNTIME_DIR / "drivers" / "z52_isp_mipu.c",
                     RUNTIME_DIR / "drivers" / "z52_isp_mipu_still.c",

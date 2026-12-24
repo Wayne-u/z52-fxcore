@@ -280,7 +280,7 @@ int main(void) {
                 )
                 compile_and_run_host_c(
                     self,
-                    [ROOT / "runtime" / "services" / "z52_card_cfg.c", harness],
+                    [ROOT / "runtime" / "services" / "z52_crc32.c", ROOT / "runtime" / "services" / "z52_card_cfg.c", harness],
                     include_dirs=[inc, ROOT / "runtime" / "services", ROOT / "runtime" / "core"],
                     extra_flags=("-Wall", "-Wextra", "-Werror", "-DZ52_CARD_CFG_HOST_STANDALONE=1"),
                     work_dir=td_p,
@@ -737,7 +737,7 @@ int main(int argc, char **argv) {
             )
             compile_and_run_host_c(
                 self,
-                [ROOT / "runtime" / "services" / "z52_card_cfg.c", harness],
+                [ROOT / "runtime" / "services" / "z52_crc32.c", ROOT / "runtime" / "services" / "z52_card_cfg.c", harness],
                 include_dirs=[ROOT / "runtime" / "services"],
                 extra_flags=("-Wall", "-Wextra", "-Werror", "-DZ52_CARD_CFG_HOST_STANDALONE=1"),
                 work_dir=td_path,
@@ -767,6 +767,7 @@ int main(int argc, char **argv) {
 
             inc_dirs = [gen_dir, *RUNTIME_INCLUDE_DIRS, ROOT / "firmware" / "z52_c120"]
             targets = (
+                ROOT / "runtime" / "services" / "z52_crc32.c",
                 ROOT / "runtime" / "services" / "z52_settings.c",
                 ROOT / "runtime" / "services" / "z52_card_cfg.c",
                 ROOT / "runtime" / "ui" / "z52_view_stack.c",

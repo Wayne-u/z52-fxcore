@@ -1,6 +1,6 @@
 #include "live_photo_internal.h"
 #include "z52_lv_pipe.h"
-#include "z52_osd.h"
+#include "z52_osd_badge.h"
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
@@ -159,7 +159,7 @@ void z52_live_photo_lv_submit_before(uint64_t *regs) {
     if (st->lv_mbox.last_tap_us != 0ULL && (now - st->lv_mbox.last_tap_us) < 31000ULL) {
         return;
     }
-    if (!st->ring_pa || __atomic_load_n(&st->release_req, __ATOMIC_ACQUIRE)) return;
+    if (!st->ring_buf.va || __atomic_load_n(&st->release_req, __ATOMIC_ACQUIRE)) return;
 
     uint32_t y_plane_sz = g.crop_w * g.crop_h;
     uint32_t uv_plane_sz = g.crop_w * uv_h;
@@ -217,11 +217,9 @@ void z52_live_photo_lv_submit_before(uint64_t *regs) {
     __atomic_store_n(&st->lv_mbox.seq, next_seq, __ATOMIC_RELEASE);
 }
 
-/* ---- LiveView OSD LIVE badge (sits below photo_fx MIST/GRN at y=168..198) ---- */
-enum { LP_BADGE_X = 8u, LP_BADGE_Y = 168u, LP_BADGE_W = 68u, LP_BADGE_H = 30u, LP_BADGE_ALPHA = 228u };
-
-static void lp_paint_badge(z52_live_photo_state_t *st) {
-    uint32_t badge = 0u;
+/* ---- LiveView OSD LIVE badge (Slot 1: y=168..198, alpha=228..231 via z52_osd_badge) ---- */
+void z52_lp_update_badge(z52_live_photo_state_t *st) {
+    uint8_t badge = 0u;
     if (st->mode != Z52_LIVE_MODE_OFF &&
         st->active &&
         !__atomic_load_n(&st->release_req, __ATOMIC_ACQUIRE) &&
@@ -232,63 +230,21 @@ static void lp_paint_badge(z52_live_photo_state_t *st) {
         uint32_t cstate = __atomic_load_n(&st->capture_state, __ATOMIC_ACQUIRE);
         badge = (cstate != Z52_LIVE_CAP_IDLE) ? 2u : 1u;
     }
-    if (!badge && !st->badge_planes[0] && !st->badge_planes[1] && !st->badge_planes[2]) return;
 
-    z52_osd_surface_t s;
-    if (!z52_osd_acquire(&s, LP_BADGE_X + LP_BADGE_W, LP_BADGE_Y + LP_BADGE_H)) return;
-    s.alpha = (volatile uint8_t *)(uintptr_t)z52_mem_to_cacheable(
-        (uintptr_t)s.alpha, (uint64_t)s.astride * (LP_BADGE_Y + LP_BADGE_H));
-    s.color = (volatile uint8_t *)(uintptr_t)z52_mem_to_cacheable(
-        (uintptr_t)s.color, (uint64_t)s.stride * (LP_BADGE_Y + LP_BADGE_H));
-    if (!s.alpha || !s.color) return;
-
-    uint64_t plane = (uint64_t)(uintptr_t)s.alpha;
-    uint32_t slot = 0u;
-    while (slot < 3u && st->badge_planes[slot] != plane) slot++;
-    if (!badge && slot == 3u) return;
-
-    for (uint32_t y = LP_BADGE_Y; y < LP_BADGE_Y + LP_BADGE_H; y++) {
-        z52_mem_dcache_inv_nodsb((const void *)(s.alpha + (size_t)y * s.astride + LP_BADGE_X), LP_BADGE_W);
-    }
-    z52_mem_dsb_sy();
-
-    uint8_t first = 0u;
-    int occupied = 0;
-    for (uint32_t y = LP_BADGE_Y; y < LP_BADGE_Y + LP_BADGE_H; y++) {
-        volatile uint8_t *a = s.alpha + (size_t)y * s.astride + LP_BADGE_X;
-        if (y == LP_BADGE_Y) first = a[0];
-        for (uint32_t x = 0u; x < LP_BADGE_W; x++) occupied |= (a[x] != first);
-    }
-    /* Never draw over native UI/overlays; only claim transparent rect or our own alpha tag */
-    if (occupied || (first && (slot == 3u || first <= LP_BADGE_ALPHA || first > LP_BADGE_ALPHA + 2u))) {
-        if (slot < 3u) st->badge_planes[slot] = 0ULL;
-        return;
-    }
-    if (!badge) {
-        if (first) z52_osd_clear_rect(&s, LP_BADGE_X, LP_BADGE_Y, LP_BADGE_W, LP_BADGE_H);
-        st->badge_planes[slot] = 0ULL;
-        return;
-    }
-
-    uint8_t tag = (uint8_t)(LP_BADGE_ALPHA + badge);
-    if (first == tag) return;
-    z52_osd_record_alpha_ring(st->badge_planes, plane);
-    for (uint32_t y = LP_BADGE_Y; y < LP_BADGE_Y + LP_BADGE_H; y++) {
-        z52_mem_dcache_inv_nodsb((const void *)(s.color + (size_t)y * s.stride + LP_BADGE_X * 2u), LP_BADGE_W * 2u);
-    }
-    z52_mem_dsb_sy();
-
+    static const z52_osd_badge_spec_t k_lp_badge_spec = {
+        .slot = Z52_OSD_BADGE_SLOT_1,
+    };
     /* White when armed/rolling; warm yellow highlight while post-rolling or muxing */
-    z52_yuva_t fg = (badge == 2u)
-        ? (z52_yuva_t){ 210u, 16u, 146u, tag }
-        : (z52_yuva_t){ 235u, 128u, 128u, tag };
-    z52_yuva_t bg = { 16u, 128u, 128u, tag };
-    z52_osd_fill_box(&s, LP_BADGE_X, LP_BADGE_Y, LP_BADGE_W, LP_BADGE_H, bg, fg);
-    z52_osd_draw_text_2x(&s, LP_BADGE_X + 8u, LP_BADGE_Y + 8u, "LIVE", fg);
-}
-
-void z52_lp_update_badge(z52_live_photo_state_t *st) {
-    if (__atomic_exchange_n(&st->badge_busy, 1u, __ATOMIC_ACQUIRE)) return;
-    lp_paint_badge(st);
-    __atomic_store_n(&st->badge_busy, 0u, __ATOMIC_RELEASE);
+    const z52_osd_badge_draw_t draw = {
+        .tag_id     = badge,
+        .text_x_off = 8u,
+        .text_y_off = 8u,
+        .text       = "LIVE",
+        .fg         = (badge == 2u) ? (z52_yuva_t){ 210u, 16u, 146u, 0u }
+                                    : (z52_yuva_t){ 235u, 128u, 128u, 0u },
+        .bg         = { 16u, 128u, 128u, 0u },
+        .extra_draw = (z52_osd_badge_extra_fn_t)0,
+        .extra_user = (void *)0,
+    };
+    z52_osd_badge_sync(&st->badge, &k_lp_badge_spec, &draw);
 }

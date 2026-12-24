@@ -15,6 +15,10 @@ import importlib
 from pathlib import Path
 import re
 from types import MappingProxyType, SimpleNamespace
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .hooks import HookSpec
 
 
 def _freeze_mapping(src: Mapping) -> Mapping:
@@ -294,6 +298,60 @@ class TargetProfile:
         if key not in self.fw_hooks:
             raise ValueError(f"{self._ctx(feature)} requires missing firmware hook binding '{key}'")
         return tuple(self.fw_hooks[key])
+
+    def make_hook(
+        self,
+        key: str,
+        fn: str,
+        *,
+        stage: str = "before",
+        priority: int = 50,
+        purpose: str = "",
+        feature: str | None = None,
+    ) -> HookSpec:
+        """Build a HookSpec directly from a named FW_HOOKS entry (bl / b_call / b_tail_regs / b_cond_skip)."""
+        from .hooks import HookSpec
+
+        entry = self.require_hook(key, feature=feature)
+        n = len(entry)
+        if n == 2:
+            target_va, orig_callee = int(entry[0]), int(entry[1])  # type: ignore[arg-type]
+            kind = "bl"
+            skip_va = None
+            orig_insn = None
+        elif n == 3:
+            target_va, orig_callee, kind = int(entry[0]), int(entry[1]), str(entry[2])  # type: ignore[arg-type]
+            if kind == "b_cond_skip":
+                raise ValueError(
+                    f"{self._ctx(feature)} hook '{key}' with kind='b_cond_skip' requires a 5-tuple, got 3"
+                )
+            skip_va = None
+            orig_insn = None
+        elif n == 5:
+            target_va = int(entry[0])  # type: ignore[arg-type]
+            orig_callee = int(entry[1])  # type: ignore[arg-type]
+            kind = str(entry[2])
+            if kind != "b_cond_skip":
+                raise ValueError(
+                    f"{self._ctx(feature)} hook '{key}' 5-tuple only supported for kind='b_cond_skip', got {kind!r}"
+                )
+            skip_va = int(entry[3])  # type: ignore[arg-type]
+            orig_insn = int(entry[4])  # type: ignore[arg-type]
+        else:
+            raise ValueError(
+                f"{self._ctx(feature)} hook '{key}' has unsupported tuple length {n} (expected 2, 3, or 5)"
+            )
+        return HookSpec(
+            target_va=target_va,
+            orig_callee=orig_callee,
+            fn=fn,
+            stage=stage,
+            priority=priority,
+            purpose=purpose,
+            kind=kind,
+            skip_va=skip_va,
+            orig_insn=orig_insn,
+        )
 
     def require_data(self, attr: str, *, feature: str | None = None) -> object:
         if not hasattr(self.fw_data, attr):

@@ -17,18 +17,6 @@ void z52_cf_copy_bytes(void *dst, const void *src, uint32_t len) {
     for (uint32_t i = 0u; i < len; i++) d[i] = s[i];
 }
 
-uint32_t z52_cf_crc32(const uint8_t *data, uint32_t len) {
-    uint32_t crc = 0xFFFFFFFFu;
-    for (uint32_t i = 0u; i < len; i++) {
-        crc ^= (uint32_t)data[i];
-        for (uint32_t b = 0u; b < 8u; b++) {
-            uint32_t mask = (uint32_t)(-(int32_t)(crc & 1u));
-            crc = (crc >> 1u) ^ (0xEDB88320u & mask);
-        }
-    }
-    return ~crc;
-}
-
 int z52_cf_solve3x3(const float A[3][3], const float b[3], float out[3]) {
     float M[3][4];
     for (int i = 0; i < 3; i++) {

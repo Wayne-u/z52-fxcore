@@ -318,155 +318,44 @@ class NrawOpengateFeature(Feature):
 
     def hooks(self, target: TargetProfile | None = None) -> list[HookSpec]:
         t = target or load_target()
-        fw_hooks = t.fw_hooks
         specs: list[HookSpec] = []
 
-        def hook_va(key: str) -> int:
-            return int(t.require_hook(key, feature=self.name)[0])  # type: ignore[arg-type]
+        def add_one(key: str, fn: str, purpose: str, *, stage: str = "before") -> None:
+            specs.append(t.make_hook(key, fn, stage=stage, priority=50, purpose=purpose, feature=self.name))
 
-        def hook_va_kind(key: str, default_kind: str = "bl") -> tuple[int, str]:
-            entry = t.require_hook(key, feature=self.name)
-            return int(entry[0]), (str(entry[2]) if len(entry) >= 3 else default_kind)  # type: ignore[arg-type]
+        def add_pair(key: str, before_fn: str, after_fn: str, purpose: str) -> None:
+            add_one(key, before_fn, f"{purpose} (before)", stage="before")
+            add_one(key, after_fn, f"{purpose} (after)", stage="after")
 
-        def add_pair(
-            site: int,
-            callee: int,
-            before_fn: str,
-            after_fn: str,
-            purpose: str,
-            kind: str = "bl",
-        ) -> None:
-            specs.append(
-                HookSpec(
-                    target_va=site,
-                    orig_callee=callee,
-                    fn=before_fn,
-                    stage="before",
-                    priority=50,
-                    purpose=f"{purpose} (before)",
-                    kind=kind,
-                )
-            )
-            specs.append(
-                HookSpec(
-                    target_va=site,
-                    orig_callee=callee,
-                    fn=after_fn,
-                    stage="after",
-                    priority=50,
-                    purpose=f"{purpose} (after)",
-                    kind=kind,
-                )
-            )
-
-        rate_callee = t.require_func("fw_nraw_rate_row", feature=self.name)
         for i in range(3):
-            add_pair(hook_va(f"nraw_rate_{i}"), rate_callee, "z52_nraw_rate_row_before", "z52_nraw_rate_row_after", "N-RAW rate-row OpenGate & tier")
-        active_callee = t.require_func("fw_og_active_geom", feature=self.name)
+            add_pair(f"nraw_rate_{i}", "z52_nraw_rate_row_before", "z52_nraw_rate_row_after", "N-RAW rate-row OpenGate & tier")
         for i in range(3):
-            add_pair(hook_va(f"og_active_{i}"), active_callee, "z52_og_active_geom_before", "z52_og_active_geom_after", "OpenGate 4K/6K active geometry")
-        coded_callee = t.require_func("fw_og_coded_geom", feature=self.name)
+            add_pair(f"og_active_{i}", "z52_og_active_geom_before", "z52_og_active_geom_after", "OpenGate 4K/6K active geometry")
         for i in range(2):
-            add_pair(hook_va(f"og_coded_{i}"), coded_callee, "z52_og_coded_geom_before", "z52_og_coded_geom_after", "OpenGate 4K/6K coded geometry")
-        reduced_callee = t.require_func("fw_og_reduced_geom", feature=self.name)
+            add_pair(f"og_coded_{i}", "z52_og_coded_geom_before", "z52_og_coded_geom_after", "OpenGate 4K/6K coded geometry")
         for i in range(5):
-            add_pair(hook_va(f"og_reduced_{i}"), reduced_callee, "z52_og_reduced_geom_before", "z52_og_reduced_geom_after", "OpenGate sensor reduced readout")
-        plan_callee = t.require_func("fw_og_plan", feature=self.name)
-        for key, def_kind in (("og_plan_0", "bl"), ("og_plan_1", "b_call")):
-            site, kind = hook_va_kind(key, def_kind)
-            add_pair(site, plan_callee, "z52_og_plan_before", "z52_og_plan_after", "OpenGate sensor plan record", kind=kind)
-        plan_tm_site, plan_tm_kind = hook_va_kind("og_plan_type_mov", "b_call")
-        add_pair(
-            plan_tm_site,
-            t.require_func("fw_og_plan_type_mov", feature=self.name),
-            "z52_og_plan_type_mov_before",
-            "z52_og_plan_type_mov_after",
-            "Native 6K N-RAW movie plan-type chooser",
-            kind=plan_tm_kind,
-        )
-        dims_callee = t.require_func("fw_og_dims", feature=self.name)
+            add_pair(f"og_reduced_{i}", "z52_og_reduced_geom_before", "z52_og_reduced_geom_after", "OpenGate sensor reduced readout")
+        for key in ("og_plan_0", "og_plan_1"):
+            add_pair(key, "z52_og_plan_before", "z52_og_plan_after", "OpenGate sensor plan record")
+        add_pair("og_plan_type_mov", "z52_og_plan_type_mov_before", "z52_og_plan_type_mov_after", "Native 6K N-RAW movie plan-type chooser")
         for i in range(5):
-            add_pair(hook_va(f"og_dims_{i}"), dims_callee, "z52_og_dims_before", "z52_og_dims_after", "OpenGate dims query multi-core race fix")
-        add_pair(
-            hook_va("og_sens_copy"),
-            t.require_func("fw_memcpy", feature=self.name),
-            "z52_og_sens_copy_before",
-            "z52_og_sens_copy_after",
-            "OpenGate sensor setup memcpy multi-core race fix",
-        )
-        specs.append(
-            HookSpec(
-                target_va=hook_va("og_size_6k"),
-                orig_callee=t.require_func("fw_og_size_6k_target", feature=self.name),
-                fn="z52_og_size_6k_tail",
-                stage="before",
-                priority=50,
-                purpose="OpenGate 6K size-function block tail (w20=4040, w14=4, w16=4032)",
-                kind="b_tail_regs",
-            )
-        )
-        specs.append(
-            HookSpec(
-                target_va=hook_va("og_size_4k"),
-                orig_callee=t.require_func("fw_og_size_4k_target", feature=self.name),
-                fn="z52_og_size_4k_tail",
-                stage="before",
-                priority=50,
-                purpose="OpenGate 4K size-function block tail (w23=4040, w20=2692, w16=2688)",
-                kind="b_tail_regs",
-            )
-        )
-        cls_callee = t.require_func("fw_og_classify", feature=self.name)
+            add_pair(f"og_dims_{i}", "z52_og_dims_before", "z52_og_dims_after", "OpenGate dims query multi-core race fix")
+        add_pair("og_sens_copy", "z52_og_sens_copy_before", "z52_og_sens_copy_after", "OpenGate sensor setup memcpy multi-core race fix")
+        add_one("og_size_6k", "z52_og_size_6k_tail", "OpenGate 6K size-function block tail (w20=4040, w14=4, w16=4032)")
+        add_one("og_size_4k", "z52_og_size_4k_tail", "OpenGate 4K size-function block tail (w23=4040, w20=2692, w16=2688)")
         for i in range(17):
-            add_pair(hook_va(f"og_cls_{i}"), cls_callee, "z52_og_cls_before", "z52_og_cls_after", "OpenGate sensor-mode classifier (type 5 FX 9 -> 8)")
-        budget_callee = t.require_func("fw_og_nraw_budget", feature=self.name)
+            add_pair(f"og_cls_{i}", "z52_og_cls_before", "z52_og_cls_after", "OpenGate sensor-mode classifier (type 5 FX 9 -> 8)")
         for i in range(2):
-            specs.append(
-                HookSpec(
-                    target_va=hook_va(f"og_budget_{i}"),
-                    orig_callee=budget_callee,
-                    fn="z52_og_budget_before",
-                    stage="before",
-                    priority=50,
-                    purpose="OpenGate N-RAW ring-slot 7,763,456 B budget cap (PASS-safe)",
-                )
-            )
-        hdr_callee = t.require_func("fw_og_nraw_header", feature=self.name)
+            add_one(f"og_budget_{i}", "z52_og_budget_before", "OpenGate N-RAW ring-slot 7,763,456 B budget cap (PASS-safe)")
         for i in range(2):
-            add_pair(
-                hook_va(f"og_nraw_hdr_{i}"),
-                hdr_callee,
-                "z52_og_nraw_header_before",
-                "z52_og_nraw_header_after",
-                "OpenGate NRAW box header (NRMT 0x01100101/0x0190000B/IFD 0x45)",
-            )
-        add_pair(*fw_hooks["lv_compare"], "z52_og_compare_before", "z52_og_compare_after",
-                 "Request one replan for matching FX size/rate twins")
-        specs.append(HookSpec(*fw_hooks["lv_apply"], "z52_og_apply_before",
-                              purpose="Latch geometry on native LiveView plan application"))
+            add_pair(f"og_nraw_hdr_{i}", "z52_og_nraw_header_before", "z52_og_nraw_header_after", "OpenGate NRAW box header (NRMT 0x01100101/0x0190000B/IFD 0x45)")
+        add_pair("lv_compare", "z52_og_compare_before", "z52_og_compare_after", "Request one replan for matching FX size/rate twins")
+        add_one("lv_apply", "z52_og_apply_before", "Latch geometry on native LiveView plan application")
         for index in range(4):
-            specs.append(HookSpec(*fw_hooks[f"lv_window_{index}"], "z52_og_window_before",
-                                  purpose="Select full FX monitor window for OpenGate"))
+            add_one(f"lv_window_{index}", "z52_og_window_before", "Select full FX monitor window for OpenGate")
         for index in range(2):
-            site, tgt, kind = fw_hooks[f"lv_mask_{index}"]
-            specs.append(HookSpec(site, tgt, "z52_og_view_mask_before", kind=kind,
-                                  purpose="Refresh the monitor on aspect-only changes"))
-        specs.append(HookSpec(*fw_hooks["avcc_sps"], "z52_og_proxy_sps_before",
-                              purpose="Set 27:32 pixel aspect in the OpenGate AVC proxy"))
-        specs.append(HookSpec(*fw_hooks["settings_save"], "z52_og_settings_before",
-                              purpose="Serialize stock-compatible N-RAW settings"))
-        flag_va, flag_ft, flag_kind, flag_skip, flag_insn = fw_hooks["flag_pred_eval"]
-        specs.append(
-            HookSpec(
-                target_va=flag_va,
-                orig_callee=flag_ft,
-                fn="z52_og_ui_restore_before",
-                stage="before",
-                priority=50,
-                purpose="Restore 6K N-RAW size on UI thread (Slot 37)",
-                kind=flag_kind,
-                skip_va=flag_skip,
-                orig_insn=flag_insn,
-            )
-        )
+            add_one(f"lv_mask_{index}", "z52_og_view_mask_before", "Refresh the monitor on aspect-only changes")
+        add_one("avcc_sps", "z52_og_proxy_sps_before", "Set 27:32 pixel aspect in the OpenGate AVC proxy")
+        add_one("settings_save", "z52_og_settings_before", "Serialize stock-compatible N-RAW settings")
+        add_one("flag_pred_eval", "z52_og_ui_restore_before", "Restore 6K N-RAW size on UI thread (Slot 37)")
         return specs

@@ -25,7 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from z52patch.target import TargetProfile, Z52_C120_PROFILE
+from z52patch.target import TargetProfile, load_target
 from z52patch.wl_patch import validate_wl_patch
 
 from .fxp2 import Fxp2Client
@@ -43,7 +43,7 @@ from .proto import (
 # Reserved 512 KiB (2x256 KiB ping-pong) staging window from TargetProfile
 # (camera bulk I/O uses two 256 KiB slots; host metadata IPC uses the first 4 KiB).
 SD_CHUNK_SIZE = 256 * 1024
-DEFAULT_SD_STAGING_VA = Z52_C120_PROFILE.budgets.sd_staging_ram_va
+DEFAULT_SD_STAGING_VA = load_target().budgets.sd_staging_ram_va
 
 _OFF_PATH1 = 0x0000      # 256 B
 _OFF_PATH2 = 0x0100      # 256 B
@@ -175,7 +175,7 @@ class SdCardFs:
         target: TargetProfile | None = None,
     ) -> None:
         self.client = client
-        self.target: TargetProfile = target or getattr(client, "target", None) or Z52_C120_PROFILE
+        self.target: TargetProfile = target or getattr(client, "target", None) or load_target()
         resolved_staging = self.target.budgets.sd_staging_ram_va if staging_va is None else staging_va
         if resolved_staging == 0 or (resolved_staging & 63):
             raise ValueError(f"staging_va must be non-zero and 64-byte aligned: {resolved_staging:#x}")

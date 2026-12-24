@@ -474,7 +474,7 @@ class TestAArch64CompileAndBuild(unittest.TestCase):
                 RUNTIME_DIR / "services" / "z52_fs.c",
                 RUNTIME_DIR / "core" / "z52_loader.c",
                 tramps_c,
-                RUNTIME_DIR / "services" / "z52_lut_io.c",
+                RUNTIME_DIR / "services" / "z52_crc32.c",
                 RUNTIME_DIR / "services" / "z52_persist.c",
                 RUNTIME_DIR / "drivers" / "z52_osd.c",
                 RUNTIME_DIR / "core" / "z52_gate.c",

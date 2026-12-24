@@ -2,7 +2,7 @@
 #include "z52_cam_state.h"
 #include "z52_i18n.h"
 #include "z52_lv_pipe.h"
-#include "z52_osd.h"
+#include "z52_osd_badge.h"
 #include "z52_mem.h"
 #include "z52_settings.h"
 #include "z52_still_addrs.h"
@@ -57,9 +57,9 @@ static void fx_init_if_needed(volatile z52_photo_fx_state_t *st) {
     st->lv_frames        = 0u;
     st->mist_strength    = 1u; /* Default 1/2 */
     st->grain_strength   = 1u; /* Default Med */
-    st->badge_busy       = 0u;
+    st->badge.busy       = 0u;
     st->last_lv_y_pa     = 0ULL;
-    for (uint32_t i = 0u; i < 3u; i++) st->badge_planes[i] = 0;
+    for (uint32_t i = 0u; i < 3u; i++) st->badge.planes[i] = (uintptr_t)0;
     st->lv_fallbacks     = 0u;
     st->pending_desc     = 0ULL;
     st->lv_delayed       = 0u;
@@ -392,79 +392,44 @@ void z52_photo_fx_lv_disp_before(uint64_t *regs) {
     (void)fx_lv_grade_frame(st, regs[0], regs, &g);
 }
 
-/* Keep the Assist row and all capture buffers untouched. Only claim a fully
- * transparent rectangle on the active OSD. A distinct alpha per effect lets
- * us recognize our own pixels across Nikon's buffer flips. */
-enum { FX_X = 8, FX_Y = 132, FX_W = 68, FX_H = 30, FX_ALPHA = 224 };
+/* LiveView OSD status badge (Slot 0: y=132..162, alpha=224..227 via z52_osd_badge). */
+static void fx_draw_plus(
+    const z52_osd_surface_t *s,
+    uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+    z52_yuva_t fg, z52_yuva_t bg,
+    void *user) {
+    (void)w;
+    (void)h;
+    (void)bg;
+    (void)user;
+    z52_osd_fill_box(s, x + 28u, y + 14u, 12u, 2u, fg, fg);
+    z52_osd_fill_box(s, x + 32u, y + 10u, 2u, 10u, fg, fg);
+}
 
-static void fx_paint_badge(volatile z52_photo_fx_state_t *st) {
-    uint32_t badge = 0u;
+static void fx_update_badge(volatile z52_photo_fx_state_t *st) {
+    uint8_t badge = 0u;
     if ((st->mist_mode || st->grain_mode) && z52_feature_enabled(Z52_FEAT_PHOTO_FX) &&
         !z52_cam_is_hsfc_active() &&
         z52_cam_is_photo_mode() &&
         z52_cam_is_lv_visible() &&
         !z52_lv_pipe_fc_active()) {
-        badge = (st->mist_mode ? 1u : 0u) | (st->grain_mode ? 2u : 0u);
+        badge = (uint8_t)((st->mist_mode ? 1u : 0u) | (st->grain_mode ? 2u : 0u));
     }
-    if (!badge && !st->badge_planes[0] && !st->badge_planes[1] && !st->badge_planes[2]) return;
 
-    z52_osd_surface_t s;
-    if (!z52_osd_acquire(&s, FX_X + FX_W, FX_Y + FX_H)) return;
-    s.alpha = (volatile uint8_t *)(uintptr_t)z52_mem_to_cacheable(
-        (uintptr_t)s.alpha, s.astride * (FX_Y + FX_H));
-    s.color = (volatile uint8_t *)(uintptr_t)z52_mem_to_cacheable(
-        (uintptr_t)s.color, s.stride * (FX_Y + FX_H));
-    if (!s.alpha || !s.color) return;
-
-    /* Retire a plane only when it is current. Never follow a stale DMA pointer. */
-    uint64_t plane = (uintptr_t)s.alpha;
-    unsigned slot = 0;
-    while (slot < 3 && st->badge_planes[slot] != plane) ++slot;
-    if (!badge && slot == 3) return;
-
-    uint8_t first = 0;
-    int occupied = 0;
-    for (unsigned y = FX_Y; y < FX_Y + FX_H; ++y) {
-        fx_dcache_inv_nodsb((const void *)(s.alpha + y * s.astride + FX_X), FX_W);
-    }
-    fx_dsb_sy();
-    for (unsigned y = FX_Y; y < FX_Y + FX_H; ++y) {
-        volatile uint8_t *a = s.alpha + y * s.astride + FX_X;
-        if (y == FX_Y) first = a[0];
-        for (unsigned x = 0; x < FX_W; ++x) occupied |= a[x] != first;
-    }
-    if (occupied || (first && (slot == 3 || first <= FX_ALPHA || first > FX_ALPHA + 3))) {
-        if (slot < 3) st->badge_planes[slot] = 0;
-        return;
-    }
-    if (!badge) {
-        if (first) z52_osd_clear_rect(&s, FX_X, FX_Y, FX_W, FX_H);
-        st->badge_planes[slot] = 0;
-        return;
-    }
-    uint8_t tag = (uint8_t)(FX_ALPHA + badge);
-    if (first == tag) return;
-    z52_osd_record_alpha_ring(st->badge_planes, plane);
-    for (unsigned y = FX_Y; y < FX_Y + FX_H; ++y)
-        fx_dcache_inv_nodsb((const void *)(s.color + y * s.stride + FX_X * 2), FX_W * 2);
-    fx_dsb_sy();
-
-    z52_yuva_t white = {235, 128, 128, tag};
-    z52_yuva_t black = {16, 128, 128, tag};
-    z52_osd_fill_box(&s, FX_X, FX_Y, FX_W, FX_H, black, white);
-    const char *label = badge == 1 ? "MIST" : badge == 2 ? "GRN" : "M G";
-    z52_osd_draw_text_2x(&s, FX_X + (badge == 1 ? 8 : 15), FX_Y + 8, label, white);
-    if (badge == 3) {
-        z52_osd_fill_box(&s, FX_X + 28, FX_Y + 14, 12, 2, white, white);
-        z52_osd_fill_box(&s, FX_X + 32, FX_Y + 10, 2, 10, white, white);
-    }
-}
-
-static void fx_update_badge(volatile z52_photo_fx_state_t *st) {
-    /* Never stall the display task waiting for a concurrent tick. */
-    if (__atomic_exchange_n(&st->badge_busy, 1u, __ATOMIC_ACQUIRE)) return;
-    fx_paint_badge(st);
-    __atomic_store_n(&st->badge_busy, 0u, __ATOMIC_RELEASE);
+    static const z52_osd_badge_spec_t k_fx_badge_spec = {
+        .slot = Z52_OSD_BADGE_SLOT_0,
+    };
+    const z52_osd_badge_draw_t draw = {
+        .tag_id     = badge,
+        .text_x_off = (badge == 1u) ? 8u : 15u,
+        .text_y_off = 8u,
+        .text       = (badge == 1u) ? "MIST" : ((badge == 2u) ? "GRN" : "M G"),
+        .fg         = { 235u, 128u, 128u, 0u },
+        .bg         = { 16u, 128u, 128u, 0u },
+        .extra_draw = (badge == 3u) ? fx_draw_plus : (z52_osd_badge_extra_fn_t)0,
+        .extra_user = (void *)0,
+    };
+    z52_osd_badge_sync(&st->badge, &k_fx_badge_spec, &draw);
 }
 
 static uint64_t fx_resolve_jpeg_mmio(const uint64_t *regs) {

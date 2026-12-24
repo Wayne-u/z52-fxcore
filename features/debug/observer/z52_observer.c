@@ -27,19 +27,6 @@ extern void z52_ptp_register_ext(
     z52_obs_ext_session_fn_t sess_fn,
     uint32_t extra_caps);
 
-/* Bit-level IEEE 802.3 CRC32 (matches Python zlib.crc32; zero table overhead). */
-uint32_t z52_obs_crc32(const uint8_t *data, uint32_t len) {
-    uint32_t crc = 0xFFFFFFFFu;
-    for (uint32_t i = 0u; i < len; i++) {
-        crc ^= (uint32_t)data[i];
-        for (uint32_t b = 0u; b < 8u; b++) {
-            uint32_t mask = (uint32_t)(-(int32_t)(crc & 1u));
-            crc = (crc >> 1) ^ (0xEDB88320u & mask);
-        }
-    }
-    return ~crc;
-}
-
 /* ==========================================================================
  * 1. EventTrace (ABA-safe accepting generation + callbacks quiesce, 48 KiB ring)
  * ========================================================================== */
@@ -293,7 +280,7 @@ static uint32_t obs_cmd_trace_read(
     hdr.oldest_seq     = (cur_write == 0u) ? 0u : oldest;
     hdr.dropped_events = __atomic_load_n(&tr->dropped_events, __ATOMIC_ACQUIRE);
     hdr.count          = copied;
-    hdr.payload_crc32  = z52_obs_crc32(dst, copied * (uint32_t)sizeof(z52_obs_event_t));
+    hdr.payload_crc32  = z52_crc32(dst, copied * (uint32_t)sizeof(z52_obs_event_t));
     hdr.accepting      = __atomic_load_n(&tr->accepting, __ATOMIC_ACQUIRE);
     hdr.cntfrq_el0     = tr->cntfrq_el0;
 

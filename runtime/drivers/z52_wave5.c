@@ -2,7 +2,6 @@
 #include "fw_api.h"
 #include "z52_mem.h"
 #include "z52_rtos.h"
-#include "z52_cam_state.h"
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
@@ -41,25 +40,6 @@ static void w5_put32(uint8_t *p, uint32_t v) {
 static void w5_put64(uint8_t *p, uint64_t v) {
     w5_put32(p, (uint32_t)(v & 0xFFFFFFFFULL));
     w5_put32(p + 4u, (uint32_t)(v >> 32));
-}
-
-static int w5_imb_borrow(uint32_t bytes, void **out_desc, uint64_t *out_pa, uint32_t *out_actual) {
-    *out_desc = (void *)0;
-    *out_pa = 0ULL;
-    *out_actual = 0u;
-    if (!z52_cam_is_photo_mode() || z52_cam_is_hsfc_active()) return -1;
-    if (!fw_imb_pid_active(FW_IMB_PID_RAW_WORK)) return -2;
-    void *d = fw_imb_alloc(W5_IMB_TAG, FW_IMB_PID_RAW_WORK, bytes);
-    if (!d) return -3;
-    const uint64_t *rec = *(const uint64_t *const *)((const uint8_t *)d + 8u);
-    if (!rec || (uint32_t)rec[1] < bytes) {
-        fw_imb_free(d);
-        return -4;
-    }
-    *out_desc = d;
-    *out_pa = rec[0];
-    *out_actual = (uint32_t)rec[1];
-    return 0;
 }
 
 int z52_w5_is_alive(const z52_w5_ctx_t *w) {
@@ -124,19 +104,18 @@ int z52_w5_open(z52_w5_ctx_t *w) {
     /* 1. Ensure Wave5 is not already held by stock video/playback */
     if (W5_RD64(FW_W5_VDI_BASE_VA) != 0ULL) return -2;
 
-    uint32_t arena_act = 0u, block_act = 0u;
-    uint64_t arena_raw = 0ULL, block_raw = 0ULL;
-    if (w5_imb_borrow(FW_W5_LIVE_ARENA_BYTES + 0x1000u, &w->arena_desc, &arena_raw, &arena_act) != 0) {
+    if (z52_imb_borrow(&w->arena_buf, W5_IMB_TAG, FW_IMB_PID_RAW_WORK,
+                       FW_W5_LIVE_ARENA_BYTES + 0x1000u) != 0) {
         return -3;
     }
-    if (w5_imb_borrow(total_block + 0x1000u, &w->block_desc, &block_raw, &block_act) != 0) {
-        fw_imb_free(w->arena_desc);
-        w->arena_desc = (void *)0;
+    if (z52_imb_borrow(&w->block_buf, W5_IMB_TAG, FW_IMB_PID_RAW_WORK,
+                       total_block + 0x1000u) != 0) {
+        z52_imb_release(&w->arena_buf);
         w->arena_pa = 0ULL;
         return -4;
     }
-    w->arena_pa = (arena_raw + 0xFFFULL) & ~0xFFFULL;
-    w->block_pa = (block_raw + 0xFFFULL) & ~0xFFFULL;
+    w->arena_pa = ((uint64_t)w->arena_buf.pa + 0xFFFULL) & ~0xFFFULL;
+    w->block_pa = ((uint64_t)w->block_buf.pa + 0xFFFULL) & ~0xFFFULL;
 
     uint64_t cur = w->block_pa;
     for (uint32_t i = 0u; i < Z52_W5_R_COUNT; i++) {
@@ -258,8 +237,8 @@ int z52_w5_open(z52_w5_ctx_t *w) {
 fail_exit:
     (void)fw_w5_exit(FW_W5_LIVE_CLIENT);
 fail_free:
-    if (w->block_desc) { fw_imb_free(w->block_desc); w->block_desc = (void *)0; }
-    if (w->arena_desc) { fw_imb_free(w->arena_desc); w->arena_desc = (void *)0; }
+    z52_imb_release(&w->block_buf);
+    z52_imb_release(&w->arena_buf);
     w->arena_pa = 0ULL;
     w->block_pa = 0ULL;
     w->magic = 0u;
@@ -676,14 +655,8 @@ void z52_w5_close(z52_w5_ctx_t *w) {
         Z52_RTOS_WAIT_UNTIL_US(W5_RD64(FW_W5_VDI_BASE_VA) == 0ULL, 1000000ULL, 1u);
         w->closes++;
     }
-    if (w->block_desc) {
-        fw_imb_free(w->block_desc);
-        w->block_desc = (void *)0;
-    }
-    if (w->arena_desc) {
-        fw_imb_free(w->arena_desc);
-        w->arena_desc = (void *)0;
-    }
+    z52_imb_release(&w->block_buf);
+    z52_imb_release(&w->arena_buf);
     w->arena_pa = 0ULL;
     w->block_pa = 0ULL;
     w->magic = 0u;
@@ -694,7 +667,7 @@ void z52_w5_close(z52_w5_ctx_t *w) {
 
 void z52_w5_preempt(z52_w5_ctx_t *w) {
     if (!w) return;
-    if (!w->magic && !w->arena_desc && !w->block_desc) return;
+    if (!w->magic && !w->arena_buf.desc && !w->block_buf.desc) return;
     __atomic_store_n(&w->release_req, 1u, __ATOMIC_RELEASE);
     w->preempts++;
     Z52_RTOS_WAIT_UNTIL_US(

@@ -13,7 +13,7 @@ from z52patch.builder import Feature, LvPipeRequest, SettingSpec
 from z52patch.hooks import HookSpec
 from z52patch.image import ROOT
 from z52patch.menu_gen import PageSpec, PanelRowSpec, PanelWidget, Text
-from z52patch.target import Z52_C120_PROFILE, TargetProfile
+from z52patch.target import TargetProfile, load_target
 
 FEAT_DIR = Path(__file__).resolve().parent
 
@@ -68,12 +68,13 @@ class PhotoFxFeature(Feature):
     requires = ("gate",)
     c_sources = (
         ROOT / "runtime" / "drivers" / "z52_osd.c",
+        ROOT / "runtime" / "drivers" / "z52_osd_badge.c",
         FEAT_DIR / "photo_fx.c",
         FEAT_DIR / "photo_fx_kernel.c",
     )
     include_dirs = (FEAT_DIR,)
     tick_fn = "z52_photo_fx_tick"
-    ram_bytes = 192
+    ram_bytes = 256
 
     def lv_requests(self) -> tuple[LvPipeRequest, ...]:
         return (
@@ -142,53 +143,46 @@ class PhotoFxFeature(Feature):
         ]
 
     def hooks(self, target: TargetProfile | None = None) -> list[HookSpec]:
-        t = target or Z52_C120_PROFILE
-        jk0 = t.require_hook("jpeg_kick_0", feature=self.name)
-        jk1 = t.require_hook("jpeg_kick_1", feature=self.name)
-        lv_task = t.require_hook("lv_disp_task_submit", feature=self.name)
-        lv_disp = t.require_hook("lv_disp_submit", feature=self.name)
+        t = target or load_target()
         return [
-            HookSpec(
-                target_va=int(jk0[0]),  # type: ignore[arg-type]
-                orig_callee=int(jk0[1]),  # type: ignore[arg-type]
-                fn="z52_photo_fx_pre_jpeg",
+            t.make_hook(
+                "jpeg_kick_0",
+                "z52_photo_fx_pre_jpeg",
                 stage="before",
                 priority=10,
                 purpose="Photo FX Mist/Grain JPEG engine 0 pre-encode",
+                feature=self.name,
             ),
-            HookSpec(
-                target_va=int(jk1[0]),  # type: ignore[arg-type]
-                orig_callee=int(jk1[1]),  # type: ignore[arg-type]
-                fn="z52_photo_fx_pre_jpeg",
+            t.make_hook(
+                "jpeg_kick_1",
+                "z52_photo_fx_pre_jpeg",
                 stage="before",
                 priority=10,
                 purpose="Photo FX Mist/Grain JPEG engine 1 pre-encode",
+                feature=self.name,
             ),
-            HookSpec(
-                target_va=int(lv_task[0]),  # type: ignore[arg-type]
-                orig_callee=int(lv_task[1]),  # type: ignore[arg-type]
-                fn="z52_photo_fx_lv_submit_before",
+            t.make_hook(
+                "lv_disp_task_submit",
+                "z52_photo_fx_lv_submit_before",
                 stage="before",
                 priority=60,
-                kind=str(lv_task[2]),
                 purpose="Mist/Grain LiveView Y-plane real-time preview (Slot 53)",
+                feature=self.name,
             ),
-            HookSpec(
-                target_va=int(lv_disp[0]),  # type: ignore[arg-type]
-                orig_callee=int(lv_disp[1]),  # type: ignore[arg-type]
-                fn="z52_photo_fx_lv_disp_before",
+            t.make_hook(
+                "lv_disp_submit",
+                "z52_photo_fx_lv_disp_before",
                 stage="before",
                 priority=60,
-                kind="bl",
                 purpose="Mist/Grain LiveView Y-plane fallback preview (Slot 17)",
+                feature=self.name,
             ),
-            HookSpec(
-                target_va=int(lv_disp[0]),  # type: ignore[arg-type]
-                orig_callee=int(lv_disp[1]),  # type: ignore[arg-type]
-                fn="z52_photo_fx_lv_disp_after",
+            t.make_hook(
+                "lv_disp_submit",
+                "z52_photo_fx_lv_disp_after",
                 stage="after",
                 priority=60,
-                kind="bl",
                 purpose="Release display descriptor after synchronous submit",
+                feature=self.name,
             ),
         ]

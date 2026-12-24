@@ -707,6 +707,66 @@ class TestTargetProfileAndMockPortability(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "BuildPlan profile"):
                     b.build_features([], Path(td), "mismatch", dry_run=True, profile="release", plan=dbg_plan)
 
+    def test_make_hook_all_four_kinds_and_validation(self) -> None:
+        t = Z52_C120_PROFILE
+
+        # 1. kind="bl" (2-tuple and explicit 3-tuple)
+        h_bl = t.make_hook("lv_disp_submit", "my_bl_fn", stage="after", priority=25, purpose="bl test", feature="demo")
+        self.assertEqual(h_bl.kind, "bl")
+        self.assertTrue(h_bl.link)
+        self.assertEqual((h_bl.target_va, h_bl.orig_callee), (0x402D5C28, t.fw_funcs["fw_disp_lv_submit"]))
+        self.assertEqual((h_bl.fn, h_bl.stage, h_bl.priority, h_bl.purpose), ("my_bl_fn", "after", 25, "bl test"))
+        self.assertIsNone(h_bl.skip_va)
+        self.assertIsNone(h_bl.orig_insn)
+
+        h_bl3 = t.make_hook("og_dims_0", "my_bl3_fn", feature="demo")
+        self.assertEqual(h_bl3.kind, "bl")
+        self.assertTrue(h_bl3.link)
+
+        # 2. kind="b_call" (3-tuple)
+        h_bcall = t.make_hook("lv_disp_task_submit", "my_bcall_fn", stage="before", priority=60, feature="demo")
+        self.assertEqual(h_bcall.kind, "b_call")
+        self.assertFalse(h_bcall.link)
+        self.assertEqual((h_bcall.target_va, h_bcall.orig_callee), (0x402BF514, t.fw_funcs["fw_disp_lv_task_submit"]))
+
+        # 3. kind="b_tail_regs" (3-tuple, before-only)
+        h_tail = t.make_hook("lv_mask_0", "my_tail_fn", stage="before", feature="demo")
+        self.assertEqual(h_tail.kind, "b_tail_regs")
+        self.assertFalse(h_tail.link)
+        with self.assertRaisesRegex(ValueError, "only supports stage='before'"):
+            t.make_hook("lv_mask_0", "my_tail_fn", stage="after", feature="demo")
+
+        # 4. kind="b_cond_skip" (5-tuple, before-only)
+        h_skip = t.make_hook("tdec_e_rel", "my_skip_fn", stage="before", feature="demo")
+        self.assertEqual(h_skip.kind, "b_cond_skip")
+        self.assertFalse(h_skip.link)
+        self.assertEqual(h_skip.target_va, 0x40E765DC)
+        self.assertEqual(h_skip.orig_callee, 0x40E765DC + 4)
+        self.assertEqual(h_skip.skip_va, t.fw_funcs["fw_tdec_e_rel_skip"])
+        self.assertEqual(h_skip.orig_insn, 0xF94362E0)
+        with self.assertRaisesRegex(ValueError, "only supports stage='before'"):
+            t.make_hook("tdec_e_rel", "my_skip_fn", stage="after", feature="demo")
+
+        # 5. Error validation: missing key & malformed FW_HOOKS entries
+        with self.assertRaisesRegex(ValueError, "missing firmware hook binding 'no_such_hook'"):
+            t.make_hook("no_such_hook", "my_fn", feature="demo")
+
+        bad_mock = make_mock_target_profile(
+            t,
+            id="sim_bad_hooks",
+            fw_hooks={
+                "bad_len": (0x40000000, 0x40000004, "bl", 0),
+                "bad_cond3": (0x40000000, 0x40000004, "b_cond_skip"),
+                "bad_kind5": (0x40000000, 0x40000004, "bl", 0x40000008, 0xD503201F),
+            },
+        )
+        with self.assertRaisesRegex(ValueError, "unsupported tuple length 4"):
+            bad_mock.make_hook("bad_len", "my_fn", feature="demo")
+        with self.assertRaisesRegex(ValueError, "requires a 5-tuple"):
+            bad_mock.make_hook("bad_cond3", "my_fn", feature="demo")
+        with self.assertRaisesRegex(ValueError, "only supported for kind='b_cond_skip'"):
+            bad_mock.make_hook("bad_kind5", "my_fn", feature="demo")
+
 
 class TestBuildPlanCliDynamicDeterminism(unittest.TestCase):
     """End-to-end CLI check: shuffled --features produces byte-identical Pure-RO WL.PATCH + ownership report."""

@@ -14,7 +14,7 @@ from z52patch.builder import Feature, LvPipeRequest, PngOverride, SettingSpec
 from z52patch.hooks import HookSpec
 from z52patch.image import ROOT
 from z52patch.menu_gen import AssetManagerWidget, ListWidget, PageSpec, PanelRowSpec, PanelWidget, Text
-from z52patch.target import Z52_C120_PROFILE, TargetProfile
+from z52patch.target import TargetProfile, load_target
 
 FEAT_DIR = Path(__file__).resolve().parent
 
@@ -24,20 +24,21 @@ def _bl_site(target: TargetProfile, key: str) -> tuple[int, int]:
     return int(entry[0]), int(entry[1])  # type: ignore[arg-type]
 
 
-# Canonical Z5 II C1.20 Picture Control Stage-0 & MIPU bindings (sourced strictly from TargetProfile, zero bare fallbacks)
-PC_LV_STAGE0_CALL_VA, PC_LV_STAGE0_CALLEE_VA = _bl_site(Z52_C120_PROFILE, "pc_lv_stage0")
-PC_STILL_FE_STAGE0_CALL_VA, PC_STILL_STAGE0_CALLEE_VA = _bl_site(Z52_C120_PROFILE, "pc_still_fe_stage0")
-PC_STILL_BE_STAGE0_CALL_VA, _ = _bl_site(Z52_C120_PROFILE, "pc_still_be_stage0")
+# Canonical default-target Picture Control Stage-0 & MIPU bindings (re-exported for tests)
+_DEFAULT_TARGET = load_target()
+PC_LV_STAGE0_CALL_VA, PC_LV_STAGE0_CALLEE_VA = _bl_site(_DEFAULT_TARGET, "pc_lv_stage0")
+PC_STILL_FE_STAGE0_CALL_VA, PC_STILL_STAGE0_CALLEE_VA = _bl_site(_DEFAULT_TARGET, "pc_still_fe_stage0")
+PC_STILL_BE_STAGE0_CALL_VA, _ = _bl_site(_DEFAULT_TARGET, "pc_still_be_stage0")
 
-MIPU_LV_S1_SINGLE_CALL_VA, MIPU_LV_S1_SINGLE_CALLEE_VA = _bl_site(Z52_C120_PROFILE, "mipu_lv_s1_single")
-MIPU_LV_S1_DUAL_CALL_VA, MIPU_LV_S1_DUAL_CALLEE_VA = _bl_site(Z52_C120_PROFILE, "mipu_lv_s1_dual")
-MIPU_LV_S2_SINGLE_CALL_VA, MIPU_LV_S2_SINGLE_CALLEE_VA = _bl_site(Z52_C120_PROFILE, "mipu_lv_s2_single")
-MIPU_LV_S2_DUAL_CALL_VA, MIPU_LV_S2_DUAL_CALLEE_VA = _bl_site(Z52_C120_PROFILE, "mipu_lv_s2_dual")
+MIPU_LV_S1_SINGLE_CALL_VA, MIPU_LV_S1_SINGLE_CALLEE_VA = _bl_site(_DEFAULT_TARGET, "mipu_lv_s1_single")
+MIPU_LV_S1_DUAL_CALL_VA, MIPU_LV_S1_DUAL_CALLEE_VA = _bl_site(_DEFAULT_TARGET, "mipu_lv_s1_dual")
+MIPU_LV_S2_SINGLE_CALL_VA, MIPU_LV_S2_SINGLE_CALLEE_VA = _bl_site(_DEFAULT_TARGET, "mipu_lv_s2_single")
+MIPU_LV_S2_DUAL_CALL_VA, MIPU_LV_S2_DUAL_CALLEE_VA = _bl_site(_DEFAULT_TARGET, "mipu_lv_s2_dual")
 
-MIPU_STILL_FE_S1_CALL_VA, MIPU_STILL_S1_CALLEE_VA = _bl_site(Z52_C120_PROFILE, "mipu_still_fe_s1")
-MIPU_STILL_FE_S2_CALL_VA, MIPU_STILL_S2_CALLEE_VA = _bl_site(Z52_C120_PROFILE, "mipu_still_fe_s2")
-MIPU_STILL_BE_S1_CALL_VA, _ = _bl_site(Z52_C120_PROFILE, "mipu_still_be_s1")
-MIPU_STILL_BE_S2_CALL_VA, _ = _bl_site(Z52_C120_PROFILE, "mipu_still_be_s2")
+MIPU_STILL_FE_S1_CALL_VA, MIPU_STILL_S1_CALLEE_VA = _bl_site(_DEFAULT_TARGET, "mipu_still_fe_s1")
+MIPU_STILL_FE_S2_CALL_VA, MIPU_STILL_S2_CALLEE_VA = _bl_site(_DEFAULT_TARGET, "mipu_still_fe_s2")
+MIPU_STILL_BE_S1_CALL_VA, _ = _bl_site(_DEFAULT_TARGET, "mipu_still_be_s1")
+MIPU_STILL_BE_S2_CALL_VA, _ = _bl_site(_DEFAULT_TARGET, "mipu_still_be_s2")
 
 PHOTO_LUT_MENU_ITEM_ID = 12184
 PHOTO_LUT_TITLE_EN = "Photo LUT"
@@ -58,7 +59,7 @@ class PhotoLutFeature(Feature):
         ROOT / "runtime" / "drivers" / "z52_osd.c",
         ROOT / "runtime" / "services" / "z52_fs.c",
         ROOT / "runtime" / "services" / "z52_fs_replace.c",
-        ROOT / "runtime" / "services" / "z52_lut_io.c",
+        ROOT / "runtime" / "services" / "z52_crc32.c",
         ROOT / "runtime" / "services" / "z52_str.c",
         ROOT / "runtime" / "drivers" / "z52_isp_mipu.c",
         ROOT / "runtime" / "drivers" / "z52_isp_mipu_still.c",
@@ -170,196 +171,36 @@ class PhotoLutFeature(Feature):
         )
 
     def hooks(self, target: TargetProfile | None = None) -> list[HookSpec]:
-        t = target or Z52_C120_PROFILE
-        pc_lv_va, pc_lv_fn = _bl_site(t, "pc_lv_stage0")
-        pc_fe_va, pc_fe_fn = _bl_site(t, "pc_still_fe_stage0")
-        pc_be_va, pc_be_fn = _bl_site(t, "pc_still_be_stage0")
-        lv_s1_s_va, lv_s1_s_fn = _bl_site(t, "mipu_lv_s1_single")
-        lv_s1_d_va, lv_s1_d_fn = _bl_site(t, "mipu_lv_s1_dual")
-        lv_s2_s_va, lv_s2_s_fn = _bl_site(t, "mipu_lv_s2_single")
-        lv_s2_d_va, lv_s2_d_fn = _bl_site(t, "mipu_lv_s2_dual")
-        st_fe_s1_va, st_fe_s1_fn = _bl_site(t, "mipu_still_fe_s1")
-        st_fe_s2_va, st_fe_s2_fn = _bl_site(t, "mipu_still_fe_s2")
-        st_be_s1_va, st_be_s1_fn = _bl_site(t, "mipu_still_be_s1")
-        st_be_s2_va, st_be_s2_fn = _bl_site(t, "mipu_still_be_s2")
-        return [
+        t = target or load_target()
+        pairs = (
             # Stage-0 native Picture Control recipe injection (LV & Still FE/BE, before Stage-0.5 / S1 / S2)
-            HookSpec(
-                target_va=pc_lv_va,
-                orig_callee=pc_lv_fn,
-                fn="z52_isp_pc_lv_stage0_before",
-                stage="before",
-                priority=50,
-                purpose="LV Picture Control Stage-0 native recipe swap-in",
-            ),
-            HookSpec(
-                target_va=pc_lv_va,
-                orig_callee=pc_lv_fn,
-                fn="z52_isp_pc_lv_stage0_after",
-                stage="after",
-                priority=50,
-                purpose="LV Picture Control Stage-0 native recipe restore",
-            ),
-            HookSpec(
-                target_va=pc_fe_va,
-                orig_callee=pc_fe_fn,
-                fn="z52_isp_pc_still_stage0_before",
-                stage="before",
-                priority=50,
-                purpose="Still FE Picture Control Stage-0 native recipe swap-in",
-            ),
-            HookSpec(
-                target_va=pc_fe_va,
-                orig_callee=pc_fe_fn,
-                fn="z52_isp_pc_still_stage0_after",
-                stage="after",
-                priority=50,
-                purpose="Still FE Picture Control Stage-0 native recipe restore",
-            ),
-            HookSpec(
-                target_va=pc_be_va,
-                orig_callee=pc_be_fn,
-                fn="z52_isp_pc_still_stage0_before",
-                stage="before",
-                priority=50,
-                purpose="Still BE Picture Control Stage-0 native recipe swap-in",
-            ),
-            HookSpec(
-                target_va=pc_be_va,
-                orig_callee=pc_be_fn,
-                fn="z52_isp_pc_still_stage0_after",
-                stage="after",
-                priority=50,
-                purpose="Still BE Picture Control Stage-0 native recipe restore",
-            ),
+            ("pc_lv_stage0", "z52_isp_pc_lv_stage0_before", "LV Picture Control Stage-0 native recipe swap-in",
+             "z52_isp_pc_lv_stage0_after", "LV Picture Control Stage-0 native recipe restore"),
+            ("pc_still_fe_stage0", "z52_isp_pc_still_stage0_before", "Still FE Picture Control Stage-0 native recipe swap-in",
+             "z52_isp_pc_still_stage0_after", "Still FE Picture Control Stage-0 native recipe restore"),
+            ("pc_still_be_stage0", "z52_isp_pc_still_stage0_before", "Still BE Picture Control Stage-0 native recipe swap-in",
+             "z52_isp_pc_still_stage0_after", "Still BE Picture Control Stage-0 native recipe restore"),
             # Path A: 0%-CPU EXPEED 7 ISP MIPU_LV LiveView-only hooks (4 sites x before/after)
-            HookSpec(
-                target_va=lv_s1_s_va,
-                orig_callee=lv_s1_s_fn,
-                fn="z52_isp_mipu_s1_single_before",
-                stage="before",
-                priority=50,
-                purpose="MIPU_LV Stage-1 single-pipe capture output ptr",
-            ),
-            HookSpec(
-                target_va=lv_s1_s_va,
-                orig_callee=lv_s1_s_fn,
-                fn="z52_isp_mipu_s1_single_after",
-                stage="after",
-                priority=50,
-                purpose="MIPU_LV Stage-1 single-pipe M1 CMAT grade",
-            ),
-            HookSpec(
-                target_va=lv_s1_d_va,
-                orig_callee=lv_s1_d_fn,
-                fn="z52_isp_mipu_s1_dual_before",
-                stage="before",
-                priority=50,
-                purpose="MIPU_LV Stage-1 dual-pipe capture output ptrs",
-            ),
-            HookSpec(
-                target_va=lv_s1_d_va,
-                orig_callee=lv_s1_d_fn,
-                fn="z52_isp_mipu_s1_dual_after",
-                stage="after",
-                priority=50,
-                purpose="MIPU_LV Stage-1 dual-pipe M1 CMAT grade",
-            ),
-            HookSpec(
-                target_va=lv_s2_s_va,
-                orig_callee=lv_s2_s_fn,
-                fn="z52_isp_mipu_s2_single_before",
-                stage="before",
-                priority=50,
-                purpose="MIPU_LV Stage-2 single-pipe capture output ptr",
-            ),
-            HookSpec(
-                target_va=lv_s2_s_va,
-                orig_callee=lv_s2_s_fn,
-                fn="z52_isp_mipu_s2_single_after",
-                stage="after",
-                priority=50,
-                purpose="MIPU_LV Stage-2 single-pipe RGB65+CPXS grade",
-            ),
-            HookSpec(
-                target_va=lv_s2_d_va,
-                orig_callee=lv_s2_d_fn,
-                fn="z52_isp_mipu_s2_dual_before",
-                stage="before",
-                priority=50,
-                purpose="MIPU_LV Stage-2 dual-pipe capture output ptrs",
-            ),
-            HookSpec(
-                target_va=lv_s2_d_va,
-                orig_callee=lv_s2_d_fn,
-                fn="z52_isp_mipu_s2_dual_after",
-                stage="after",
-                priority=50,
-                purpose="MIPU_LV Stage-2 dual-pipe RGB65+CPXS grade",
-            ),
+            ("mipu_lv_s1_single", "z52_isp_mipu_s1_single_before", "MIPU_LV Stage-1 single-pipe capture output ptr",
+             "z52_isp_mipu_s1_single_after", "MIPU_LV Stage-1 single-pipe M1 CMAT grade"),
+            ("mipu_lv_s1_dual", "z52_isp_mipu_s1_dual_before", "MIPU_LV Stage-1 dual-pipe capture output ptrs",
+             "z52_isp_mipu_s1_dual_after", "MIPU_LV Stage-1 dual-pipe M1 CMAT grade"),
+            ("mipu_lv_s2_single", "z52_isp_mipu_s2_single_before", "MIPU_LV Stage-2 single-pipe capture output ptr",
+             "z52_isp_mipu_s2_single_after", "MIPU_LV Stage-2 single-pipe RGB65+CPXS grade"),
+            ("mipu_lv_s2_dual", "z52_isp_mipu_s2_dual_before", "MIPU_LV Stage-2 dual-pipe capture output ptrs",
+             "z52_isp_mipu_s2_dual_after", "MIPU_LV Stage-2 dual-pipe RGB65+CPXS grade"),
             # Path B: 0%-CPU EXPEED 7 ISP MIPU Main Still Capture 2A hooks (4 sites x before/after)
-            HookSpec(
-                target_va=st_fe_s1_va,
-                orig_callee=st_fe_s1_fn,
-                fn="z52_isp_mipu_still_fe_s1_before",
-                stage="before",
-                priority=50,
-                purpose="MIPU Still FE Stage-1 capture output ptr",
-            ),
-            HookSpec(
-                target_va=st_fe_s1_va,
-                orig_callee=st_fe_s1_fn,
-                fn="z52_isp_mipu_still_fe_s1_after",
-                stage="after",
-                priority=50,
-                purpose="MIPU Still FE Stage-1 M1 CMAT grade",
-            ),
-            HookSpec(
-                target_va=st_fe_s2_va,
-                orig_callee=st_fe_s2_fn,
-                fn="z52_isp_mipu_still_fe_s2_before",
-                stage="before",
-                priority=50,
-                purpose="MIPU Still FE Stage-2 capture output ptr",
-            ),
-            HookSpec(
-                target_va=st_fe_s2_va,
-                orig_callee=st_fe_s2_fn,
-                fn="z52_isp_mipu_still_fe_s2_after",
-                stage="after",
-                priority=50,
-                purpose="MIPU Still FE Stage-2 RGB65+CPXS grade",
-            ),
-            HookSpec(
-                target_va=st_be_s1_va,
-                orig_callee=st_be_s1_fn,
-                fn="z52_isp_mipu_still_be_s1_before",
-                stage="before",
-                priority=50,
-                purpose="MIPU Still BE Stage-1 capture output ptr",
-            ),
-            HookSpec(
-                target_va=st_be_s1_va,
-                orig_callee=st_be_s1_fn,
-                fn="z52_isp_mipu_still_be_s1_after",
-                stage="after",
-                priority=50,
-                purpose="MIPU Still BE Stage-1 M1 CMAT grade",
-            ),
-            HookSpec(
-                target_va=st_be_s2_va,
-                orig_callee=st_be_s2_fn,
-                fn="z52_isp_mipu_still_be_s2_before",
-                stage="before",
-                priority=50,
-                purpose="MIPU Still BE Stage-2 capture output ptr & R",
-            ),
-            HookSpec(
-                target_va=st_be_s2_va,
-                orig_callee=st_be_s2_fn,
-                fn="z52_isp_mipu_still_be_s2_after",
-                stage="after",
-                priority=50,
-                purpose="MIPU Still BE Stage-2 RGB65+CPXS grade (HEIF-safe)",
-            ),
-        ]
+            ("mipu_still_fe_s1", "z52_isp_mipu_still_fe_s1_before", "MIPU Still FE Stage-1 capture output ptr",
+             "z52_isp_mipu_still_fe_s1_after", "MIPU Still FE Stage-1 M1 CMAT grade"),
+            ("mipu_still_fe_s2", "z52_isp_mipu_still_fe_s2_before", "MIPU Still FE Stage-2 capture output ptr",
+             "z52_isp_mipu_still_fe_s2_after", "MIPU Still FE Stage-2 RGB65+CPXS grade"),
+            ("mipu_still_be_s1", "z52_isp_mipu_still_be_s1_before", "MIPU Still BE Stage-1 capture output ptr",
+             "z52_isp_mipu_still_be_s1_after", "MIPU Still BE Stage-1 M1 CMAT grade"),
+            ("mipu_still_be_s2", "z52_isp_mipu_still_be_s2_before", "MIPU Still BE Stage-2 capture output ptr & R",
+             "z52_isp_mipu_still_be_s2_after", "MIPU Still BE Stage-2 RGB65+CPXS grade (HEIF-safe)"),
+        )
+        specs: list[HookSpec] = []
+        for key, before_fn, before_purpose, after_fn, after_purpose in pairs:
+            specs.append(t.make_hook(key, before_fn, stage="before", priority=50, purpose=before_purpose, feature=self.name))
+            specs.append(t.make_hook(key, after_fn, stage="after", priority=50, purpose=after_purpose, feature=self.name))
+        return specs

@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "fw_api.h"
+#include "z52_crc32.h"
 #include "z52_fs.h"
 #include "z52_loader.h"
 #include "z52_lv_pipe.h"
@@ -70,8 +71,7 @@ static inline uint64_t obs_read_sp(void) {
 #endif
 }
 
-/* Core EventTrace & CRC32 submodule (z52_observer.c) */
-uint32_t z52_obs_crc32(const uint8_t *data, uint32_t len);
+/* Core EventTrace submodule (z52_observer.c) */
 void     z52_obs_trace_emit(
     uint16_t slot_id,
     uint8_t stage,

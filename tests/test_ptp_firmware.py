@@ -88,6 +88,7 @@ class TestPtpDebugArchitectureAndReleaseZeroDrift(unittest.TestCase):
         assert_aarch64_pure_ro(
             self,
             [
+                RUNTIME_DIR / "services" / "z52_crc32.c",
                 PTP_DIR / "z52_ptp_debug.c",
                 PTP_DIR / "z52_ptp_mem.c",
                 PTP_DIR / "z52_ptp_usb.c",
@@ -141,6 +142,7 @@ class TestPtpDebugArchitectureAndReleaseZeroDrift(unittest.TestCase):
             patch_bytes, hdr, syms = build_wl_patch(
                 [
                     stub_c,
+                    RUNTIME_DIR / "services" / "z52_crc32.c",
                     PTP_DIR / "z52_ptp_debug.c",
                     PTP_DIR / "z52_ptp_mem.c",
                     PTP_DIR / "z52_ptp_usb.c",
@@ -417,6 +419,7 @@ int z52_ptp_host_safe_write(uint64_t va, uint32_t width, uint64_t val) {
     return -1;
 }
 
+#include "z52_crc32.c"
 #include "z52_rtos_log.c"
 #include "z52_ptp_wp.c"
 #include "z52_ptp_fs.c"
@@ -905,6 +908,7 @@ static uint8_t g_ram_buf[Z52_PTP_CORE_SIZE + Z52_PTP_BB_SIZE + Z52_PTP_LOG_SIZE]
 void z52_ptp_vbar_ensure_local(void) {}
 
 #include "z52_dbg_log.h"
+#include "z52_crc32.c"
 #include "z52_rtos_log.c"
 
 int main(void) {

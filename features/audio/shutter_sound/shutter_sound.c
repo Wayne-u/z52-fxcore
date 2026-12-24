@@ -1,5 +1,6 @@
 #include "shutter_sound.h"
 #include "z52_cam_state.h"
+#include "z52_crc32.h"
 #include "z52_i18n.h"
 #include "z52_mem.h"
 #include "z52_settings.h"
@@ -8,19 +9,6 @@
 #include "shutter_pcm.h"
 
 _Static_assert(Z52_SHUTTER_PCM_BYTES <= Z52_SHUTTER_PCM_BUF_BYTES, "Preset PCM exceeds buffer");
-
-/* Standard IEEE 802.3 CRC-32 (polynomial 0xEDB88320, matches Python zlib.crc32) */
-static uint32_t z52_shutter_crc32_vol(volatile const uint8_t *data, uint32_t len) {
-    uint32_t crc = 0xFFFFFFFFu;
-    for (uint32_t i = 0u; i < len; i++) {
-        crc ^= (uint32_t)data[i];
-        for (uint32_t b = 0u; b < 8u; b++) {
-            uint32_t mask = (uint32_t)(-(int32_t)(crc & 1u));
-            crc = (crc >> 1u) ^ (0xEDB88320u & mask);
-        }
-    }
-    return ~crc;
-}
 
 static uint64_t z52_shutter_pcm_buf_va(volatile const z52_shutter_sound_ram_t *ram) {
     return (uint64_t)(uintptr_t)&ram->custom_pcm[0];
@@ -300,7 +288,7 @@ static int z52_shutter_apply_mode(volatile z52_shutter_sound_ram_t *ram, uint32_
     /* 3. Enable stock electronic shutter sound trigger & volume (respecting Silent mode) */
     z52_shutter_sync_fw_controls(ram);
 
-    ram->state.active_pcm_crc32 = z52_shutter_crc32_vol(&ram->custom_pcm[0], pcm_bytes);
+    ram->state.active_pcm_crc32 = z52_crc32((const void *)(uintptr_t)&ram->custom_pcm[0], pcm_bytes);
     return 1;
 }
 

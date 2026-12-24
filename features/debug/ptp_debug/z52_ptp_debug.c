@@ -140,8 +140,16 @@ static uint32_t ptp_exec_identity(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
 #endif
     resp.tcb_table_va = FW_RTOS_TCB_PTR_TABLE_VA;
     resp.state_ram_va = Z52_STATE_RAM_VA;
-    const char tag[9] = "z52_c120";
-    z52_mem_copy64(resp.target, tag, 9u);
+#ifndef Z52_TARGET_ID
+#  error "Z52_TARGET_ID must be provided by generated z52_memory_map_gen.h"
+#endif
+    static const char k_target_id[] = Z52_TARGET_ID;
+    uint32_t tlen = (uint32_t)sizeof(k_target_id);
+    if (tlen > (uint32_t)sizeof(resp.target)) {
+        tlen = (uint32_t)sizeof(resp.target);
+    }
+    z52_mem_copy64(resp.target, k_target_id, tlen);
+    resp.target[sizeof(resp.target) - 1u] = '\0';
     z52_mem_copy64(st->resp_buf, &resp, sizeof(resp));
     *out_len = (uint32_t)sizeof(resp);
     return FXP2_ST_OK;

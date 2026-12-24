@@ -25,10 +25,10 @@ RELEASE_LOADER_ID = 0xA0EC6E4A
 def prepare_target_gen_dir(gen_dir: Path, *, target: object | None = None) -> Path:
     """Ensure gen_dir exists and contains target-generated SSOT headers."""
     from z52patch.builder import emit_target_headers
-    from z52patch.target import Z52_C120_PROFILE
+    from z52patch.target import load_target
 
     gen_dir.mkdir(parents=True, exist_ok=True)
-    emit_target_headers(target or Z52_C120_PROFILE, gen_dir)  # type: ignore[arg-type]
+    emit_target_headers(target or load_target(), gen_dir)  # type: ignore[arg-type]
     return gen_dir
 
 

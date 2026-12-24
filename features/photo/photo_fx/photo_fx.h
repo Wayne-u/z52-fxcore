@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "fw_api.h"
 #include "z52_gate.h"
+#include "z52_osd_badge.h"
 #include "z52_ram.h"
 #include "z52_ram_slots.h"
 
@@ -57,19 +58,19 @@ typedef struct z52_photo_fx_state {
     uint32_t lv_frames;        /* +0x40: LiveView preview frames processed */
     uint32_t mist_strength;    /* +0x44: Remembered Mist strength 0=1/4, 1=1/2, 2=1 */
     uint32_t grain_strength;   /* +0x48: Remembered Grain strength 0=Low, 1=Med, 2=High */
-    uint32_t badge_busy;       /* +0x4C: nonblocking tick/submit exclusion */
+    uint32_t lv_fallbacks;     /* +0x4C: frames graded at final DISP submit */
     uint64_t last_lv_y_pa;     /* +0x50: Last processed LiveView Y PA (dedup) */
-    uint64_t badge_planes[3];  /* +0x58: OSD alpha VAs last painted */
-    uint32_t lv_fallbacks;     /* +0x70: frames graded at final DISP submit */
-    uint32_t lv_delayed;       /* +0x74: successful retained pair submissions */
-    uint64_t pending_desc;     /* +0x78: slot 53 -> 17, compare only */
+    z52_osd_badge_state_t badge; /* +0x58: OSD Slot-0 badge tracking state (32 B) */
+    uint32_t lv_delayed;       /* +0x78: successful retained pair submissions */
+    uint32_t _pad1;            /* +0x7C: align pending_desc */
+    uint64_t pending_desc;     /* +0x80: slot 53 -> 17, compare only */
     uint64_t input_y, input_uv;
     uint64_t held_y, held_uv;
     uint32_t dim, strides, origin, end, fmt, cfg;
     uint64_t held_desc;
 } z52_photo_fx_state_t;
 
-_Static_assert(sizeof(z52_photo_fx_state_t) == 192u, "z52_photo_fx_state_t must be 192 bytes");
+_Static_assert(sizeof(z52_photo_fx_state_t) == 200u, "z52_photo_fx_state_t must be 200 bytes");
 #ifdef Z52_RAM_PHOTO_FX_SIZE
 _Static_assert(sizeof(z52_photo_fx_state_t) <= Z52_RAM_PHOTO_FX_SIZE,
                "z52_photo_fx_state_t exceeds allocated RAM slot");

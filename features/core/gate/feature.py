@@ -45,35 +45,30 @@ class GateFeature(Feature):
 
     def hooks(self, target: TargetProfile | None = None) -> list[HookSpec]:
         t = target or load_target()
-        lv_entry = t.require_hook("lv_disp_submit", feature=self.name)
-        task_entry = t.require_hook("lv_disp_task_submit", feature=self.name)
-        call_lv, orig_lv = int(lv_entry[0]), int(lv_entry[1])  # type: ignore[arg-type]
-        call_task, orig_task, kind_task = int(task_entry[0]), int(task_entry[1]), str(task_entry[2])  # type: ignore[arg-type]
         return [
-            HookSpec(
-                target_va=call_task,
-                orig_callee=orig_task,
-                fn="z52_lv_pipe_task_submit_before",
+            t.make_hook(
+                "lv_disp_task_submit",
+                "z52_lv_pipe_task_submit_before",
                 stage="before",
                 priority=50,
-                kind=kind_task,
                 purpose="Unlocked pre-DISP-lock NV12/NV16 LiveView display pipeline (False Color)",
+                feature=self.name,
             ),
-            HookSpec(
-                target_va=call_lv,
-                orig_callee=orig_lv,
-                fn="z52_lv_pipe_submit_before",
+            t.make_hook(
+                "lv_disp_submit",
+                "z52_lv_pipe_submit_before",
                 stage="before",
                 priority=50,
                 purpose="NV12/NV16 LiveView display submit redirect (retained frame) / fallback",
+                feature=self.name,
             ),
-            HookSpec(
-                target_va=call_lv,
-                orig_callee=orig_lv,
-                fn="z52_lv_pipe_submit_after",
+            t.make_hook(
+                "lv_disp_submit",
+                "z52_lv_pipe_submit_after",
                 stage="after",
                 priority=50,
                 purpose="Release direct_desc busy lock after synchronous False Color submit",
+                feature=self.name,
             ),
         ]
 

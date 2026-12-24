@@ -28,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-from z52patch.target import TargetProfile, Z52_C120_PROFILE
+from z52patch.target import TargetProfile, load_target
 from z52patch.slots import LOADER_SLOT_BY_ID
 
 from .analysis import (
@@ -144,7 +144,7 @@ class GdbRspSession:
         initial_tasks: list[RtosTaskInfo] | None = None,
     ) -> None:
         self.client = client
-        self.target: TargetProfile = getattr(client, "target", None) or Z52_C120_PROFILE
+        self.target: TargetProfile = getattr(client, "target", None) or load_target()
         self.sd = SdCardFs(client, target=self.target)
         self.conn = conn
         self.allow_write = allow_write

@@ -1,5 +1,6 @@
 #include "z52_log_lut.h"
 #include "z52_cam_state.h"
+#include "z52_crc32.h"
 #include "z52_log_lut_tables.h"
 #include "z52_lut_hud_icons.h"
 #include "z52_mem.h"
@@ -61,7 +62,7 @@ static void log_lut_init_if_needed(volatile z52_log_lut_state_t *st) {
     /* Slot 1: built-in Rec.709 (always available) */
     st->loaded_mask = 1u;
     st->slot_src[0] = Z52_LUT_SRC_BUILTIN;
-    st->slot_crc[0] = z52_lut_crc32(k_z52_log_lut_slot1_rec709, Z52_ZLUT_TABLE_BYTES);
+    st->slot_crc[0] = z52_crc32(k_z52_log_lut_slot1_rec709, Z52_ZLUT_TABLE_BYTES);
     copy_cstr_to_vol(st->slot_names[0], "Rec.709", Z52_LOG_LUT_NAME_CAP);
     copy_cstr_to_vol(st->slot_shorts[0], "709", Z52_LOG_LUT_SHORT_CAP);
 
@@ -238,7 +239,7 @@ void z52_log_lut_tick(void) {
     int curve_changed = 0;
     if (cur_curve != st->last_log_curve) {
         st->last_log_curve = cur_curve;
-        st->slot_crc[0]    = z52_lut_crc32(log_lut_slot1_table(cur_curve), Z52_ZLUT_TABLE_BYTES);
+        st->slot_crc[0]    = z52_crc32(log_lut_slot1_table(cur_curve), Z52_ZLUT_TABLE_BYTES);
         log_lut_update_active_va(st);
         curve_changed = 1;
     }

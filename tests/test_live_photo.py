@@ -24,6 +24,7 @@ MUX_ANDROID_C = ROOT / "runtime" / "codecs" / "z52_live_mux_android.c"
 AAC_C = ROOT / "runtime" / "codecs" / "z52_aac_enc.c"
 AUD_C = ROOT / "runtime" / "drivers" / "z52_audio_rec.c"
 W5_C = ROOT / "runtime" / "drivers" / "z52_wave5.c"
+BADGE_C = ROOT / "runtime" / "drivers" / "z52_osd_badge.c"
 LP_DIR = ROOT / "features" / "photo" / "live_photo"
 LP_SOURCES = (
     LP_DIR / "live_photo.c",
@@ -68,7 +69,7 @@ class TestLivePhotoFeature(unittest.TestCase):
             )
             assert_aarch64_pure_ro(
                 self,
-                [MUX_C, MUX_APPLE_C, MUX_ANDROID_C, AAC_C, AUD_C, W5_C, *LP_SOURCES],
+                [MUX_C, MUX_APPLE_C, MUX_ANDROID_C, AAC_C, AUD_C, W5_C, BADGE_C, *LP_SOURCES],
                 include_dirs=[
                     gen_dir,
                     ROOT / "firmware" / "z52_c120",

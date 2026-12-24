@@ -8,7 +8,7 @@ import time
 import zlib
 from collections.abc import Iterator, Sequence
 
-from z52patch.target import TargetProfile, Z52_C120_PROFILE
+from z52patch.target import TargetProfile, load_target
 
 from .proto import (
     BreakpointSlot,
@@ -166,7 +166,7 @@ class Fxp2Client:
 
     def __init__(self, transport: PtpTransport, *, target: TargetProfile | None = None) -> None:
         self.transport = transport
-        self.target: TargetProfile = target or Z52_C120_PROFILE
+        self.target: TargetProfile = target or load_target()
         self.session_id = 0
         self.generation = 0
         # Non-zero seed avoids colliding with the camera's replay tombstone across

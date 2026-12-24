@@ -182,6 +182,7 @@ class TestShutterSoundFeature(unittest.TestCase):
                     ROOT / "runtime" / "services" / "z52_persist.c",
                     ROOT / "runtime" / "services" / "z52_fs.c",
                     ROOT / "runtime" / "services" / "z52_fs_replace.c",
+                    ROOT / "runtime" / "services" / "z52_crc32.c",
                     ROOT / "runtime" / "services" / "z52_str.c",
                     ROOT / "runtime" / "ui" / "z52_ui_kit.c",
                     ROOT / "runtime" / "codecs" / "z52_wav_io.c",
@@ -261,6 +262,7 @@ int32_t z52_fs_mkdir_p(const char *p, char d) { (void)p; (void)d; return 0; }
 int32_t z52_fs_list_dir(const char *d, const char *e, z52_fs_dir_item_t *o, uint32_t m, uint32_t *c, char *dr) {
     (void)d; (void)e; (void)o; (void)m; if (c) *c = 0u; if (dr) *dr = 0; return 0;
 }
+#include "z52_crc32.c"
 #include "z52_str.c"
 #include "z52_ui_kit.c"
 int32_t z52_zsm_read_header(uint32_t s, z52_zsm_header_t *h) { (void)s; (void)h; return -2; }
