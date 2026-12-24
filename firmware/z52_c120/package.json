@@ -1,0 +1,154 @@
+{
+  "schema": 1,
+  "target": "Z5 II C1.20",
+  "model_id": "0x0456",
+  "product_code": "2270",
+  "status": "LOCAL_RESEARCH",
+  "original_sha256": "96fa8c2d735864c4c612dee498818f2e3b6911458b13ad55befcfe9ffdf35af9",
+  "package_bytes": 108716229,
+  "body_offset": 608,
+  "body_bytes": 108715621,
+  "body_sha256": "ae95c54ce6a72ea0a8c7234eaedc94c9970dc90ae9ffe926af4d7bdd4132fbd8",
+  "header_digest_offset": 576,
+  "directory_bytes": 208,
+  "alignment": 1,
+  "members": [
+    {
+      "name": "ex2270_010000.bi",
+      "offset": 208,
+      "bytes": 524290,
+      "payload_bytes": 524288,
+      "payload_sha256": "171f180a5eec1be3176b63d78c4d05dee2f3f0d82d2ddc7d60e78e75c05c02be",
+      "member_sha256": "10b598422c1835694968e74f74506c073a26bd0f4ef4c5f10d0d3c9ab8396015",
+      "crc16": "0xbd07"
+    },
+    {
+      "name": "_tpj01_0210.bin",
+      "offset": 524498,
+      "bytes": 57346,
+      "payload_bytes": 57344,
+      "payload_sha256": "809515c1a28b339b284c751663190135dcb6df778345f581a5f7c9c6ea8c054e",
+      "member_sha256": "689f80feb0d271d73ac719e0c5872cfc0dac643097e528b6a1b156d4c55efe1a",
+      "crc16": "0x8f0d"
+    },
+    {
+      "name": "eg2270_0120i0.bi",
+      "offset": 581844,
+      "bytes": 79915383,
+      "payload_bytes": 79915381,
+      "payload_sha256": "d6280b2678ec68883189520ebfb24e03f1371a5b44303c015d9ae5a5d556c44c",
+      "member_sha256": "b00b635f2d62d025545aec7dcaa2e9ef3a2ba866a6b937188ce67c8a535027d8",
+      "crc16": "0x749a"
+    },
+    {
+      "name": "vr2270_010000.bi",
+      "offset": 80497227,
+      "bytes": 838664,
+      "payload_bytes": 838662,
+      "payload_sha256": "f768b7ef0a6150ab93a97738b664f7de2ef58475b00c6b948f7cb0b566a02908",
+      "member_sha256": "63306f173182d4efbf1140c2d611d2ad39f0566706afdfb9ad5f988a2e151019",
+      "crc16": "0x4633"
+    },
+    {
+      "name": "li2270_0120i0.bi",
+      "offset": 81335891,
+      "bytes": 27379714,
+      "payload_bytes": 27379712,
+      "payload_sha256": "59be11e23d53025c3fb1e5c6471b09911894effa061313aaa06627ed89f350ae",
+      "member_sha256": "84995306ff696ee59ce93b80ab3638bfb0e40db822769635856c696455a2149c",
+      "crc16": "0xc391"
+    }
+  ],
+  "main_layout": {
+    "base_va": "0x40160000",
+    "text_offset": "0x8000",
+    "text_va": "0x40168000",
+    "text_bytes": "0x14defcc",
+    "rodata_offset": "0x14e7000",
+    "rodata_va": "0x41647000",
+    "rodata_bytes": "0x33432e0",
+    "data_offset": "0x482b000",
+    "data_va": "0xa02808000",
+    "data_bytes": "0x40b975",
+    "main_payload_bytes": 79915381,
+    "main_payload_sha256": "d6280b2678ec68883189520ebfb24e03f1371a5b44303c015d9ae5a5d556c44c",
+    "code_caves": [
+      {
+        "name": "cave_primary",
+        "offset": "0x774000",
+        "end_offset": "0xaa0000",
+        "va": "0x408d4000",
+        "end_va": "0x40c00000",
+        "bytes": 3325952
+      },
+      {
+        "name": "cave_secondary",
+        "offset": "0x1117000",
+        "end_offset": "0x14a1000",
+        "va": "0x41277000",
+        "end_va": "0x41601000",
+        "bytes": 3710976
+      }
+    ]
+  },
+  "known_symbols": {
+    "fwchk_ctx_va": "0xa04d90cd8",
+    "fwchk_salt_va": "0xa04d90cf0",
+    "fwchk_caller": "0x40ffdea0",
+    "fwchk_clear_ctx": "0x411641ac",
+    "fwchk_set_cb": "0x411641d0",
+    "fwchk_set_buf": "0x411641e8",
+    "fwchk_set_sha1": "0x41164204",
+    "fwchk_set_loader_seed": "0x41164264",
+    "fwchk_verify_sha1": "0x411642dc",
+    "fwchk_salt_cb": "0x41163fa4",
+    "fwchk_salt_table_a_va": "0x448a17be",
+    "fwchk_salt_table_b_va": "0x448a18be",
+    "fwchk_anchor_va": "0x448a19d8",
+    "rsa_ipc_handler": "0x40c9f704",
+    "shm_ctrl_va": "0xa02fc0b90",
+    "text_loader_boundary_va": "0x41158498",
+    "text_loader_boundary_offset": "0xff8498",
+    "text_loader_boundary_orig_hex": "088b86d2a811a8f2",
+    "text_loader_orig_end_va": "0x408d3458",
+    "text_loader_max_end_va": "0x40c00000",
+    "version_strings": [
+      {"offset": "0x14eaa8c", "va": "0x4164aa8c", "text": "Ver.01.20.i0"},
+      {"offset": "0x4b58b23", "va": "0xa02b35b23", "text": "Ver.01.20.i0"},
+      {"offset": "0x4c36968", "va": "0xa02c13968", "text": "Ver.01.20.i0"}
+    ],
+    "language_tables": {
+      "count": 29,
+      "entries_per_lang": 3015,
+      "offset_table_ptrs_offset": "0x30984f0",
+      "offset_table_ptrs_va": "0x431f84f0",
+      "blob_ptrs_offset": "0x37177c0",
+      "blob_ptrs_va": "0x438777c0",
+      "lang_en": 1,
+      "lang_zh_cn": 8,
+      "key_string_ids": {
+        "firmware_version": 901,
+        "video_file_type": 1268,
+        "frame_size_frame_rate": 978,
+        "tone_mode": 1693,
+        "n_log": 1695,
+        "n_raw_12bit": 1900,
+        "h265_8bit": 1684,
+        "h265_10bit": 1829,
+        "choose_image_area": 743,
+        "pixel_shift_shooting": 2059,
+        "pre_release_burst": 1922
+      }
+    },
+    "video_menu": {
+      "page_va": "0xa028c35d0",
+      "page_rows_field_va": "0xa028c35e0",
+      "rows_offset": "0x39353e0",
+      "rows_va": "0x43a953e0",
+      "events_offset": "0x3935bc8",
+      "events_va": "0x43a95bc8",
+      "row_bytes": 44,
+      "row_count": 46
+    }
+  }
+}

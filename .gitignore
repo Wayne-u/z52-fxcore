@@ -1,0 +1,55 @@
+# Sensitive / local-only firmware, keys, dumps, plans & samples (NEVER commit or share)
+local/
+origin_bin/
+keys_backup/
+unpacked_z52/
+dumps/
+.agents/
+qemu/snor_user_z52.bin
+tools/archive/
+
+# Secrets / keys
+*.key
+*.pem
+*.der
+*.p12
+.env
+.env.*
+
+# Build & runtime outputs
+build/
+references/
+__pycache__/
+*.pyc
+*.log
+*.ppm
+*.png
+*.img
+*.sock
+*.DO_NOT_FLASH
+*.bi
+*.bin
+
+# Reverse engineering / intermediate artifacts
+*.elf
+*.o
+*.a
+*.map
+*.dis
+*.raw
+*.i64
+*.idb
+*.PATCH
+*.SKIP
+
+# Media / LUT test files
+*.wav
+*.cube
+*.zlut
+
+# Editor / OS
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*.bak

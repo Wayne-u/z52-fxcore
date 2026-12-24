@@ -1,0 +1,96 @@
+# Nikon Z5 II (C1.20) Single Source of Truth — Memory Map & Resource Budgets
+#
+# All Python builders (symbols.py, profile.py, TargetBudgets, RamAllocator),
+# generated C headers (gen/z52_memory_map_gen.h), and audit tests read from
+# this file via `firmware/z52_c120/layout.py` (Python stdlib `tomllib`).
+#
+# Cave overview (3.17 MiB linear RX <-> RW DRAM alias, delta = +0x09D5A0_0000):
+#   0x408D_4000..0x408F_FFFF  (176 KiB) : Resident Loader v3 code cave
+#   0x4090_0000..0x40AB_FFFF (1.75 MiB) : Dynamic WL.PATCH RX code (capped by patch_ext)
+#   0x40AC_0000..0x40B7_FFFF  (768 KiB) : Patch-only extended RAM (0x0A164C_0000..0x0A1657_FFFF)
+#   0x40B8_0000..0x40B9_BFFF  (112 KiB) : Extended feature RAM    (0x0A1658_0000..0x0A1659_BFFF)
+#   0x40B9_C000..0x40B9_FFFF   (16 KiB) : UI shared session RAM   (0x0A1659_C000..0x0A1659_FFFF)
+#   0x40BA_0000..0x40BD_FFFF  (256 KiB) : Fixed zero-heap LUT DRAM pool
+#   0x40BE_0000..0x40BE_FFFF   (64 KiB) : QSD1/QSD2 mailbox & staging page
+#   0x40BF_0000..0x40BF_FFFF   (64 KiB) : Primary state RAM (52 KiB) + Drivers/Loader (12 KiB)
+
+[target]
+id = "z52_c120"
+name = "Nikon Z5 II (C1.20)"
+stock_filename = "Z5_2_0120.bin"
+stock_eg_filename = "eg2270_0120i0.bi"
+eg_prefix = "eg2270"
+eg_version = "0120"
+loader_boundary_va = 0x4115_8498
+loader_boundary_orig_insn = [0xD286_8B08, 0xF2A8_11A8]  # movz x8, #0x3458; movk x8, #0x408d, lsl #16
+stock_vbar_va = 0x4016_8800
+face2_va = 0x42A9_240A
+face2_size = 319432
+panel_guard_va = 0x403B_C838
+
+[bounds]
+rom_text_base  = 0x4016_0000
+rom_text_limit = 0x4600_0000
+dram_base      = 0x0A_0000_0000
+dram_limit     = 0x0A_8000_0000
+img_dram_base  = 0x08_0000_0000
+img_dram_limit = 0x0A_0000_0000
+
+[cave]
+code_start = 0x408D_4000
+code_limit = 0x40B8_0000
+copy_end   = 0x40BF_0000
+# Constant offset: RW_DRAM_VA - RX_CAVE_VA == 0x0A165F0000 - 0x40BF0000
+dram_alias_delta = 0x09_D5A0_0000
+
+[wl_patch]
+load_va         = 0x4090_0000
+code_max        = 0x0028_0000   # Resident Loader v3 ABI upper limit (2.5 MiB)
+data_va         = 0x0A_1658_0000
+data_max        = 0x0006_0000   # 384 KiB Loader ABI upper limit (Pure-RO requires 0 B)
+data_safe_limit = 0x0002_0000   # 128 KiB safe cap preserving 256 KiB LUT pool
+
+[ram.primary]
+code_va         = 0x40BF_0000
+va              = 0x0A_165F_0000
+size            = 0x0001_0000   # 64 KiB total (frozen resident early-reset region)
+core_size       = 0x0000_0100   # +0x0000..+0x00FF: runtime core services
+isp_mipu_offset = 0x0000_D000   # +0xD000..+0xDFFF: 4 KiB EXPEED 7 ISP MIPU_LV driver
+isp_mipu_size   = 0x0000_1000
+disp_va_offset  = 0x0000_E000   # +0xE000..+0xEFFF: 4 KiB EXPEED 7 DISP View Assist driver
+disp_va_size    = 0x0000_1000
+loader_offset   = 0x0000_F000   # +0xF000..+0xFFFF: 4 KiB resident loader z52_loader_ram_t
+loader_size     = 0x0000_1000
+
+[ram.ext]
+va              = 0x0A_1658_0000
+size            = 0x0002_0000   # 128 KiB total (frozen resident early-reset region)
+ui_shared_size  = 0x0000_4000   # Top 16 KiB reserved for Layer-2 UI kit, asset manager & 40-char UTF-16LE text slots
+
+[ram.patch_ext]
+# Scheme A (zero-reflash) patch-only extended RAM carved below ram.ext.va.
+# To resize (e.g. 512 KiB -> 1 MiB), change ONLY `size` below (must be 4 KiB aligned).
+# va, limit_va, and code_va are derived automatically; wl_patch_init() zeroes used spans.
+size               = 0x000C_0000   # 768 KiB (0x0A164C_0000..0x0A1657_FFFF)
+debug_staging_size = 0x0008_0000   # Top 512 KiB (2x256 KiB ping-pong PTP SD streaming: 0x0A1650_0000..0x0A1657_FFFF)
+sd_chunk_size      = 0x0004_0000   # 256 KiB per ping-pong SD streaming slot
+
+[ram.lut_pool]
+va              = 0x0A_165A_0000
+size            = 0x0004_0000   # 256 KiB fixed zero-heap LUT DRAM pool
+
+[ram.qsd_mailbox]
+va              = 0x0A_165E_0000
+size            = 0x0001_0000   # 64 KiB QEMU QSD1/QSD2 mailbox & staging page
+vfs_offset      = 0x0000_F000   # Top 4 KiB (0x0A165EF000..0x0A165EFFFF): QSD2 multi-file VFS
+
+[budgets]
+text_slot_sub_title    = 170
+text_slot_sub_opt_base = 171
+text_slot_item_base    = 180
+text_slot_max          = 267
+menu_item_id_base      = 12181
+menu_list_capacity     = 64
+menu_max_options       = 9
+loader_max_slots       = 128
+loader_max_ticks       = 16

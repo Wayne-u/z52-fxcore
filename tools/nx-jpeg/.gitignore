@@ -1,0 +1,13 @@
+.win-python/
+.venv/
+backend/
+.nxjpeg-*/
+.nxpublish-*/
+*.NEF
+*.nef
+*.NP3
+*.np3
+*.tif
+*.tiff
+*.jpg
+*.jpeg

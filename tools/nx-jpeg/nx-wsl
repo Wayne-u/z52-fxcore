@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# WSL bridge for the Windows NX Studio renderer. No installation or downloads.
+set -euo pipefail
+root="$(cd -- "$(dirname -- "$0")" && pwd)"
+py="${NX_WIN_PYTHON:-$root/.win-python/python.exe}"
+if [[ ! -x "$py" ]]; then echo "Set NX_WIN_PYTHON to a Windows Python with Pillow" >&2; exit 1; fi
+if [[ $# -lt 3 ]]; then
+  echo "Usage: ./nx-wsl input.NEF look.NP3|--as-shot output.tif|output.jpg [--batch tif|jpg] [--timeout 300] [--quality 95]" >&2
+  exit 2
+fi
+winpath() { wslpath -w "$(realpath -m -- "$1")"; }
+raw=$(winpath "$1")
+out=$(winpath "$3")
+if [[ $2 == --as-shot ]]; then args=(--as-shot "$raw" "$out"); else args=("$raw" "$(winpath "$2")" "$out"); fi
+shift 3
+for flag in "$@"; do
+  if [[ $flag == --backend* || $flag == --renderer* || $flag == --wine* ]]; then
+    echo 'nx-wsl only supports installed NX Studio' >&2; exit 2
+  fi
+done
+cd "$root"
+exec "$py" -B -X utf8 -c 'import os,sys;sys.path.insert(0,os.getcwd());import nxjpeg;sys.exit(nxjpeg.main())' --backend nx "${args[@]}" "$@"
