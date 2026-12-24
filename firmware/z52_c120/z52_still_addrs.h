@@ -80,7 +80,10 @@
 #define FW_STILL_IMB_DESC_BASE_VA     0x0A029822F8ULL /* 5 IMB layouts, stride 0x3F0 */
 
 /* ---- Verified Image Bank (IMB) Pool IDs & Capacities (R4, R5, D0_STATIC_CLOSURE) ---- */
-#define FW_IMB_PID_RAW_WORK           0x29u       /* Raw working pool (Mode 1: 24 x 5.856 MiB) */
+#define FW_IMB_PID_RAW_WORK           0x29u       /* Raw working pool (Mode 1: 24 x 5.856 MiB; Mode 4: 303 x 5.856 MiB) */
+#define FW_IMB_PID_RAW_WORK_UNIT_BYTES 0x005DB400u /* Single granule in PID 0x29 (6,140,928 B) */
+#define FW_IMB_LAYOUT_HSFC            1u          /* IMB layout selector for HSFC+ C15/C30 */
+#define FW_IMB_LAYOUT_NORMAL          4u          /* IMB layout selector for Normal Still Capture */
 #define FW_IMB_PID_FILE_G1            0x35u       /* Type-0 fixed 8 x 512 KiB (G1 SD slots 0/1) */
 #define FW_IMB_PID_FILE_G2            0x36u       /* G2 ("P:" PTP) file pool */
 #define FW_IMB_PID_Y_STREAM           0x3Eu       /* File stream Y pool (unit 0x0041A000 B) */

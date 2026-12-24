@@ -37,11 +37,11 @@ class TestUiSchemaAndBilingualValidation(unittest.TestCase):
                 all_specs.append(spec)
                 owners.append(name)
 
-        self.assertEqual(len(all_specs), 12)
+        self.assertEqual(len(all_specs), 13)
         # No duplicate page IDs across all features, and deterministic allocation succeeds
         alloc = allocate_menu_items(all_specs, feature_owners=owners)
-        self.assertEqual(len(alloc), 12)
-        self.assertEqual(len({a["id"] for a in alloc}), 12)
+        self.assertEqual(len(alloc), 13)
+        self.assertEqual(len({a["id"] for a in alloc}), 13)
 
         # Every menu item has non-empty bilingual title (zh & en)
         for a in alloc:

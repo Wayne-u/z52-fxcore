@@ -71,7 +71,7 @@ class TestTypedSettingsPlanningAndValidation(unittest.TestCase):
         plan_full = plan_build(list(PRESETS["full"]), mode="dynamic", target=Z52_C120_PROFILE)
         plan_shuf = plan_build(list(reversed(PRESETS["full"])) + ["log", "false_color"], mode="dynamic", target=Z52_C120_PROFILE)
         self.assertEqual(plan_full.settings, plan_shuf.settings)
-        self.assertEqual(len(plan_full.settings), 11)
+        self.assertEqual(len(plan_full.settings), 12)
         self.assertTrue(all(s.spec.storage == "snor" for s in plan_full.settings))
         self.assertEqual([s.spec.key_id for s in plan_full.settings], sorted(s.spec.key_id for s in plan_full.settings))
         # Release full has 0 card settings => card_cfg RAM slot is NOT allocated

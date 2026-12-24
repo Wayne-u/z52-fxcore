@@ -132,7 +132,16 @@ LOADER_SLOT_DEFS: tuple[dict[str, object], ...] = (
         "orig_sym": "fw_pc_still_stage0",
         "hooks": ("pc_still_fe_stage0", "pc_still_be_stage0"),
     },
-    # Sparse holes: 14..15 (merged into slot 11 og_reduced)
+    # Wave5 hardware encoder bringup preemption guard (all 2 ROM callers of 0x402FC9A0)
+    {
+        "id": 14,
+        "name": "w5_bringup",
+        "mode": "shared",
+        "tramp_kind": "call",
+        "orig_sym": "fw_w5_bringup",
+        "hooks": ("w5_bringup_0", "w5_bringup_1"),
+    },
+    # Sparse hole: 15 (merged into slot 11 og_reduced)
     {
         "id": 16,
         "name": "og_plan",
@@ -365,7 +374,15 @@ LOADER_SLOT_DEFS: tuple[dict[str, object], ...] = (
         "orig_sym": "fw_og_nraw_budget",
         "hooks": ("og_budget_0", "og_budget_1"),
     },
-    # Sparse hole: 46 (merged into slot 45 og_budget)
+    # Live Photo / general IMB layout-switch guard (all 2 ROM callers of 0x4101EAF8)
+    {
+        "id": 46,
+        "name": "imb_layout_check",
+        "mode": "shared",
+        "tramp_kind": "call",
+        "orig_sym": "fw_imb_layout_check",
+        "hooks": ("imb_layout_check_0", "imb_layout_check_1"),
+    },
     {
         "id": 47,
         "name": "og_nraw_hdr",
@@ -374,7 +391,15 @@ LOADER_SLOT_DEFS: tuple[dict[str, object], ...] = (
         "orig_sym": "fw_og_nraw_header",
         "hooks": ("og_nraw_hdr_0", "og_nraw_hdr_1"),
     },
-    # Sparse hole: 48 (merged into slot 47 og_nraw_hdr)
+    # Normal still capture FE->BE handoff (0x40F54300 -> 0x41031CB8; complements HSFC+ slot 35)
+    {
+        "id": 48,
+        "name": "still_fe_be_handoff",
+        "mode": "single",
+        "tramp_kind": "call",
+        "orig_sym": "fw_fe_be_handoff",
+        "hooks": ("still_fe_be_handoff",),
+    },
     {
         "id": 49,
         "name": "mipu_lv_s1_single",

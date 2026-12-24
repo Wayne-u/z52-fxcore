@@ -8,12 +8,16 @@
 
 | 项 | 值 |
 | --- | --- |
-| 日期 / 分支 | 2026-12-24（`fxcore` 分支 · FXCore 全仓重构 + 冻结 ABI v3 + `debug` USB/PTP 工具链） |
-| 常驻 Loader (`release` / `debug`) | FXCore / ABI v3（冻结逐字节零漂移、无需重刷），`release` `loader_id = 0x45d3ec03`（53 / 128 逻辑槽单入口，98+9 点，cave `32,260 / 180,224 B`，状态页 `2,480 / 4,096 B`，API `192 B`）；`debug` `loader_id = 0x71c6fe73`（59 / 128 槽，110+9 点，cave `32,868 / 180,224 B`）亦全程逐字节零漂移 |
-| 动态补丁 (`release full` / `debug full`) | `release full`（10 模块）：`349,440 B`（`code = 349,376 B, data = 0 B, bss = 0 B`，`crc32 = 0x1be6ad34`），8 个周期任务，81 个单入口槽-阶段（85 个功能回调，含槽 43 公共 `z52_png_service`），12 项声明式双语菜单，11 项类型化 SNOR 设置，7 项声明式 LiveView 管线仲裁条目，25 处运行时 `.data` 表修正；`debug full`（+ `ptp_debug`, `observer`）：`405,992 B`（`code = 405,928 B, data = 0 B, bss = 0 B`，`crc32 = 0xeb93e103`），90 个单入口槽-阶段（96 个回调） |
-| 验证 | 宿主 `tools/selftest.py`（25 模块 202 项全通过，`skipped=5`，`check_docs` 0 问题，含无密钥 `.fxpatch` 往返、5 目录分层与目标隔离审计、Pure-RO、LV 仲裁与双档常驻逐字节零漂移）；无头 QEMU 通过冻结 `release` Loader 加载/回退与两套 `debug` USB/IP E2E；**实机 Nikon Z5 II C1.20 终验全通过**（卡点 3 核心业务 5 项 + 合并卡点 1 `--wpd` 调试通道：`shell` 全命令/安全熔丝/并发 BP+WP+热探针 5,841+40 命中零故障、`gdb-stub`+`gdb-multiarch` 513 线程/`Z1`/`Z2`/`vCont;s`/`detach` 自动归零、8 MiB `e2e_push=10.19` / `crc32=34.19` / `pull=13.82 MiB/s`、LiveView 60fps 伪色+17³ `.ZVL`、Photo LUT+Mist/Grain 及 C15/C30 旁路、N-RAW 6K/4K 3:2 OpenGate 录制与重启恢复、500 ms WAV 导入与电子快门音、`WL.SKIP` 透传回退；末态零故障） |
+| 日期 / 分支 | 2026-12-24（`fxcore` 分支 · Continuous Live Photo EXPEED 7 Wave5 HEVC Stage 1 实机验收 + ABI v3） |
+| 常驻 Loader (`release` / `debug`) | FXCore / ABI v3（新增槽 `14 w5_bringup` 2 点、槽 `46 imb_layout_check` 2 点与槽 `48 still_fe_be_handoff` 1 点，**须重刷 `.bi`**），`release` `loader_id = 0x6d92f738`（56 / 128 逻辑槽单入口，103+9 点，cave `32,532 / 180,224 B`，状态页 `2,480 / 4,096 B`，API `192 B`）；`debug` `loader_id = 0x71129584`（62 / 128 槽，115+9 点，cave `33,140 / 180,224 B`） |
+| 动态补丁 (`release full` / `debug full`) | `release full`（11 模块，含 `live_photo`）：`407,056 B`（`code = 406,992 B, data = 0 B, bss = 0 B`，`crc32 = 0x7d59ed86`），9 个周期任务，84 个单入口槽-阶段（91 个功能回调），13 项声明式双语菜单，12 项类型化 SNOR 设置，25 处运行时 `.data` 表修正；`debug full`（+ `ptp_debug`, `observer`）：`466,104 B`（`code = 466,040 B, data = 0 B, bss = 0 B`，`crc32 = 0x40490629`），102 个回调 |
+| 验证 | 宿主 `tools/selftest.py`（26 模块 / 210 项全通过，`check_docs` 0 问题）；**实机 Nikon Z5 II C1.20（`debug` `loader_id=0x71129584` + `WL.PATCH` `0x40490629`）验证通过**：Wave5 硬件 HEVC `1280×852 @ 20 Mbps` 30 fps 连续滚环、WB `DC CIVAC` 乒乓无撕裂快照、2×2 双线性缩放、Apple `DCIM/100LIVE_/LIVE####.JPG+.MOV` 与 Android `LVP_####.JPG` 双格式成片及 OPPO 手机实况播放（iPhone 导入、视频/回放/HSFC+ 抢占与 Stage 2 录音/机内回放待后续验证） |
 
 ### FXCore（冻结 ABI v3）
+
+- **连续实况照片 Stage 1（EXPEED 7 Wave5 硬件 HEVC + Apple/Android 双格式；常驻新增槽 14/46/48，须重刷 `.bi`）**：
+  - **目标与驱动层**：新增 [z52_wave5_addrs.h](../firmware/z52_c120/z52_wave5_addrs.h)（21 项 C1.20 实机核验 Wave5 入口/状态表地址）与 Pure-RO 驱动 [z52_wave5.c](../runtime/drivers/z52_wave5.c)（空闲客户端 4、`1280×852 @ 20 Mbps` 8-bit HEVC Main、2×2 双线性 Y/UV 缩放、按需借用 `PID 0x29` 并在槽 14/46 抢占时原子释放 + 2 秒冷却）。
+  - **封装与业务层**：新增 Pure-RO 编解码封装器 [z52_live_mux.c](../runtime/codecs/z52_live_mux.c)（Apple QuickTime `.MOV` + `mebx` + 原位 MakerNote `0x0011` UUID 保 MPO；Android 单文件 JPEG + `804 B` Google XMP + MP4 + `SEFT` + `oplus_8388608`，支持 Z5 II `64 KiB` APP1 + `102 KiB` SOS 头部与 `415 B` HEVC SPS）及 [features/photo/live_photo/](../features/photo/live_photo/feature.py)（12 KiB 扩展 RAM、SNOR W4 bits 10–12、照片菜单 `OFF / Apple / Android / Both`、Slot 53 WB `DC CIVAC` 30 fps 乒乓无撕裂快照、prio 181 后台任务与 `fw_fs_enum_dir` 路径解析）。
 
 - **FXCore 全仓架构重构与收口（阶段 ①–③；`release` `loader_id = 0x45d3ec03` 与 `debug` 常驻双档全程逐字节零漂移、免重刷 `.bi`）**：
   - **阶段 ①（`debug` 模块化拆薄与目标去硬编码，`907dce0`..`ada9709`）**：将 `ptp_debug` 拆为 `z52_ptp_{debug,usb,mem,wp,fs}.c`，将 `observer` 拆为 `z52_observer.c` + `z52_obs_{sample,hotprobe}.c`；将 `tools/ptp/shell.py` 拆分为 `shell.py` + `cmd_debug.py` + `cmd_fs.py`（零转发壳），抽取 `rtos.py` / `analysis.py` 共享逻辑并消除 `tools/ptp/` 中 `z52_c120` 裸地址硬编码；测试拆分 `test_ptp_{firmware,host}.py`。

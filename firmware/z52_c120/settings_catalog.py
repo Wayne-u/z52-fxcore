@@ -80,6 +80,7 @@ SNOR_KEY_LAYOUT: dict[str, dict[str, int]] = {
     # Word 4 (0x0F4B)
     "photo_lut.slot": {"word": 4, "shift": 0, "mask": 0x1F, "encoding_version": 1},
     "log_lut.slot": {"word": 4, "shift": 5, "mask": 0x1F, "encoding_version": 1},
+    "live_photo.mode": {"word": 4, "shift": 10, "mask": 0x7, "encoding_version": 1},
 }
 
 # Permanently retired / reserved setting key IDs that may NEVER be reused.

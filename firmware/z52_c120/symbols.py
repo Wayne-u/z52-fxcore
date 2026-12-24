@@ -190,6 +190,24 @@ FW_FUNCS: dict[str, int] = {
     "fw_he_strip_free":           0x41026488,  # uint32_t (void *e_obj); NEVER pass NULL
     "fw_imb_pool_free_query":     0x41025700,  # uint32_t (uint32_t pid, uint32_t req_sz)
     "fw_imb_pool_total_query":    0x41025744,  # uint32_t (uint32_t pid, uint32_t req_sz)
+    "fw_imb_layout_check":        0x4101EAF8,  # uint32_t (const uint32_t *req_layout) -> 1 if all pools empty
+    "fw_imb_alloc":               0x4101F3F8,  # void *(uint32_t tag, uint32_t pid, uint32_t bytes)
+    "fw_imb_free":                0x4101F65C,  # void (void *desc); NEVER pass NULL
+    "fw_imb_pid_active":          0x4101F794,  # uint32_t (uint32_t pid) -> 1 if active in current layout
+    # Verified EXPEED 7 Wave5 hardware HEVC/AVC encoder service API (C1.20)
+    "fw_w5_bringup":              0x402FC9A0,  # uint32_t (client, rate_8000, arena_pa, bytes) -> 1 on success
+    "fw_w5_exit":                 0x402FCCCC,  # uint64_t (client)
+    "fw_w5_params":               0x40300AAC,  # void (mode_table_0x24, flag, r_user_pa, out_params)
+    "fw_w5_configure":            0x40C32E20,  # uint32_t (cfg, out)
+    "fw_w5_register":             0x40C32ED0,  # uint32_t (stream, buf_table_0xf0)
+    "fw_w5_open":                 0x40C33284,  # uint32_t (stream, cb_va)
+    "fw_w5_set_params":           0x40C332FC,  # uint32_t (stream, params, flag)
+    "fw_w5_headers":              0x40C337E8,  # uint32_t (stream, &data, &bytes, lens[4])
+    "fw_w5_submit":               0x40C33884,  # uint32_t (stream, count, submit_desc)
+    "fw_w5_trigger":              0x40C33A00,  # uint32_t (stream, a, b, c, d)
+    "fw_w5_stop":                 0x40C33AC8,  # uint32_t (stream)
+    "fw_w5_finish":               0x40C33B38,  # uint32_t (stream)
+    "fw_w5_run":                  0x40C33BB4,  # uint32_t (stream, run_desc)
     "fw_calc_crop_area":          0x41032324,  # void (const void *q_ptr, void *out_28b)
     "fw_tdec_e_rel_fallthrough":  0x40E765E0,  # P1 b_cond_skip fallthrough (bl 0x41026488)
     "fw_tdec_e_rel_skip":         0x40E765E8,  # P1 b_cond_skip skip target (mov x0, sp)
@@ -318,6 +336,12 @@ FW_HOOKS: dict[
     "fe_be_handoff":     (0x40F431B8, FW_FUNCS["fw_fe_be_handoff"]),
     "precap_submit_0":   (0x40F436CC, FW_FUNCS["fw_precap_submit"]),
     "precap_submit_1":   (0x40F43774, FW_FUNCS["fw_precap_submit"]),
+    # Verified IMB layout-switch guard, Wave5 bringup preemption & normal-still FE->BE handoff sites (Slots 14, 46, 48)
+    "w5_bringup_0":         (0x40CFBEC8, FW_FUNCS["fw_w5_bringup"]),
+    "w5_bringup_1":         (0x40D0A49C, FW_FUNCS["fw_w5_bringup"]),
+    "imb_layout_check_0":   (0x4101E380, FW_FUNCS["fw_imb_layout_check"]),
+    "imb_layout_check_1":   (0x40F4D48C, FW_FUNCS["fw_imb_layout_check"]),
+    "still_fe_be_handoff":  (0x40F54300, FW_FUNCS["fw_fe_be_handoff"]),
     # Verified UI Restriction / Quality Menu Hiding / LiveView HUD physical sites (Slots 37..42)
     "flag_pred_eval":    (0x403A8D98, FW_FUNCS["fw_flag_pred_fallthrough"], "b_cond_skip", FW_FUNCS["fw_flag_pred_skip"], 0xF8767B08),
     "qual_menu_hide":    (0x405EEF90, FW_FUNCS["fw_hide_row"]),

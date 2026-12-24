@@ -35,27 +35,27 @@ STOCK_MAIN_BI = ROOT / "local" / "unpacked_z52" / "eg2270_0120i0.bi"
 
 
 class TestLoaderBoundary(unittest.TestCase):
-    """Section 6A: Frozen Loader v3 boundary, ABI v3, 53/128 sparse logical / 98 physical sites, and FAT32 fallback."""
+    """Section 6A: Frozen Loader v3 boundary, ABI v3, 56/128 sparse logical / 103 physical sites, and FAT32 fallback."""
 
-    def test_canonical_v3_53_logical_98_physical_slots_and_semantics(self) -> None:
+    def test_canonical_v3_56_logical_103_physical_slots_and_semantics(self) -> None:
         rel_slots = slots_for_profile("release")
         dbg_slots = slots_for_profile("debug")
         rel_sites = tuple(site for s in rel_slots for site in s.sites)
         dbg_sites = tuple(site for s in dbg_slots for site in s.sites)
         self.assertEqual(LOADER_ABI_VERSION, 3)
         self.assertEqual(LOADER_MAX_SLOTS, 128)
-        self.assertEqual(len(rel_slots), 53)
-        self.assertEqual(len(rel_sites), 98)
-        self.assertEqual(len(dbg_slots), 59)
-        self.assertEqual(len(dbg_sites), 110)
-        self.assertEqual(len(LOADER_HOOK_SLOTS), 59)
-        self.assertEqual(len(LOADER_CALL_SITES), 110)
+        self.assertEqual(len(rel_slots), 56)
+        self.assertEqual(len(rel_sites), 103)
+        self.assertEqual(len(dbg_slots), 62)
+        self.assertEqual(len(dbg_sites), 115)
+        self.assertEqual(len(LOADER_HOOK_SLOTS), 62)
+        self.assertEqual(len(LOADER_CALL_SITES), 115)
 
         ids = [s.id for s in rel_slots]
         self.assertEqual(ids, sorted(ids))
-        self.assertEqual(len(set(ids)), 53)
-        self.assertEqual(compute_slot_valid_mask(rel_slots).bit_count(), 53)
-        self.assertEqual(LOADER_VALID_SLOT_MASK.bit_count(), 59)
+        self.assertEqual(len(set(ids)), 56)
+        self.assertEqual(compute_slot_valid_mask(rel_slots).bit_count(), 56)
+        self.assertEqual(LOADER_VALID_SLOT_MASK.bit_count(), 62)
 
         # Slot 19 must call stock og_plan_type_mov directly (no resident 6K fallback)
         slot19 = LOADER_SLOT_BY_ID[19]
@@ -112,6 +112,9 @@ class TestLoaderBoundary(unittest.TestCase):
             (40, "imenu_qual_evf", "single", "cond_skip", 1),
             (41, "lv_hud_qual", "shared", "call", 3),
             (42, "qual_pref_idx", "shared", "call", 2),
+            (14, "w5_bringup", "shared", "call", 2),
+            (46, "imb_layout_check", "shared", "call", 2),
+            (48, "still_fe_be_handoff", "single", "call", 1),
         ):
             s = LOADER_SLOT_BY_ID[exp_id]
             self.assertEqual(s.name, exp_name)

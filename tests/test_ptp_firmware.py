@@ -33,7 +33,7 @@ STOCK_MAIN_BI = ROOT / "local" / "unpacked_z52" / "eg2270_0120i0.bi"
 
 
 class TestPtpDebugArchitectureAndReleaseZeroDrift(unittest.TestCase):
-    """Verify release zero-drift (loader_id=0x45d3ec03), Pure-RO, 5-dir runtime, and RAM budget."""
+    """Verify release zero-drift (loader_id=0x6d92f738), Pure-RO, 5-dir runtime, and RAM budget."""
 
     def test_feature_metadata_and_runtime_dir_contract(self) -> None:
         self.assertIn("ptp_debug", REGISTRY)
@@ -52,8 +52,8 @@ class TestPtpDebugArchitectureAndReleaseZeroDrift(unittest.TestCase):
 
         rel_slots = slots_for_profile("release")
         dbg_slots = slots_for_profile("debug")
-        self.assertEqual(len(rel_slots), 53)
-        self.assertEqual(len(dbg_slots), 59)
+        self.assertEqual(len(rel_slots), 56)
+        self.assertEqual(len(dbg_slots), 62)
         self.assertEqual([s.id for s in dbg_slots if s.id >= 64], [64, 65, 66, 67, 68, 69])
         for s in rel_slots:
             self.assertNotIn("ptp", s.name)
@@ -66,14 +66,14 @@ class TestPtpDebugArchitectureAndReleaseZeroDrift(unittest.TestCase):
         self.assertIn("fw_vbar_slot_780", vbar_asm)
 
     @unittest.skipUnless(shutil.which("clang") and STOCK_MAIN_BI.is_file(), "clang and stock MAIN required")
-    def test_release_loader_zero_drift_exact_id_0x45d3ec03(self) -> None:
+    def test_release_loader_zero_drift_exact_id(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             out_dir = get_cached_loader_dir("release", Path(td) / "loader_rel")
             doc = json.loads((out_dir / "loader_manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(doc["profile"], "release")
-            self.assertEqual(int(doc["loader_id"], 16), 0x45D3EC03)
-            self.assertEqual(doc["slot_count"], 53)
-            self.assertEqual(doc["physical_site_count"], 98)
+            self.assertEqual(int(doc["loader_id"], 16), 0x6D92F738)
+            self.assertEqual(doc["slot_count"], 56)
+            self.assertEqual(doc["physical_site_count"], 103)
             for s in doc["slots"]:
                 self.assertLess(s["id"], 64)
                 self.assertNotIn("ptp", s["name"])

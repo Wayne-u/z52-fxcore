@@ -229,6 +229,23 @@ extern uint32_t fw_prop_get_u32(uint32_t prop_id);
 extern uint32_t fw_he_strip_free(void *e_obj);
 extern uint32_t fw_imb_pool_free_query(uint32_t pid, uint32_t req_sz);
 extern uint32_t fw_imb_pool_total_query(uint32_t pid, uint32_t req_sz);
+extern uint32_t fw_imb_layout_check(const uint32_t *req_layout);
+extern void    *fw_imb_alloc(uint32_t tag, uint32_t pid, uint32_t bytes);
+extern void     fw_imb_free(void *desc);
+extern uint32_t fw_imb_pid_active(uint32_t pid);
+extern uint32_t fw_w5_bringup(uint32_t client, uint32_t rate, uint64_t arena, uint32_t bytes);
+extern uint64_t fw_w5_exit(uint32_t client);
+extern void     fw_w5_params(void *mode_table, uint32_t flag, uint64_t r_user_pa, void *out_params);
+extern uint32_t fw_w5_configure(void *cfg, void *out);
+extern uint32_t fw_w5_register(uint32_t stream, void *buf_table);
+extern uint32_t fw_w5_open(uint32_t stream, uint64_t cb_va);
+extern uint32_t fw_w5_set_params(uint32_t stream, void *params, uint32_t flag);
+extern uint32_t fw_w5_headers(uint32_t stream, uint64_t *data, uint32_t *bytes, uint32_t *lens);
+extern uint32_t fw_w5_submit(uint32_t stream, uint32_t count, void *submit_desc);
+extern uint32_t fw_w5_trigger(uint32_t stream, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
+extern uint32_t fw_w5_stop(uint32_t stream);
+extern uint32_t fw_w5_finish(uint32_t stream);
+extern uint32_t fw_w5_run(uint32_t stream, void *run_desc);
 extern void     fw_calc_crop_area(const void *q_ptr, void *out_28b);
 extern void     fw_still_reserve(void);
 extern void     fw_file_prep(void);
@@ -276,6 +293,7 @@ extern void        fw_rtos_log_ts(uint64_t *out_us);
 #include "z52_isp_mipu_addrs.h"
 #include "z52_og_addrs.h"
 #include "z52_still_addrs.h"
+#include "z52_wave5_addrs.h"
 #include "z52_hud_addrs.h"
 #include "z52_ptp_addrs.h"
 

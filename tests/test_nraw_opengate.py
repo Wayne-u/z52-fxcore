@@ -151,8 +151,8 @@ class TestNrawOpengateFeature(unittest.TestCase):
         rel_slots = slots_for_profile("release")
         rel_sites = tuple(site for s in rel_slots for site in s.sites)
         self.assertEqual(LOADER_MAX_SLOTS, 128)
-        self.assertEqual(len(rel_slots), 53)
-        self.assertEqual(len(rel_sites), 98)
+        self.assertEqual(len(rel_slots), 56)
+        self.assertEqual(len(rel_sites), 103)
 
         by_site: dict[int, dict[str, tuple[int, str, str]]] = {}
         for s in specs:

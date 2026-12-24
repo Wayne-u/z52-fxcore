@@ -131,12 +131,12 @@ class TestObserverArchitectureAndPureRo(unittest.TestCase):
             self.assertIn(f"#define Z52_MM_WL_EFFECTIVE_CODE_MAX  {b.effective_wl_code_max:#x}u", mm_txt)
 
     @unittest.skipUnless(shutil.which("clang") and STOCK_MAIN_BI.is_file(), "clang and stock MAIN required")
-    def test_release_loader_zero_drift_exact_id_0x45d3ec03(self) -> None:
+    def test_release_loader_zero_drift_exact_id(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             out_dir = get_cached_loader_dir("release", Path(td) / "loader_rel")
             doc = json.loads((out_dir / "loader_manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(doc["profile"], "release")
-            self.assertEqual(int(doc["loader_id"], 16), 0x45D3EC03)
+            self.assertEqual(int(doc["loader_id"], 16), 0x6D92F738)
 
     @unittest.skipUnless(shutil.which("clang"), "clang required")
     def test_observer_aarch64_pure_ro_tramp_stride_and_zero_fp_in_hotpath(self) -> None:

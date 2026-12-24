@@ -132,7 +132,7 @@ class TestLvPipelineBuildArbitration(unittest.TestCase):
         self.assertEqual(plan_a.lv_pipeline, plan_b.lv_pipeline)
 
         by_key = {(r.feature, r.stage, r.resource): r for r in plan_a.lv_pipeline}
-        self.assertEqual(len(by_key), 7)
+        self.assertEqual(len(by_key), 8)
         self.assertIn(("log_lut", "disp_va", "disp_va_m0"), by_key)
         self.assertLess(
             by_key[("false_color", "pre_display_pixel", "lv_yuv_buf")].priority,

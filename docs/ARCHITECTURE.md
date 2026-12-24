@@ -242,7 +242,7 @@ LUT 池 `0x0A165A0000..0x0A165DFFFF`：照片槽 `01–16` 位于 `0x0A165A0000.
 | --- | --- | --- | --- |
 | `0..4` | `Z52_PERSIST4_PHOTO_LUT_*` | `photo_lut` | `0=OFF, 1..16=Slot 01..16` |
 | `5..9` | `Z52_PERSIST4_LOG_LUT_*` | `log_lut` | `0=OFF, 1=Rec.709, 2..16=Slot 02..16` |
-| `10..12` | *（预留）* | — | 空闲 3 bit |
+| `10..12` | `Z52_PERSIST4_LIVE_*` | `live_photo` | `0=OFF, 1=Apple, 2=Android, 3=Both` |
 
 ## 功能之间的联动
 

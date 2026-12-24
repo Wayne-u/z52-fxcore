@@ -212,6 +212,7 @@ class TestBuildPlanDeterminismAndParity(unittest.TestCase):
             "log",
             "shutter_sound",
             "photo_fx",
+            "live_photo",
             "gate",
             "raw_precapture",
         ]
