@@ -141,20 +141,20 @@ Z52/
 
 | 机身路径 | 选项与行为 |
 | --- | --- |
-| 照片拍摄 → `Photo LUT` | 滚动选择 `OFF` 或已导入槽 `01–16`（随 SNOR Word 4 掉电保存） |
-| 照片拍摄 → `Import Photo LUT` | 从 `SD:/IMPORT/PHOTO/` 浏览 `.cube` 并导入至槽 `01–16`，或二段确认删除已导入槽位（不动源文件） |
-| 照片拍摄 → `LUT strength` | `25%`、`50%`、`75%`、`100%`（随 SNOR Word 3 掉电保存） |
-| 照片拍摄 → `Mist filter` | 两行面板：第一行 `Type` 循环 `OFF`/`White`/`Black`，第二行 `Strength` 循环 `1/4`、`1/2`、`1`；预览与 JPEG 共用强度，C15/C30 下不显示预览与徽标 |
-| 照片拍摄 → `Film grain` | 两行面板：第一行 `Style` 循环 `OFF`/`Fuji 400`/`HP5`，第二行 `Strength` 循环 `Low`/`Med`/`High`；动态颗粒预览随新帧换种子，C15/C30 下不显示预览与徽标 |
+| 照片拍摄 → `照片 LUT` | 滚动选择 `关闭` 或已导入槽 `01–16`（随 SNOR Word 4 掉电保存） |
+| 照片拍摄 → `导入照片 LUT` | 从 `SD:/IMPORT/PHOTO/` 浏览 `.cube` 并导入至槽 `01–16`，或二段确认删除已导入槽位（不动源文件） |
+| 照片拍摄 → `LUT 强度` | `25%`、`50%`、`75%`、`100%`（随 SNOR Word 3 掉电保存） |
+| 照片拍摄 → `柔光滤镜` | 两行面板：第一行 `类型` 循环 `关`/`白柔`/`黑柔`，第二行 `强度` 循环 `1/4`、`1/2`、`1`；预览与 JPEG 共用强度，C15/C30 下不显示预览与徽标 |
+| 照片拍摄 → `质感噪点` | 两行面板：第一行 `风格` 循环 `关`/`FUJI400`/`HP5`，第二行 `强度` 循环 `弱`/`中`/`强`；动态颗粒预览随新帧换种子，C15/C30 下不显示预览与徽标 |
 | 照片拍摄 → 图像品质 + 释放模式 `C15`/`C30` + `d3` | 无新增菜单。C15/C30 下图像品质可选 `RAW+NORMAL` / `RAW` / `NORMAL`，d3 设置预拍时长 |
-| 视频拍摄 → `Log settings` | `N-Log`、`S-Log3`、`Log3G10` |
-| 视频拍摄 → `Video Log LUT` | 滚动选择 `OFF`、内置 `01: Rec.709`（硬件 DISP）或已导入槽 `02–16`（SNOR Word 4，17³ 3D LUT），仅 Log 色调生效（SDR/H.264/HLG 自动跳过）；开启伪色时暂停 |
-| 视频拍摄 → `Import Video LUT` | 从 `SD:/IMPORT/VIDEO/` 浏览 `.cube` 并导入至槽 `02–16`，或二段确认删除已导入槽位 |
-| 视频拍摄 → `False color` | `OFF`、`ARRI IRE`、`SmallHD IRE` |
+| 视频拍摄 → `Log 设置` | `N-Log`、`S-Log3`、`Log3G10` |
+| 视频拍摄 → `视频 Log LUT` | 滚动选择 `关闭`、内置 `01: Rec.709`（硬件 DISP）或已导入槽 `02–16`（SNOR Word 4，17³ 3D LUT），仅 Log 色调生效（SDR/H.264/HLG 自动跳过）；开启伪色时暂停 |
+| 视频拍摄 → `导入视频 LUT` | 从 `SD:/IMPORT/VIDEO/` 浏览 `.cube` 并导入至槽 `02–16`，或二段确认删除已导入槽位 |
+| 视频拍摄 → `曝光色彩` | `关闭`、`ARRI IRE`、`SmallHD IRE` |
 | 视频文件类型 → `N-RAW` → 画面尺寸/帧频 | FX `6K`/`4K` 的 `3:2` 与 `16:9`（`30p`/`25p`/`24p`） |
-| 视频拍摄 → `Video quality (N-RAW)` | `Normal`、`Basic`、`Low`、`Fine`，估算见[N-RAW 写入量](docs/reference/SENSOR_VIDEO.md#n-raw-四档写入量估算) |
-| 设定 → 照相机声音 → `Shutter sound` | 滚动选择 `OFF`、内置 `01–03`（`Leica M`/`Mech DSLR`/`Film Click`）或已导入槽 `04–16`（SNOR Word 3）；静音模式自动灰显 |
-| 设定 → 照相机声音 → `Import shutter WAV` | 从 `SD:/IMPORT/SOUND/` 浏览 `.wav` 并导入至槽 `04–16`，或二段确认删除已导入槽位 |
+| 视频拍摄 → `视频品质 (N-RAW)` | `正常`、`基本`、`低`、`精细`，估算见[N-RAW 写入量](docs/reference/SENSOR_VIDEO.md#n-raw-四档写入量估算) |
+| 设定 → 照相机声音 → `自定义快门音` | 滚动选择 `关闭`、内置 `01–03`（`Leica M`/`机械单反`/`Film Click`）或已导入槽 `04–16`（SNOR Word 3）；静音模式自动灰显 |
+| 设定 → 照相机声音 → `导入快门音` | 从 `SD:/IMPORT/SOUND/` 浏览 `.wav` 并导入至槽 `04–16`，或二段确认删除已导入槽位 |
 | 设定 → 固件版本 | 底部第 4 行显示 `WL`（`Loader v3 + Patch OK (<T>T/<H>H)`、`debug` 档标注 `[DBG]` 等状态）或 `CF`（静态构建） |
 
 ---
@@ -164,8 +164,8 @@ Z52/
 照片 LUT、视频监看 LUT 与自定义快门音均支持**机内直接从 SD 卡导入**，无需电脑端预转换：
 
 1. 将标准 `.cube`（`17³`/`33³`/`65³`）或 `.wav`（8/16/24-bit，单声道/立体声）直接拷贝到 SD 卡对应目录：`IMPORT/PHOTO/`、`IMPORT/VIDEO/`、`IMPORT/SOUND/`。
-2. 在机身菜单进入 `Import Photo LUT`、`Import Video LUT` 或 `Import shutter WAV`。上下滚动，右键或 OK 进入，左键逐级返回并恢复上一层光标。文件列表最多显示 64 个匹配文件，优先显示文件名。
-3. `+ New` 使用首个可写空槽。覆盖时直接选已有槽，核对 `Confirm replace Sxx?` 后再按 OK。左键取消确认。保存至 `Z52/LIB/`，无需先删除。
+2. 在机身菜单进入 `导入照片 LUT`、`导入视频 LUT` 或 `导入快门音`。上下滚动，右键或 OK 进入，左键逐级返回并恢复上一层光标。文件列表最多显示 64 个匹配文件，优先显示文件名。
+3. `+ 新建` 使用首个可写空槽。覆盖时直接选已有槽，核对 `确认覆盖 Sxx?` 后再按 OK。左键取消确认。保存至 `Z52/LIB/`，无需先删除。
 4. 照片 LUT 自动注入原生 Neutral（`0x03C2`）Stage-0 完整配方并隔离机身优化校准与云创滤镜。删除槽位采用二段确认，仅删除 `Z52/LIB/` 下的库文件，**不触碰 `IMPORT/` 源文件**。
 
 旧 NEF 可通过 [nx-jpeg](tools/nx-jpeg/README.md) 批量导出原尺寸 16 位 TIFF；`tools/prepare_wav.py --gen-builtin` 仅用于重新生成内置 3 组快门音源码表。

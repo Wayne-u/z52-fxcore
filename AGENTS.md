@@ -12,7 +12,7 @@
 - **FXCore 唯一维护、内部零旧债与档案隔离**：
   - **外部边界**：只维护当前 FXCore 架构与冻结常驻 ABI v3，不维护旧外部 ABI、旧清单或历史配置迁移；未知卡上格式不得误读或自动清空，保留原厂设置与卡上源文件。`--profile release|debug`（CLI 默认 `release`；当前开发阶段生成固件未指定时默认使用 `--profile debug`）共享核心框架，但独立 `loader_id`；`release` 拒绝 `debug_only` 功能及 `debug` 清单，且须严守 **`release` 常驻逐字节零漂移**。
   - **内部断代瘦身（零向后兼容）**：在不触碰已冻结常驻（ABI v3）与原厂安全边界的前提下，仓库内部演进**无需兼容旧内部架构、过渡接口、历史 TOML 过渡字段或旧 RAM 拼装结构**；调整内部接口、内存模型或目录时直接穿透修改全部调用点并物理删除死代码，严禁保留 Compat Shim / Wrapper、通配 re-export、一行转发包装、双轨解析或注释废弃代码。
-- **常驻冻结与回退**：`release`（`loader_id = 0x45d3ec03`）与 `debug`（`loader_id = 0x71c6fe73`）常驻（ABI v3）均已冻结，常规迭代只更新 `WL.PATCH`、免重刷 `.bi`。修改常驻或超出已批准范围新增常驻挂点前，须先列出缺口、原厂调用证据、资源成本、失败路径与重刷影响并获确认。ABI 或 `loader_id` 变化时须明示需重刷匹配的 `eg2270_loader.bi` 并同步替换 `WL.PATCH`（`WL.SKIP` 不能撤销常驻刷写；静态单包无 `WL.SKIP`，回退须重刷）。
+- **常驻冻结与回退**：`release` 与 `debug` 常驻（ABI v3）均已冻结（当前 `loader_id` 见同版 `manifest.json` 或 [CHANGELOG](docs/CHANGELOG.md)），常规迭代只更新 `WL.PATCH`、免重刷 `.bi`。修改常驻或超出已批准范围新增常驻挂点前，须先列出缺口、原厂调用证据、资源成本、失败路径与重刷影响并获确认。ABI 或 `loader_id` 变化时须明示需重刷匹配的 `eg2270_loader.bi` 并同步替换 `WL.PATCH`（`WL.SKIP` 不能撤销常驻刷写；静态单包无 `WL.SKIP`，回退须重刷）。
 
 ## 代码归属、目录边界与架构红线
 
