@@ -148,4 +148,10 @@
 | --- | --- | :---: | :---: | :---: | :---: | :---: |
 | Phase 1（后端/内存/运行态/RTOS） | 已完成 | `selftest` 205/205 通过（含 `z52_mem_copy64` 严格别名） | `qemu_ptp_e2e` + `qemu_observer_e2e` 全绿 | `release` / `debug` 双档逐字节零漂移 | 第 4 节已同步，`check_docs` 0 问题 | Commit 1 |
 | Phase 2（构建助手/IMB/OSD/CRC32） | 已完成 | `selftest` 207/207 通过（含 `z52_crc32` + `make_hook`） | `qemu_ptp_e2e` + `qemu_observer_e2e` 全绿 | `release` / `debug` 双档逐字节零漂移 | 第 4 节已同步，`check_docs` 0 问题 | Commit 2 |
-| Phase 3（对抗评审/文档同步/快验单） | 待开始 | — | — | — | — | Commit 3 |
+| Phase 3（对抗评审/文档同步/快验单） | 已完成 | `selftest` 207/207 通过（评审 0 BLOCKER + 3 处加固） | `qemu_ptp_e2e` + `qemu_observer_e2e` 全绿 | `release` / `debug` 双档逐字节零漂移 | `AGENTS.md` + `docs/` 全同步，`check_docs` 0 问题 | Commit 3 |
+
+### 独立对抗评审收口结论（Phase 3.1 实证）
+- **体量与反膨胀**：相对 Phase 1 前基线（`3ac12fa`），生产代码净增 `+111` 行（`+0.15%`，其中 Python 净减 `-436` 行、C 已有文件净减 `-468` 行，新增 8 个公共原语文件共 `1,036` 行、物理删除 `z52_lut_io.c`），最大单文件仍为 `shutter_pcm.h`（1,480 行），零 Compat Shim / 空壳转发。
+- **全仓零残留**：`FW_OG_SHOOT_MODE_VA`、`FW_STILL_MOVIE_REC_STATE_VA`、`Z52_SILENT_MODE_VA`、`z52_lut_io.c`/`z52_lut_crc32`、`tests/` `dmb ish` 正则 hack、非驻留裸 `dmb ish*`、非驻留重复 CRC32、C 源码硬编码 `"z52_c120"`、Python `Z52_C120_PROFILE` 默认参数、非驻留裸 `Z52_LUT_SCRATCH_LOCK_VA` 与 `feature.py` 手拆 `require_hook` 全仓零残留。
+- **安全、零漂移与加固**：冻结常驻文件零触碰，`release`/`debug` 常驻双档 `pre_backfill_sha256` 与 `loader_id` 逐字节零漂移；双档 `WL.PATCH` 严格 Pure-RO（`data=0 B, bss=0 B`）；`z52_rtos.h` 零内核对象且无真硬件 ISR 调阻塞/唤醒原语，既有任务睡眠与抢占节奏未改；按评审建议追加 3 处边界加固（`z52_rtos_sem_post`/`event_set_bits` `SEQ_CST`、`z52_imb_borrow` 拒零 PA、`z52_osd_badge_sync` 无符号槽位判断）。
+- **分层与 E6 可移植性**：6 个跨平台公开头签名零硬编码 `uint64_t` 地址参数，零跨层直接导入 `firmware.<target>`，严格遵守第 0 节“明确不做清单”与 3 项长期单测克制原则。

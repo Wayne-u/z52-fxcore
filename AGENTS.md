@@ -18,7 +18,7 @@
 
 | 位置 | 职责 |
 | --- | --- |
-| `firmware/<target>/` | 目标单一事实源（`layout.toml`、`symbols.py`、`loader_slots.py`、`*_catalog.py`、`*_addrs.h`）：符号、原值、纯硬件 MMIO/位域、页布局、槽表与 RAM/资源预算 |
+| `firmware/<target>/` | 目标单一事实源（`layout.toml`、`symbols.py`、`loader_slots.py`、`*_catalog.py`、`*_addrs.h`、`fw_platform_backend.h`）：符号、原值、纯硬件 MMIO/位域、跨平台底层后端、页布局、槽表与 RAM/资源预算 |
 | `z52patch/`、`tools/` | `target.py`（唯一目标加载入口）、`plan.py`、`linker.py`、`slots.py`、`manifest.py`、`wl_patch.py`、`menu_gen.py`、镜像、`.fxpatch`；`tools/qemu_harness.py`（QMP/GDB/QSD2 唯一底座）、`tools/z52_ctl.py` 与 `tools/ptp/`（按协议/传输/WPD/SD/RTOS/分析/Shell/GDB 分离） |
 | `runtime/{core,services,drivers,ui,codecs}/` | 常驻核心、文件/设置/卡配/字符串服务、硬件驱动与平台适配/仲裁、ViewStack/声明式控件、按需编解码 |
 | `features/<domain>/<name>/` | 业务功能声明、算法、页面、设置与恢复（调试与观测统一隔离在 `features/debug/`） |
@@ -34,13 +34,14 @@
 
 ## ROM、内存与硬件
 
-- **ROM 核实与挂点**：反汇编使用带可执行节的 ELF64 `ET_EXEC`（不向 `llvm-objdump-21` 传 `-b binary` / `--adjust-vma`），核实调用点、原指令、寄存器/栈存活与并发上下文。单入口 128 槽按调用类型选用 `bl`/`b_call`/`b_tail_regs`/`b_cond_skip`，before-only 禁挂 after；修改出参须配对捕获并释放，激活前完成全部可失败检查，失败彻底回滚原厂表。
+- **ROM 核实与挂点**：反汇编使用带可执行节的 ELF64 `ET_EXEC`（不向 `llvm-objdump-21` 传 `-b binary` / `--adjust-vma`），核实调用点、原指令、寄存器/栈存活与并发上下文。单入口 128 槽按调用类型选用 `bl`/`b_call`/`b_tail_regs`/`b_cond_skip`，挂点声明统一经 `TargetProfile.make_hook()`，before-only 禁挂 after；修改出参须配对捕获并释放，激活前完成全部可失败检查，失败彻底回滚原厂表。
+- **非驻留公共原语收敛**：非驻留公共能力统一经 `z52_rtos.h`（严格限定任务上下文，禁在真硬件 ISR 调 `wup_tsk` 或阻塞原语）、`z52_mem.h`、`z52_cam_state.h`、`z52_imb.h`、`z52_osd_badge.h`、`z52_crc32.h` 访问，禁再手填 `T_CTSK`、写裸 `dmb ish*`、直读状态裸地址或复制 CRC32。
 - **Pure-RO 与 RAM 分区**：`runtime/` 与 `features/` 严禁可写 `.data`/`.bss`/`.data.rel.ro`、堆分配及 libc/libm，最终补丁必须 `data=0 B, bss=0 B`。全部可变状态（含自建 RTOS 任务栈）须经 `BuildPlan` + `RamAllocator` 确定性分配并以 `_Static_assert` 校验大小与对齐；**严禁编写 RAM 回退偏移宏（缺 `z52_ram_slots.h` 必须 `#error`）**，不得侵占驱动/Loader/UI 保留区或保留未引用的历史 RAM 字段。
 - **LiveView 与视频/静照边界**：经 `Feature.lv_requests()` 与驱动发布/借用/去重 API 仲裁（同阶段同缓冲至多一写者，只读不越期持有指针），DMA 经可缓存别名并做好 cache invalidate/clean。槽 53 激活时槽 17 禁重复处理像素；不新增 CPU 视频 LUT 路径，不绕过驱动直写 LUT 指针；涉及原厂几何/缩放改写优先采用投影式只读包装，首错锁存即回退原厂。N-RAW FX OpenGate 禁止把 6K 行改指 4K，代理限制见[视频专题](docs/reference/SENSOR_VIDEO.md#mp4-代理的限制与验证方法)。
 
 ## 设置与界面
 
-- **设置与卡上配置**：功能通过 `Feature.settings()` 声明键与存储，SNOR 宿主项保留原厂低位、掩码更新与校验，全量禁位重叠。卡上配置绑定补丁来源卷与本次挂载代次，双副本交替校验并回读确认；录制中、拔卡或换卡立即停止并作废脏态，绝不跨卡写入。
+- **设置与卡上配置**：功能通过 `Feature.settings()` 声明键与存储，SNOR 宿主项保留原厂低位、掩码更新与校验，全量禁位重叠（SNOR 余量紧张时，非高频开关优先使用 `storage="card"`）。卡上配置绑定补丁来源卷与本次挂载代次，双副本交替校验并回读确认；录制中、拔卡或换卡立即停止并作废脏态，绝不跨卡写入。
 - **声明式菜单与双语**：扩展菜单统一走 `PageSpec` + 声明式控件 + ViewStack（细则见[UI 开发指南](docs/UI_DEV_GUIDE.md)），原生适配器独占视口、事件与重绘。简中/英文随语言切换、其余回退英文，仅在 UI 任务更新字库缓存；输入只向栈顶分发并校验代次，暖唤醒或换卡作废过期事件。
 
 ## 调试、PTP 与观测红线（仅 `--profile debug`）

@@ -13,8 +13,8 @@
 第二层  z52patch/ TargetProfile、BuildPlan、   runtime/ 提供菜单、存储和硬件驱动
         生成器、跳板、镜像与配对校验
                    ↓                                     ↓
-第一层  firmware/z52_c120/                     同一目标固件的 C 接口与地址
-        profile.py、symbols.py、loader_slots.py、menu_catalog.py、png_catalog.py、settings_catalog.py   fw_api.h、z52_*_addrs.h
+第一层  firmware/z52_c120/                     同一目标固件的 C 接口、地址与平台后端
+        profile.py、symbols.py、loader_slots.py、menu_catalog.py、png_catalog.py、settings_catalog.py   fw_api.h、fw_platform_backend.h、z52_*_addrs.h
 ```
 
 箭头表示代码依赖。第三层可以引用第一层符号和第二层接口。两个功能共享显示管线时，把仲裁放进公共驱动，让功能分别提交自己的状态。比如 `log` 更新基线、`log_lut` 提交监看覆盖，两者都调用 `z52_disp_va`，无需互相包含源文件。
@@ -48,7 +48,7 @@
 
 ### 目标描述与统一 BuildPlan
 
-- **单源 `TargetProfile`**：第一层 [profile.py](../firmware/z52_c120/profile.py) 汇总 Z5 II C1.20 的固件身份、符号、槽表、菜单/PNG 目录、能力集与资源预算；第二层 [target.py](../z52patch/target.py) 将其封装为只读 `TargetProfile`（经 `load_target()` 加载），并提供非可刷模拟目标构造器 `make_mock_target_profile()`（`flashable = False`，`assert_flashable()` 禁止输出任何可刷包或常驻镜像）。PNG 覆盖、原生菜单、资源分配器及全部 9 个声明挂点的功能（`gate`/`observer`/`ptp_debug`/`photo_fx`/`photo_lut`/`live_photo`/`raw_precapture`/`log_lut`/`nraw_opengate`）均通过 `TargetProfile` 查询绑定，缺必需绑定在规划期直接报错并指明功能名与目标名；C1.20 专用路径经 `supported_targets=("z52_c120",)` 与 `c120_*` 能力门控隔离。
+- **单源 `TargetProfile`**：第一层 [profile.py](../firmware/z52_c120/profile.py) 汇总 Z5 II C1.20 的固件身份、符号、槽表、菜单/PNG 目录、能力集与资源预算；第二层 [target.py](../z52patch/target.py) 将其封装为只读 `TargetProfile`（经 `load_target()` 加载），并提供 `TargetProfile.make_hook()`（按 `FW_HOOKS` 统一构造 `bl`/`b_call`/`b_tail_regs`/`b_cond_skip` 挂点）与非可刷模拟目标构造器 `make_mock_target_profile()`（`flashable = False`，`assert_flashable()` 禁止输出任何可刷包或常驻镜像）。PNG 覆盖、原生菜单、资源分配器及全部 9 个声明挂点的功能（`gate`/`observer`/`ptp_debug`/`photo_fx`/`photo_lut`/`live_photo`/`raw_precapture`/`log_lut`/`nraw_opengate`）均通过 `TargetProfile` 查询绑定，缺必需绑定在规划期直接报错并指明功能名与目标名；C1.20 专用路径经 `supported_targets=("z52_c120",)` 与 `c120_*` 能力门控隔离，目标标识由 `emit_target_headers()` 生成 `Z52_TARGET_ID` 宏注入 C 源码。
 - **一次规划、只读消费**：[plan.py](../z52patch/plan.py) 的 `plan_build()` 是静态与动态构建的唯一规划入口。它在生成任何代码或目录前完成：输入归一化与去重（乱序/重复输入得到完全一致的产物）、`--profile release|debug` 与 `debug_only` 门禁、`supported_targets` 与必需/可选能力核验（含 `debug` 补丁在 `release` Loader 上的必需拒绝与可选降级说明），以及 RAM 槽位、文本槽（含 `Feature.text_slot_requests()`）、菜单项、PNG 覆盖、LiveView 管线资源仲裁（[lv_gen.py](../z52patch/lv_gen.py)）、周期任务、初始化与挂点链的一次性分配。后续生成器只读消费冻结后的 `BuildPlan`，不得二次分配或重排，并把完整资源归属与降级说明写入 manifest 的 `build_plan` 字段。
 
 ### 静态构建
@@ -72,7 +72,7 @@
 
 | 文件 | 看什么 |
 | --- | --- |
-| `z52_memory_map_gen.h` | `emit_target_headers()` 由 `layout.toml` 生成的目标内存分区与边界宏 |
+| `z52_memory_map_gen.h` | `emit_target_headers()` 由 `layout.toml` 生成的目标标识（`Z52_TARGET_ID`）、内存分区与边界宏 |
 | `z52_fw_addrs_gen.h` | `emit_target_headers()` 由 `symbols.py::FW_DATA` 生成的原厂数据地址宏 |
 | `z52_ram_slots.h` | 每个功能的实际 VA 和大小。与同版 manifest 的 `ram_slots` 对照 |
 | `z52_dispatch.c` | 静态构建的周期调用顺序，或常驻 Loader 的周期桥接 |
@@ -161,11 +161,11 @@ flowchart LR
 
 `runtime/` 按职责拆分为五个无反向依赖的子目录，所有代码保持 `data = 0 B, bss = 0 B` 且零 libc/libm：
 
-- `runtime/core/`：开机门控、暖唤醒清零、FXCore 常驻 Loader（ABI v3）、版本页 `0x2ED`、RAM 分区与 WB/Cache 维护原语（`z52_gate`、`z52_loader`、`z52_fwver`、`z52_ram.h`、`z52_mem.h`）。
-- `runtime/services/`：持久化、文件系统、类型化设置、卡上双副本配置、LUT I/O 与 UTF-8 字符串工具（`z52_persist`、`z52_fs`、`z52_fs_replace`、`z52_settings`、`z52_card_cfg`、`z52_lut_io`、`z52_str`）。
-- `runtime/drivers/`：取景仲裁与视频 3D LUT、DISP VA、MIPU_LV/Still、静照预拍、Wave5 硬件 HEVC、WM8962 拍照录音、HUD、OSD 与槽 43 PNG 服务（`z52_lv_pipe`、`z52_lv_lut3d`、`z52_disp_va`、`z52_isp_mipu`、`z52_isp_mipu_still`、`z52_still`、`z52_wave5`、`z52_audio_rec`、`z52_hud`、`z52_osd`、`z52_png_service`）。
+- `runtime/core/`：开机门控、暖唤醒清零、FXCore 常驻 Loader（ABI v3）、版本页 `0x2ED`、RAM 分区，以及依托 `firmware/<target>/fw_platform_backend.h` 实现的跨 E6/E7 内存/Cache/屏障/计时原语与轻量 RTOS 任务/同步封装（`z52_gate`、`z52_loader`、`z52_fwver`、`z52_ram.h`、`z52_mem.h`、`z52_rtos.h`；严格限定任务上下文，禁在真硬件 ISR 调阻塞/唤醒原语）。
+- `runtime/services/`：持久化、文件系统、机身运行态、类型化设置、卡上双副本配置、统一流式 IEEE CRC32（64 B 4-bit 查表）、LUT 暂存区锁与 UTF-8 字符串工具（`z52_persist`、`z52_fs`、`z52_fs_replace`、`z52_cam_state.h`、`z52_settings`、`z52_card_cfg`、`z52_crc32`、`z52_lut_io.h`、`z52_str`）。
+- `runtime/drivers/`：取景仲裁与视频 3D LUT、DISP VA、MIPU_LV/Still、静照预拍、IMB 缓冲借用/释放（显式分离 `.pa`/`.va`）、Wave5 硬件 HEVC、WM8962 拍照录音、HUD、常驻 OSD 与按需左栏固定槽位 OSD 徽标引擎、槽 43 PNG 服务（`z52_lv_pipe`、`z52_lv_lut3d`、`z52_disp_va`、`z52_isp_mipu`、`z52_isp_mipu_still`、`z52_still`、`z52_imb.h`、`z52_wave5`、`z52_audio_rec`、`z52_hud`、`z52_osd`、`z52_osd_badge`、`z52_png_service`）。
 - `runtime/ui/`：原生菜单适配、列表/字体、加强版 8 层 ViewStack、双语字典与声明式控件（`z52_menu_kit`、`z52_ui_kit`、`z52_view_stack`、`z52_widgets`、`z52_i18n.h`）。
-- `runtime/codecs/`：按需链接的 `.cube` 拟合（照片/视频）、`.wav` 重采样转码、AAC-LC 编码与 Live Photo 双格式混流（`z52_cube_fit*`、`z52_wav_io`、`z52_aac_enc`、`z52_live_mux*`），仅依赖 `services/z52_str.h` 与 `z52_lut_io.h`，严禁依赖 `runtime/ui/`。
+- `runtime/codecs/`：按需链接的 `.cube` 拟合（照片/视频）、`.wav` 重采样转码、AAC-LC 编码与 Live Photo 双格式混流（`z52_cube_fit*`、`z52_wav_io`、`z52_aac_enc`、`z52_live_mux*`），仅依赖 `z52_mem.h` 与底层服务（`z52_str.h`、`z52_crc32.h`、`z52_lut_io.h`），严禁依赖 `runtime/ui/`。
 
 ## 状态 RAM
 

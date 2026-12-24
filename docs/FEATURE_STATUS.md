@@ -64,7 +64,7 @@
 | Loader 逻辑槽 | 128 槽 | `release`: 62 槽（109+9 点）；`debug`: 68 槽（121+9 点） | 60–66 槽 | `sd_mount_state` 6 点为 0 槽被动服务 |
 | Loader 代码洞（`0x408D4000..0x408FFFFF`） | 180,224 B | `release`: 33,124 B；`debug`: 33,732 B | 146,492–147,100 B | 门控、FS、持久化、版本页、跳板（新增槽 10/15/18/21/22/23，须一次性重刷 `.bi`） |
 | Loader 状态页（`+0xF000`） | 4,096 B | 2,480 B | 1,616 B | `st`/`ticks`/`hooks[128][2]`/`api`/`mount_gen` |
-| 主功能区 State RAM（`+0x0100..+0xCFFF`） | 52,992 B | 46,400 B | 6,592 B | 禁入驱动专属区 `+0xD000..+0xEFFF`（8 KiB） |
+| 主功能区 State RAM（`+0x0100..+0xCFFF`） | 52,992 B | 46,464 B | 6,528 B | 禁入驱动专属区 `+0xD000..+0xEFFF`（8 KiB） |
 | 扩展功能区 RAM（`0x0A16580000..0x0A1659BFFF`） | 114,688 B | 112,640 B | 2,048 B | `shutter_sound` 96 KiB + `live_photo` 14 KiB；顶 16 KiB（`0x0A1659C000`）为 UI 共享区与 ViewStack |
 | 补丁扩容 RAM（`0x0A164C0000..0x0A1657FFFF`） | 768 KiB | `release`: 0 B；`debug`: `ptp_debug` 37 KiB + `observer` 64 KiB + SD 512 KiB | 功能区 155–256 KiB | 有效代码上限 `1.75 MiB`，零常驻 Loader 修改 |
 | 共享 LUT 池（`0x0A165A0000..0x0A165DFFFF`） | 256 KiB | 192 KiB | 64 KiB | 照片 16 槽 + 拟合区 + 视频当前槽/暂存 + 临时区 |
@@ -79,7 +79,7 @@
 | `ui_zh` | 0 | — | — | — |
 | `shutter_sound` | 98,304 | — | W3 8–12 | 设定 `0x2D5 → 0x2D7` |
 | `photo_lut` | 1,024 | 3、4、7、9、12、13、43、49–52 | W4 0–4；W3 6–7 | 照片 `0x01A → 0x0BC` |
-| `photo_fx` | 192 | 0、1、17、53 | W3 0–5 | 照片 `0x01A → 0x0BC` |
+| `photo_fx` | 256 | 0、1、17、53 | W3 0–5 | 照片 `0x01A → 0x0BC` |
 | `live_photo` | 14,336 | 10、14、15、34、43（经 `png_service`）、46、48、53 | W4 10–12；W2 0–1 | 照片 `0x01A` 子面板 |
 | `nraw_opengate` | 32,592 | 24 槽（含共享槽 37） | W1 6–7/10–11；W2 8–12 | 原生 `0x111`、`0x113` |
 | `raw_precapture` | 5,888 | 30–42（含共享槽 37） | — | 原生 `0x01A`、`0x02D` |
