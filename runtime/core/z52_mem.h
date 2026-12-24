@@ -155,4 +155,51 @@ static inline void z52_mem_dcache_inv(const void *addr, uint64_t len) {
     z52_mem_dsb_sy();
 }
 
+/* ---- Pure-GPR Freestanding Time & Memory Primitives (zero libc / zero NEON) ---- */
+
+/* Monotonic microsecond timestamp from AArch64 CNTPCT_EL0 / CNTFRQ_EL0. */
+static inline uint64_t z52_mem_now_us(void) {
+#if defined(__aarch64__) && !defined(__linux__) && !defined(__APPLE__)
+    uint64_t n = 0ULL, f = 0ULL;
+    __asm__ volatile("isb\n\tmrs %0, cntpct_el0\n\tmrs %1, cntfrq_el0"
+                     : "=r"(n), "=r"(f) :: "memory");
+    return f ? (n / f) * 1000000ULL + ((n % f) * 1000000ULL) / f : 0ULL;
+#else
+    return 0ULL;
+#endif
+}
+
+/* Freestanding byte zero (safe for any alignment, zero libc). */
+static inline void z52_mem_zero(void *dst, uint32_t n) {
+    uint8_t *d = (uint8_t *)dst;
+    while (n--) {
+        *d++ = 0u;
+    }
+}
+
+/* Freestanding copy with 64-bit 4x-unrolled fast path for 8-byte-aligned buffers. */
+static inline void z52_mem_copy64(void *dst, const void *src, uint32_t n) {
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    if ((((uintptr_t)d | (uintptr_t)s) & 7u) == 0u) {
+        uint64_t *d64 = (uint64_t *)(void *)d;
+        const uint64_t *s64 = (const uint64_t *)(const void *)s;
+        uint32_t n64 = n >> 3;
+        uint32_t i = 0u;
+        for (; i + 4u <= n64; i += 4u) {
+            uint64_t a = s64[i], b = s64[i + 1u], c = s64[i + 2u], e = s64[i + 3u];
+            d64[i] = a; d64[i + 1u] = b; d64[i + 2u] = c; d64[i + 3u] = e;
+        }
+        for (; i < n64; i++) {
+            d64[i] = s64[i];
+        }
+        d += (n64 << 3);
+        s += (n64 << 3);
+        n &= 7u;
+    }
+    while (n--) {
+        *d++ = *s++;
+    }
+}
+
 #endif /* Z52_MEM_H */

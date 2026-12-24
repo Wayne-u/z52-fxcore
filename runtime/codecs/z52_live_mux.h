@@ -5,14 +5,17 @@
 #include <stdint.h>
 
 /*
- * Layer 2 (runtime/codecs/): Pure-RO dual-format HEVC Live Photo muxer.
+ * Layer 2 (runtime/codecs/): Pure-RO dual-format HEVC + Audio Live Photo muxer.
  *
- * Consumes one HEVC (H.265) Annex-B AU ring snapshot + stock JPEG path and emits:
- *   1. Apple Live Photo:   .MOV (hvc1 + hvcC + Apple UUID + mebx still-image-time)
+ * Consumes one HEVC (H.265) Annex-B AU ring snapshot + optional 48 kHz stereo
+ * s16le PCM clip + stock JPEG path and emits:
+ *   1. Apple Live Photo:   .MOV (hvc1 + hvcC + Apple UUID + mebx still-image-time
+ *                          + optional 48 kHz 24-bit LE lpcm track)
  *                          + JPEG copy with in-place EXIF MakerNote Apple 0x0011 UUID
  *                          (zero re-encode, identical length, preserves MPO previews).
  *   2. Android Motion Photo: single-file JPEG (zero re-encode primary scan + Google XMP
- *                          + appended HEVC MP4 + Samsung SEFT trailer + OPPO oplus_8388608).
+ *                          + appended HEVC MP4 + optional 48 kHz stereo mp4a AAC-LC track
+ *                          + Samsung SEFT trailer + OPPO oplus_8388608).
  *
  * Zero writable .data/.bss, zero libc, zero runtime/ui dependency.
  */
@@ -21,6 +24,7 @@
 #define Z52_LIVE_MUX_MAX_NALS    512u
 #define Z52_LIVE_MUX_IO_BUF_MIN  (64u * 1024u)
 #define Z52_LIVE_MUX_WORK_MIN    (32u * 1024u)
+#define Z52_LIVE_MUX_AAC_WORK_MIN (224u * 1024u) /* work_bytes needed to enable Android AAC-LC */
 
 typedef struct z52_live_au {
     const uint8_t *data;
@@ -28,6 +32,12 @@ typedef struct z52_live_au {
     uint64_t       pts_us;
     uint32_t       is_idr;
 } z52_live_au_t;
+
+typedef struct z52_live_pcm {
+    const int16_t *samples;  /* Interleaved 48 kHz stereo s16le (2 int16_t per frame) */
+    uint32_t       frames;   /* Total stereo frames (0 = video-only fallback) */
+    uint64_t       first_us; /* Timestamp of first audio sample (same CNTPCT epoch as video) */
+} z52_live_pcm_t;
 
 typedef struct z52_live_io_ops {
     void *ctx;
@@ -45,8 +55,8 @@ typedef struct z52_live_io_ops {
 /* Format a deterministic 36-char uppercase UUID string from two 64-bit seeds. */
 void z52_live_format_uuid(char out_37[37], uint64_t seed_hi, uint64_t seed_lo);
 
-/* Write an Apple Live Photo .MOV file from Annex-B H.264 AUs.
- * work_buf >= Z52_LIVE_MUX_WORK_MIN, io_buf >= Z52_LIVE_MUX_IO_BUF_MIN. */
+/* Write an Apple Live Photo .MOV file from Annex-B HEVC AUs + optional 48 kHz stereo PCM.
+ * pcm may be NULL (or pcm->frames == 0) for video-only fallback. */
 int z52_live_mux_apple_mov(const z52_live_io_ops_t *io,
                            const char *mov_path,
                            const z52_live_au_t *aus,
@@ -56,6 +66,7 @@ int z52_live_mux_apple_mov(const z52_live_io_ops_t *io,
                            uint32_t orientation,
                            uint64_t press_pts_us,
                            const char *uuid_36,
+                           const z52_live_pcm_t *pcm,
                            uint8_t *work_buf,
                            uint32_t work_bytes,
                            uint8_t *io_buf,
@@ -73,7 +84,8 @@ int z52_live_mux_apple_jpeg_copy(const z52_live_io_ops_t *io,
                                  uint32_t *out_orientation);
 
 /* Write an Android Motion Photo single-file JPEG (LVP_####.JPG) combining
- * src_jpg primary scan + Google XMP + MP4 + Samsung SEFT + OPPO UserComment. */
+ * src_jpg primary scan + Google XMP + MP4 (+ optional AAC-LC track when pcm != NULL
+ * and work_bytes >= Z52_LIVE_MUX_AAC_WORK_MIN) + Samsung SEFT + OPPO UserComment. */
 int z52_live_mux_android_jpeg(const z52_live_io_ops_t *io,
                               const char *src_jpg,
                               const char *dst_jpg,
@@ -82,6 +94,7 @@ int z52_live_mux_android_jpeg(const z52_live_io_ops_t *io,
                               uint32_t width,
                               uint32_t height,
                               uint64_t press_pts_us,
+                              const z52_live_pcm_t *pcm,
                               uint8_t *work_buf,
                               uint32_t work_bytes,
                               uint8_t *io_buf,

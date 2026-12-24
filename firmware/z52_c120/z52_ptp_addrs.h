@@ -51,22 +51,8 @@ typedef struct fw_ptp_desc {
 _Static_assert(sizeof(fw_ptp_desc_t) == 64u, "fw_ptp_desc_t must be 64 bytes");
 
 /* ---- Stock RTOS (SOLID-OS / TOPPERS-FMP) task creation & TCB table ---- */
-/* FW_RTOS_MAX_TSKID_VA & FW_RTOS_TCB_PTR_TABLE_VA come from z52_fw_addrs_gen.h */
-
-typedef struct fw_rtos_task_attr {
-    uint32_t attr;        /* +0x00: task attributes (0 = TA_NULL) */
-    uint32_t pad0;        /* +0x04 */
-    uint64_t exinf;       /* +0x08: extended info / context arg passed to entry(exinf) */
-    uint64_t entry;       /* +0x10: void (*entry)(uint64_t exinf) */
-    uint32_t prio;        /* +0x18: task priority (higher number = lower priority) */
-    uint32_t pad1;        /* +0x1C */
-    uint64_t stack_bytes; /* +0x20: stack size in bytes */
-    uint64_t stack;       /* +0x28: 16-byte aligned stack base VA */
-    uint32_t processor;   /* +0x30: initial processor (1..4, or 0) */
-    int32_t  affinity;    /* +0x34: processor affinity mask (-1 = any) */
-} fw_rtos_task_attr_t;
-
-_Static_assert(sizeof(fw_rtos_task_attr_t) == 56u, "fw_rtos_task_attr_t must be 56 bytes");
+/* FW_RTOS_MAX_TSKID_VA & FW_RTOS_TCB_PTR_TABLE_VA come from z52_fw_addrs_gen.h;
+ * fw_rtos_task_attr_t is defined in fw_api.h for shared release/debug use. */
 
 /* ---- Hard-forbidden Flash / NOR / NAND / BootROM write regions (VA & PA) ---- */
 #define FW_BOOTROM_BASE           0x00000000ULL

@@ -13,6 +13,7 @@ from pathlib import Path
 from features import REGISTRY
 from features.debug.ptp_debug.feature import PtpDebugFeature
 from tests.helpers import (
+    RELEASE_LOADER_ID,
     assert_aarch64_pure_ro,
     compile_and_run_host_c,
     get_cached_loader_dir,
@@ -33,7 +34,7 @@ STOCK_MAIN_BI = ROOT / "local" / "unpacked_z52" / "eg2270_0120i0.bi"
 
 
 class TestPtpDebugArchitectureAndReleaseZeroDrift(unittest.TestCase):
-    """Verify release zero-drift (loader_id=0x6d92f738), Pure-RO, 5-dir runtime, and RAM budget."""
+    """Verify release zero-drift (loader_id=0xa0ec6e4a), Pure-RO, 5-dir runtime, and RAM budget."""
 
     def test_feature_metadata_and_runtime_dir_contract(self) -> None:
         self.assertIn("ptp_debug", REGISTRY)
@@ -52,8 +53,8 @@ class TestPtpDebugArchitectureAndReleaseZeroDrift(unittest.TestCase):
 
         rel_slots = slots_for_profile("release")
         dbg_slots = slots_for_profile("debug")
-        self.assertEqual(len(rel_slots), 56)
-        self.assertEqual(len(dbg_slots), 62)
+        self.assertEqual(len(rel_slots), 62)
+        self.assertEqual(len(dbg_slots), 68)
         self.assertEqual([s.id for s in dbg_slots if s.id >= 64], [64, 65, 66, 67, 68, 69])
         for s in rel_slots:
             self.assertNotIn("ptp", s.name)
@@ -71,9 +72,9 @@ class TestPtpDebugArchitectureAndReleaseZeroDrift(unittest.TestCase):
             out_dir = get_cached_loader_dir("release", Path(td) / "loader_rel")
             doc = json.loads((out_dir / "loader_manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(doc["profile"], "release")
-            self.assertEqual(int(doc["loader_id"], 16), 0x6D92F738)
-            self.assertEqual(doc["slot_count"], 56)
-            self.assertEqual(doc["physical_site_count"], 103)
+            self.assertEqual(int(doc["loader_id"], 16), RELEASE_LOADER_ID)
+            self.assertEqual(doc["slot_count"], 62)
+            self.assertEqual(doc["physical_site_count"], 109)
             for s in doc["slots"]:
                 self.assertLess(s["id"], 64)
                 self.assertNotIn("ptp", s["name"])

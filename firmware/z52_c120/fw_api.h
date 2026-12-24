@@ -277,6 +277,21 @@ extern uint32_t    fw_ptp_capacity(void);
 extern const uint32_t *fw_ptp_incoming(void);
 extern void        fw_ptp_response(void *cmd, uint32_t code, uint32_t nparams, const uint32_t *params, uint32_t flags);
 extern uint32_t    fw_ptp_send(void *cmd, const void *buf, uint32_t len, uint32_t timeout_ms);
+typedef struct fw_rtos_task_attr {
+    uint32_t attr;        /* +0x00: task attributes (0 = TA_NULL) */
+    uint32_t pad0;        /* +0x04 */
+    uint64_t exinf;       /* +0x08: extended info / context arg passed to entry(exinf) */
+    uint64_t entry;       /* +0x10: void (*entry)(uint64_t exinf) */
+    uint32_t prio;        /* +0x18: task priority (higher number = lower priority) */
+    uint32_t pad1;        /* +0x1C */
+    uint64_t stack_bytes; /* +0x20: stack size in bytes */
+    uint64_t stack;       /* +0x28: 16-byte aligned stack base VA */
+    uint32_t processor;   /* +0x30: initial processor (1..4, or 0) */
+    int32_t  affinity;    /* +0x34: processor affinity mask (-1 = any) */
+} fw_rtos_task_attr_t;
+
+_Static_assert(sizeof(fw_rtos_task_attr_t) == 56u, "fw_rtos_task_attr_t must be 56 bytes");
+
 extern int32_t     fw_cre_tsk(const void *pk_ctsk);
 extern int32_t     fw_sta_tsk(int32_t tskid, uint64_t stacd);
 extern int32_t     fw_tslp_tsk(int32_t tmout_ms);
@@ -287,13 +302,14 @@ extern int32_t     fw_mig_tsk(int32_t tskid, uint32_t prcid);
 extern void        fw_rtos_log_emit(uint32_t tid, uint32_t tag, const char *fmt, const void *va_list_ptr);
 extern void        fw_rtos_log_ts(uint64_t *out_us);
 
-/* Layer-1 subsystem address headers (MMU, DISP View Assist, ISP MIPU_LV, OpenGate, Still, HUD/UI, PTP/RTOS) */
+/* Layer-1 subsystem address headers (MMU, DISP View Assist, ISP MIPU_LV, OpenGate, Still, Wave5, Audio, HUD/UI, PTP/RTOS) */
 #include "z52_mmu_addrs.h"
 #include "z52_disp_va_addrs.h"
 #include "z52_isp_mipu_addrs.h"
 #include "z52_og_addrs.h"
 #include "z52_still_addrs.h"
 #include "z52_wave5_addrs.h"
+#include "z52_audio_rec_addrs.h"
 #include "z52_hud_addrs.h"
 #include "z52_ptp_addrs.h"
 

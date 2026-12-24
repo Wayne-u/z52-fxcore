@@ -29,17 +29,6 @@ typedef struct w5_hdr_reply {
     uint32_t lens[4];
 } w5_hdr_reply_t;
 
-static void w5_zero(void *p, uint32_t n) {
-    uint8_t *d = (uint8_t *)p;
-    while (n--) *d++ = 0u;
-}
-
-static void w5_copy(void *dst, const void *src, uint32_t n) {
-    uint8_t *d = (uint8_t *)dst;
-    const uint8_t *s = (const uint8_t *)src;
-    while (n--) *d++ = *s++;
-}
-
 static void w5_put32(uint8_t *p, uint32_t v) {
     p[0] = (uint8_t)(v & 0xFFu);
     p[1] = (uint8_t)((v >> 8) & 0xFFu);
@@ -50,18 +39,6 @@ static void w5_put32(uint8_t *p, uint32_t v) {
 static void w5_put64(uint8_t *p, uint64_t v) {
     w5_put32(p, (uint32_t)(v & 0xFFFFFFFFULL));
     w5_put32(p + 4u, (uint32_t)(v >> 32));
-}
-
-static uint64_t w5_now_us(void) {
-#if defined(__aarch64__) && !defined(__linux__) && !defined(__APPLE__)
-    uint64_t n = 0ULL, f = 0ULL;
-    __asm__ volatile("mrs %0, cntpct_el0\n\tmrs %1, cntfrq_el0" : "=r"(n), "=r"(f));
-    return f ? (n / f) * 1000000ULL + ((n % f) * 1000000ULL) / f : 0ULL;
-#else
-    uint64_t ts = 0ULL;
-    fw_rtos_log_ts(&ts);
-    return ts;
-#endif
 }
 
 static int w5_imb_borrow(uint32_t bytes, void **out_desc, uint64_t *out_pa, uint32_t *out_actual) {
@@ -94,7 +71,7 @@ int z52_w5_is_alive(const z52_w5_ctx_t *w) {
 /* Build 0xF0-byte buffer registration table accepted by fw_w5_register (0x40C32ED0). */
 static void w5_build_reg_table(const z52_w5_ctx_t *w, uint8_t *t, const uint32_t *rsz) {
     uint32_t hi = (uint32_t)(w->arena_pa >> 32);
-    w5_zero(t, 0xF0u);
+    z52_mem_zero(t, 0xF0u);
     w5_put32(t + 0x00u, hi);
     w5_put32(t + 0x04u, FW_W5_LIVE_ARENA_BYTES);
     w5_put64(t + 0x08u, w->arena_pa);
@@ -192,7 +169,7 @@ int z52_w5_open(z52_w5_ctx_t *w) {
 
     /* Service scratch sits at R_USER + 256 KiB (disjoint from R_USER + 0x000..0x508 scaling list) */
     uint8_t *scr = (uint8_t *)(uintptr_t)(w->region[Z52_W5_R_USER] + 0x40000u);
-    w5_zero(scr, 0x1000u);
+    z52_mem_zero(scr, 0x1000u);
 
     /* 3. Configure (codec, w, aligned_h, kbps, 1, 0, 8, 8) + Register 0xF0 buffer table */
     w5_put32(scr + 0x00u, FW_W5_LIVE_CODEC_HEVC);
@@ -228,13 +205,13 @@ int z52_w5_open(z52_w5_ctx_t *w) {
 
     /* Wait for native Wave5 worker init completion (WSTATE == 2) */
     {
-        uint64_t t0 = w5_now_us();
+        uint64_t t0 = z52_mem_now_us();
         while (W5_WSTATE(st) != 2u) {
             if (W5_WSTATE(st) > 2u || __atomic_load_n(&w->release_req, __ATOMIC_ACQUIRE)) {
                 fail_rc = -11;
                 goto fail_exit;
             }
-            if (w5_now_us() - t0 >= 1000000ULL) {
+            if (z52_mem_now_us() - t0 >= 1000000ULL) {
                 fail_rc = -12;
                 goto fail_exit;
             }
@@ -244,14 +221,14 @@ int z52_w5_open(z52_w5_ctx_t *w) {
 
     /* 5. Extract VPS/SPS/PPS headers into retained R_USER reply slot */
     w5_hdr_reply_t *hr = (w5_hdr_reply_t *)(void *)(scr + W5_HDR_REPLY_OFF);
-    w5_zero(hr, (uint32_t)sizeof(*hr));
+    z52_mem_zero(hr, (uint32_t)sizeof(*hr));
     if (fw_w5_headers(st, &hr->data, &hr->bytes, hr->lens) != 0u ||
         (hr->data >> 32) != (w->arena_pa >> 32)) {
         fail_rc = -13;
         goto fail_exit;
     }
     if (hr->data && hr->bytes > 0u && hr->bytes <= Z52_W5_HDR_MAX) {
-        w5_copy(w->hdr_buf, (const void *)(uintptr_t)hr->data, hr->bytes);
+        z52_mem_copy64(w->hdr_buf, (const void *)(uintptr_t)hr->data, hr->bytes);
         w->hdr_bytes = hr->bytes;
     }
 
@@ -584,7 +561,7 @@ int z52_w5_encode_nv(z52_w5_ctx_t *w,
     }
 
     /* Bounded poll for hardware completion in INFO(stream, info_idx) matching stamp */
-    uint64_t t0 = w5_now_us();
+    uint64_t t0 = z52_mem_now_us();
     uint32_t bs_bytes = 0u;
     uint64_t bs_addr = 0ULL;
     while (1) {
@@ -597,7 +574,7 @@ int z52_w5_encode_nv(z52_w5_ctx_t *w,
             break;
         }
         if (__atomic_load_n(&w->release_req, __ATOMIC_ACQUIRE)) { rc = -6; goto done; }
-        if (w5_now_us() - t0 > W5_WAIT_US) { rc = -7; goto done; }
+        if (z52_mem_now_us() - t0 > W5_WAIT_US) { rc = -7; goto done; }
         fw_dly_tsk(1u);
     }
 
@@ -636,7 +613,7 @@ int z52_w5_encode_nv(z52_w5_ctx_t *w,
     int is_idr = w5_au_is_hevc_idr(raw_dst, bs_bytes);
     uint32_t written = 0u;
     if (is_idr && hdr_room > 0u) {
-        w5_copy(dst_au, w->hdr_buf, hdr_room);
+        z52_mem_copy64(dst_au, w->hdr_buf, hdr_room);
         written = hdr_room + bs_bytes;
     } else {
         /* Shift down to dst_au[0] when no header prefix needed */
@@ -675,9 +652,9 @@ void z52_w5_close(z52_w5_ctx_t *w) {
                 ad0[i] = *(volatile uint64_t *)(e + 0x00u);
             }
             if (fw_w5_trigger(st, 0u, k, 0u, 0u) == 0u) {
-                uint64_t t0 = w5_now_us();
+                uint64_t t0 = z52_mem_now_us();
                 int done = 0;
-                while (!done && (w5_now_us() - t0) < 500000ULL) {
+                while (!done && (z52_mem_now_us() - t0) < 500000ULL) {
                     for (uint32_t i = 0u; i < 9u; i++) {
                         volatile uint8_t *e = W5_INFO(st, i);
                         if (*(volatile uint32_t *)(e + 0x08u) != 0u &&
@@ -691,15 +668,15 @@ void z52_w5_close(z52_w5_ctx_t *w) {
                 }
             }
             (void)fw_w5_trigger(st, 0u, (k + 1u) % Z52_W5_SLOTS, 0u, 0u);
-            uint64_t t1 = w5_now_us();
-            while (W5_WSTATE(st) != 5u && (w5_now_us() - t1) < 1000000ULL) {
+            uint64_t t1 = z52_mem_now_us();
+            while (W5_WSTATE(st) != 5u && (z52_mem_now_us() - t1) < 1000000ULL) {
                 fw_dly_tsk(1u);
             }
         }
         (void)fw_w5_finish(st);
         (void)fw_w5_exit(FW_W5_LIVE_CLIENT);
-        uint64_t t2 = w5_now_us();
-        while (W5_RD64(FW_W5_VDI_BASE_VA) != 0ULL && (w5_now_us() - t2) < 1000000ULL) {
+        uint64_t t2 = z52_mem_now_us();
+        while (W5_RD64(FW_W5_VDI_BASE_VA) != 0ULL && (z52_mem_now_us() - t2) < 1000000ULL) {
             fw_dly_tsk(1u);
         }
         w->closes++;
@@ -725,9 +702,9 @@ void z52_w5_preempt(z52_w5_ctx_t *w) {
     if (!w->magic && !w->arena_desc && !w->block_desc) return;
     __atomic_store_n(&w->release_req, 1u, __ATOMIC_RELEASE);
     w->preempts++;
-    uint64_t t0 = w5_now_us();
+    uint64_t t0 = z52_mem_now_us();
     while (__atomic_load_n(&w->busy, __ATOMIC_ACQUIRE) != 0u &&
-           (w5_now_us() - t0) < W5_PREEMPT_WAIT_US) {
+           (z52_mem_now_us() - t0) < W5_PREEMPT_WAIT_US) {
         fw_dly_tsk(1u);
     }
     z52_w5_close(w);

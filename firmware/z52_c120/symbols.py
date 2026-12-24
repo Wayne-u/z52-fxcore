@@ -262,6 +262,13 @@ FW_FUNCS: dict[str, int] = {
     "fw_og_classify":                 0x41143EEC,  # Sensor-mode classifier (17 BL callers; type 5 FX: 9 -> 8)
     "fw_og_nraw_budget":              0x40E550DC,  # N-RAW TENC frame budget (2 BL callers; 7,763,456 B cap)
     "fw_og_nraw_header":              0x4107C468,  # NRAW container header builder (2 BL callers; w0 == 4)
+
+    # Live Photo Stage 2/3 verified stock callees (Slots 10, 15, 18, 21, 22, 23)
+    "fw_snd_mbx_audio":               0x40C00BAC,  # RTOS mailbox send inside audio_post (0x40C80BE4)
+    "fw_dcf_check_suffix":            0x4088EBB8,  # uint32_t (const char *s, uint32_t len) DCF 5-char suffix validator
+    "fw_key_decode":                  0x40F068E0,  # MCU key packet decoder (body[9] = REC button)
+    "fw_dcf_ref_to_record":           0x406C4B84,  # void *(void *dcf_ref) -> DCF record ptr inside MovieInfo lookup
+    "fw_fs_rpc":                      0x402E3CD4,  # Underlying FS request dispatcher inside fw_fs_open / fw_fs_stat
 }
 for _vbar_off in range(0, 0x800, 0x80):
     FW_FUNCS[f"fw_vbar_slot_{_vbar_off:03x}"] = STOCK_VBAR_VA + _vbar_off
@@ -342,6 +349,13 @@ FW_HOOKS: dict[
     "imb_layout_check_0":   (0x4101E380, FW_FUNCS["fw_imb_layout_check"]),
     "imb_layout_check_1":   (0x40F4D48C, FW_FUNCS["fw_imb_layout_check"]),
     "still_fe_be_handoff":  (0x40F54300, FW_FUNCS["fw_fe_be_handoff"]),
+    # Verified Live Photo Stage 2/3 audio preemption, DCF 100LIVE_ filter & playback bridge sites (Slots 10, 15, 18, 21, 22, 23)
+    "audio_post_preempt":   (0x40C80C00, FW_FUNCS["fw_snd_mbx_audio"]),
+    "dcf_dir_filter":       (0x4088719C, FW_FUNCS["fw_dcf_check_suffix"]),
+    "pb_key_decode":        (0x40EA2CD0, FW_FUNCS["fw_key_decode"], "b_call"),
+    "pb_info_record":       (0x4071EC38, FW_FUNCS["fw_dcf_ref_to_record"]),
+    "pb_fs_open":           (0x402E3EDC, FW_FUNCS["fw_fs_rpc"]),
+    "pb_fs_stat":           (0x402E427C, FW_FUNCS["fw_fs_rpc"]),
     # Verified UI Restriction / Quality Menu Hiding / LiveView HUD physical sites (Slots 37..42)
     "flag_pred_eval":    (0x403A8D98, FW_FUNCS["fw_flag_pred_fallthrough"], "b_cond_skip", FW_FUNCS["fw_flag_pred_skip"], 0xF8767B08),
     "qual_menu_hide":    (0x405EEF90, FW_FUNCS["fw_hide_row"]),

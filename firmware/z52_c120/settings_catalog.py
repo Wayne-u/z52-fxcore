@@ -10,7 +10,7 @@ All 4 host items are verified u8 properties (descriptor type 0, size 1, read wit
   - Word 4: 0x0F4B @ FW_PERSIST_WORD4_VA (0x0A03EA2584)
 
 Production format magic stays 0xA000 (101b) because the 4-word bit layout is unchanged
-and frozen inside resident Loader v3 (z52_persist.c, loader_id = 0x45d3ec03). Any
+and frozen inside resident Loader v3 (z52_persist.c). Any
 unknown 3-bit format tag is classified as UNKNOWN_FORMAT and falls back to defaults
 without auto-clearing or overwriting SNOR at boot.
 """
@@ -71,6 +71,8 @@ SNOR_KEY_LAYOUT: dict[str, dict[str, int]] = {
     "log.mode": {"word": 1, "shift": 8, "mask": 0x3, "encoding_version": 1},
     "nraw_opengate.format": {"word": 1, "shift": 10, "mask": 0x3, "encoding_version": 1},
     # Word 2 (0x0F20)
+    "live_photo.audio_off": {"word": 2, "shift": 0, "mask": 0x1, "encoding_version": 1},
+    "live_photo.shutter_mute_off": {"word": 2, "shift": 1, "mask": 0x1, "encoding_version": 1},
     "nraw_opengate.restore_tag": {"word": 2, "shift": 8, "mask": 0x1F, "encoding_version": 1},
     # Word 3 (0x0F2C)
     "photo_fx.mist": {"word": 3, "shift": 0, "mask": 0x7, "encoding_version": 1},

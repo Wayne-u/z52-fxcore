@@ -41,14 +41,14 @@
 - **门控与语言**。[gate/feature.py](../features/core/gate/feature.py) 安装启动、周期、版本页与取景挂点；[ui_zh/feature.py](../features/core/ui_zh/feature.py) 仅在构建期改写默认语言表与字库（仅静态构建）。
 - **视频曲线与监看**。[log/tables.py](../features/video/log/tables.py) + [log.c](../features/video/log/log.c) 管录制曲线和元数据；[z52_log_lut.c](../features/video/log_lut/z52_log_lut.c) 管监看 LUT 与 DISP 覆盖。
 - **N-RAW**。[feature.py](../features/video/nraw_opengate/feature.py) 生成菜单行与挂点，[nraw_opengate.c](../features/video/nraw_opengate/nraw_opengate.c) / [nraw_menu.c](../features/video/nraw_opengate/nraw_menu.c) / [nraw_hooks.c](../features/video/nraw_opengate/nraw_hooks.c) 分别负责计划应用/兼容保存、菜单选择与 ROM 挂点，见[传感器专题](reference/SENSOR_VIDEO.md)。
-- **照片与预拍**。[photo_lut.c](../features/photo/photo_lut/photo_lut.c) 管 16 槽机内导入（`z52_cube_fit.c` + `z52_ui_kit.c`）、`MIPU_LV` 预览与静照 `MIPU 2A` 硬件调色（[z52_isp_mipu.c](../runtime/drivers/z52_isp_mipu.c) / [z52_isp_mipu_still.c](../runtime/drivers/z52_isp_mipu_still.c)）；[photo_fx.c](../features/photo/photo_fx/photo_fx.c) + [photo_fx_kernel.c](../features/photo/photo_fx/photo_fx_kernel.c) 管柔光与颗粒取景/JPEG 处理；[raw_precapture.c](../features/photo/raw_precapture/raw_precapture.c) 经 [z52_still.c](../runtime/drivers/z52_still.c) 订阅槽 `30..36`，见[静照专题](reference/STILL_CAPTURE.md)。
+- **照片与预拍**。[photo_lut.c](../features/photo/photo_lut/photo_lut.c) 管 16 槽机内导入（`z52_cube_fit.c` + `z52_ui_kit.c`）、`MIPU_LV` 预览与静照 `MIPU 2A` 硬件调色（[z52_isp_mipu.c](../runtime/drivers/z52_isp_mipu.c) / [z52_isp_mipu_still.c](../runtime/drivers/z52_isp_mipu_still.c)）；[photo_fx.c](../features/photo/photo_fx/photo_fx.c) + [photo_fx_kernel.c](../features/photo/photo_fx/photo_fx_kernel.c) 管柔光与颗粒取景/JPEG 处理；[live_photo.c](../features/photo/live_photo/live_photo.c) / [live_photo_dcim.c](../features/photo/live_photo/live_photo_dcim.c) / [live_photo_hooks.c](../features/photo/live_photo/live_photo_hooks.c) / [live_photo_menu.c](../features/photo/live_photo/live_photo_menu.c) 联合 [z52_wave5.c](../runtime/drivers/z52_wave5.c)、[z52_audio_rec.c](../runtime/drivers/z52_audio_rec.c)、[z52_aac_enc.c](../runtime/codecs/z52_aac_enc.c) 与 [z52_live_mux.c](../runtime/codecs/z52_live_mux.c) 管连续实况照片；[raw_precapture.c](../features/photo/raw_precapture/raw_precapture.c) 经 [z52_still.c](../runtime/drivers/z52_still.c) 订阅槽 `30..36`，见[静照专题](reference/STILL_CAPTURE.md)。
 - **伪色与快门音**。[false_color.c](../features/display/false_color/false_color.c) 选色表交 [z52_lv_pipe.c](../runtime/drivers/z52_lv_pipe.c) 处理（视频 17³ NEON 3D LUT 在 [z52_lv_lut3d.c](../runtime/drivers/z52_lv_lut3d.c)，叠加层见 [z52_osd.c](../runtime/drivers/z52_osd.c)）；[shutter_sound.c](../features/audio/shutter_sound/shutter_sound.c) 与 `shutter_pcm.h` 管理音频槽重定向与周期复查。
 
 ## 从构建命令到相机启动
 
 ### 目标描述与统一 BuildPlan
 
-- **单源 `TargetProfile`**：第一层 [profile.py](../firmware/z52_c120/profile.py) 汇总 Z5 II C1.20 的固件身份、符号、槽表、菜单/PNG 目录、能力集与资源预算；第二层 [target.py](../z52patch/target.py) 将其封装为只读 `TargetProfile`（经 `load_target()` 加载），并提供非可刷模拟目标构造器 `make_mock_target_profile()`（`flashable = False`，`assert_flashable()` 禁止输出任何可刷包或常驻镜像）。PNG 覆盖、原生菜单、资源分配器及全部 8 个声明挂点的功能（`gate`/`observer`/`ptp_debug`/`photo_fx`/`photo_lut`/`raw_precapture`/`log_lut`/`nraw_opengate`）均通过 `TargetProfile` 查询绑定，缺必需绑定在规划期直接报错并指明功能名与目标名；C1.20 专用路径经 `supported_targets=("z52_c120",)` 与 `c120_*` 能力门控隔离。
+- **单源 `TargetProfile`**：第一层 [profile.py](../firmware/z52_c120/profile.py) 汇总 Z5 II C1.20 的固件身份、符号、槽表、菜单/PNG 目录、能力集与资源预算；第二层 [target.py](../z52patch/target.py) 将其封装为只读 `TargetProfile`（经 `load_target()` 加载），并提供非可刷模拟目标构造器 `make_mock_target_profile()`（`flashable = False`，`assert_flashable()` 禁止输出任何可刷包或常驻镜像）。PNG 覆盖、原生菜单、资源分配器及全部 9 个声明挂点的功能（`gate`/`observer`/`ptp_debug`/`photo_fx`/`photo_lut`/`live_photo`/`raw_precapture`/`log_lut`/`nraw_opengate`）均通过 `TargetProfile` 查询绑定，缺必需绑定在规划期直接报错并指明功能名与目标名；C1.20 专用路径经 `supported_targets=("z52_c120",)` 与 `c120_*` 能力门控隔离。
 - **一次规划、只读消费**：[plan.py](../z52patch/plan.py) 的 `plan_build()` 是静态与动态构建的唯一规划入口。它在生成任何代码或目录前完成：输入归一化与去重（乱序/重复输入得到完全一致的产物）、`--profile release|debug` 与 `debug_only` 门禁、`supported_targets` 与必需/可选能力核验（含 `debug` 补丁在 `release` Loader 上的必需拒绝与可选降级说明），以及 RAM 槽位、文本槽（含 `Feature.text_slot_requests()`）、菜单项、PNG 覆盖、LiveView 管线资源仲裁（[lv_gen.py](../z52patch/lv_gen.py)）、周期任务、初始化与挂点链的一次性分配。后续生成器只读消费冻结后的 `BuildPlan`，不得二次分配或重排，并把完整资源归属与降级说明写入 manifest 的 `build_plan` 字段。
 
 ### 静态构建
@@ -163,9 +163,9 @@ flowchart LR
 
 - `runtime/core/`：开机门控、暖唤醒清零、FXCore 常驻 Loader（ABI v3）、版本页 `0x2ED`、RAM 分区与 WB/Cache 维护原语（`z52_gate`、`z52_loader`、`z52_fwver`、`z52_ram.h`、`z52_mem.h`）。
 - `runtime/services/`：持久化、文件系统、类型化设置、卡上双副本配置、LUT I/O 与 UTF-8 字符串工具（`z52_persist`、`z52_fs`、`z52_fs_replace`、`z52_settings`、`z52_card_cfg`、`z52_lut_io`、`z52_str`）。
-- `runtime/drivers/`：取景仲裁与视频 3D LUT、DISP VA、MIPU_LV/Still、静照预拍、HUD、OSD 与槽 43 PNG 服务（`z52_lv_pipe`、`z52_lv_lut3d`、`z52_disp_va`、`z52_isp_mipu`、`z52_isp_mipu_still`、`z52_still`、`z52_hud`、`z52_osd`、`z52_png_service`）。
+- `runtime/drivers/`：取景仲裁与视频 3D LUT、DISP VA、MIPU_LV/Still、静照预拍、Wave5 硬件 HEVC、WM8962 拍照录音、HUD、OSD 与槽 43 PNG 服务（`z52_lv_pipe`、`z52_lv_lut3d`、`z52_disp_va`、`z52_isp_mipu`、`z52_isp_mipu_still`、`z52_still`、`z52_wave5`、`z52_audio_rec`、`z52_hud`、`z52_osd`、`z52_png_service`）。
 - `runtime/ui/`：原生菜单适配、列表/字体、加强版 8 层 ViewStack、双语字典与声明式控件（`z52_menu_kit`、`z52_ui_kit`、`z52_view_stack`、`z52_widgets`、`z52_i18n.h`）。
-- `runtime/codecs/`：按需链接的 `.cube` 拟合（照片/视频）与 `.wav` 重采样转码器（`z52_cube_fit*`、`z52_wav_io`），仅依赖 `services/z52_str.h` 与 `z52_lut_io.h`，严禁依赖 `runtime/ui/`。
+- `runtime/codecs/`：按需链接的 `.cube` 拟合（照片/视频）、`.wav` 重采样转码、AAC-LC 编码与 Live Photo 双格式混流（`z52_cube_fit*`、`z52_wav_io`、`z52_aac_enc`、`z52_live_mux*`），仅依赖 `services/z52_str.h` 与 `z52_lut_io.h`，严禁依赖 `runtime/ui/`。
 
 ## 状态 RAM
 
@@ -224,7 +224,9 @@ LUT 池 `0x0A165A0000..0x0A165DFFFF`：照片槽 `01–16` 位于 `0x0A165A0000.
 
 | 载荷位域 | 宏前缀 | 归属功能 | 取值说明 |
 | --- | --- | --- | --- |
-| `0..7` | *（预留）* | — | 空闲 8 bit |
+| `0` | `live_photo.audio_off` | `live_photo` | `0=实况录音开（默认）, 1=关` |
+| `1` | `live_photo.shutter_mute_off` | `live_photo` | `0=快门静音开（默认）, 1=关` |
+| `2..7` | *（预留）* | — | 空闲 6 bit |
 | `8..12` | `Z52_PERSIST2_NRAW_*` | `nraw_opengate` | 写盘副本中 8–9 为画幅，10–11 为 30/25/24p 索引 0/1/2，12 为有效位 |
 
 ### Word 3：设置项 `0x0F2C`（`FW_PERSIST_WORD3_VA = 0x0A03EA23F8`）

@@ -106,7 +106,15 @@ LOADER_SLOT_DEFS: tuple[dict[str, object], ...] = (
         "orig_sym": "fw_mipu_still_s2",
         "hooks": ("mipu_still_be_s2",),
     },
-    # Sparse hole: 10 (merged into slot 6 og_active)
+    # Live Photo Stage 2 audio preemption guard (audio_post -> snd_mbx at 0x40C80C00)
+    {
+        "id": 10,
+        "name": "audio_post_preempt",
+        "mode": "single",
+        "tramp_kind": "call",
+        "orig_sym": "fw_snd_mbx_audio",
+        "hooks": ("audio_post_preempt",),
+    },
     {
         "id": 11,
         "name": "og_reduced",
@@ -141,7 +149,15 @@ LOADER_SLOT_DEFS: tuple[dict[str, object], ...] = (
         "orig_sym": "fw_w5_bringup",
         "hooks": ("w5_bringup_0", "w5_bringup_1"),
     },
-    # Sparse hole: 15 (merged into slot 11 og_reduced)
+    # Live Photo Stage 3A DCF directory filter (hides DCIM/100LIVE_/ from stock playback index)
+    {
+        "id": 15,
+        "name": "dcf_dir_filter",
+        "mode": "single",
+        "tramp_kind": "call",
+        "orig_sym": "fw_dcf_check_suffix",
+        "hooks": ("dcf_dir_filter",),
+    },
     {
         "id": 16,
         "name": "og_plan",
@@ -158,7 +174,15 @@ LOADER_SLOT_DEFS: tuple[dict[str, object], ...] = (
         "orig_sym": "fw_disp_lv_submit",
         "hooks": ("lv_disp_submit",),
     },
-    # Sparse hole: 18 (merged into slot 16 og_plan)
+    # Live Photo Stage 3C playback key decoder (sole tail-call entry 0x40EA2CD0 -> 0x40F068E0)
+    {
+        "id": 18,
+        "name": "pb_key_decode",
+        "mode": "single",
+        "tramp_kind": "call",
+        "orig_sym": "fw_key_decode",
+        "hooks": ("pb_key_decode",),
+    },
     {
         "id": 19,
         "name": "og_plan_type_mov",
@@ -175,7 +199,32 @@ LOADER_SLOT_DEFS: tuple[dict[str, object], ...] = (
         "orig_sym": "fw_og_dims",
         "hooks": ("og_dims_0", "og_dims_1", "og_dims_2", "og_dims_3", "og_dims_4"),
     },
-    # Sparse holes: 21..24 (merged into slot 20 og_dims)
+    # Live Photo Stage 3C playback MovieInfo record & VFS open/stat redirect (Slots 21, 22, 23)
+    {
+        "id": 21,
+        "name": "pb_info_record",
+        "mode": "single",
+        "tramp_kind": "call",
+        "orig_sym": "fw_dcf_ref_to_record",
+        "hooks": ("pb_info_record",),
+    },
+    {
+        "id": 22,
+        "name": "pb_fs_open",
+        "mode": "single",
+        "tramp_kind": "call",
+        "orig_sym": "fw_fs_rpc",
+        "hooks": ("pb_fs_open",),
+    },
+    {
+        "id": 23,
+        "name": "pb_fs_stat",
+        "mode": "single",
+        "tramp_kind": "call",
+        "orig_sym": "fw_fs_rpc",
+        "hooks": ("pb_fs_stat",),
+    },
+    # Sparse hole: 24 (merged into slot 20 og_dims)
     {
         "id": 25,
         "name": "og_sens_copy",

@@ -49,7 +49,7 @@ from z52patch.wl_patch import build_wl_patch, emit_wl_entry_source
 STOCK_MAIN_BI = ROOT / "local" / "unpacked_z52" / "eg2270_0120i0.bi"
 LOADER_MANIFEST = ROOT / "build" / "loader" / "loader_manifest.json"
 FW_DIR = ROOT / "firmware" / "z52_c120"
-PNG_CONSUMERS = frozenset({"log", "log_lut", "photo_lut", "photo_fx", "nraw_opengate"})
+PNG_CONSUMERS = frozenset({"log", "log_lut", "photo_lut", "photo_fx", "nraw_opengate", "live_photo"})
 
 
 class _DummyFeature(Feature):

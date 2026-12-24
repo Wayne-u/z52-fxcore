@@ -83,7 +83,7 @@ class TestSdMountStateAndProfileIsolation(unittest.TestCase):
         dbg_slots = parse_loader_slots(synthetic_defs, profile="debug")
         self.assertEqual([s.id for s in rel_slots], [0])
         self.assertEqual([s.id for s in dbg_slots], [0, 96])
-        self.assertEqual(len(slots_for_profile("release")), 56)
+        self.assertEqual(len(slots_for_profile("release")), 62)
         self.assertGreater(len(slots_for_profile("debug")), len(slots_for_profile("release")))
         self.assertTrue(all(s.id >= 64 for s in slots_for_profile("debug") if "release" not in s.profiles))
 

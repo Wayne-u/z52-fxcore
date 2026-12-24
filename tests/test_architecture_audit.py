@@ -35,27 +35,27 @@ STOCK_MAIN_BI = ROOT / "local" / "unpacked_z52" / "eg2270_0120i0.bi"
 
 
 class TestLoaderBoundary(unittest.TestCase):
-    """Section 6A: Frozen Loader v3 boundary, ABI v3, 56/128 sparse logical / 103 physical sites, and FAT32 fallback."""
+    """Section 6A: Frozen Loader v3 boundary, ABI v3, 62/128 sparse logical / 109 physical sites, and FAT32 fallback."""
 
-    def test_canonical_v3_56_logical_103_physical_slots_and_semantics(self) -> None:
+    def test_canonical_v3_62_logical_109_physical_slots_and_semantics(self) -> None:
         rel_slots = slots_for_profile("release")
         dbg_slots = slots_for_profile("debug")
         rel_sites = tuple(site for s in rel_slots for site in s.sites)
         dbg_sites = tuple(site for s in dbg_slots for site in s.sites)
         self.assertEqual(LOADER_ABI_VERSION, 3)
         self.assertEqual(LOADER_MAX_SLOTS, 128)
-        self.assertEqual(len(rel_slots), 56)
-        self.assertEqual(len(rel_sites), 103)
-        self.assertEqual(len(dbg_slots), 62)
-        self.assertEqual(len(dbg_sites), 115)
-        self.assertEqual(len(LOADER_HOOK_SLOTS), 62)
-        self.assertEqual(len(LOADER_CALL_SITES), 115)
+        self.assertEqual(len(rel_slots), 62)
+        self.assertEqual(len(rel_sites), 109)
+        self.assertEqual(len(dbg_slots), 68)
+        self.assertEqual(len(dbg_sites), 121)
+        self.assertEqual(len(LOADER_HOOK_SLOTS), 68)
+        self.assertEqual(len(LOADER_CALL_SITES), 121)
 
         ids = [s.id for s in rel_slots]
         self.assertEqual(ids, sorted(ids))
-        self.assertEqual(len(set(ids)), 56)
-        self.assertEqual(compute_slot_valid_mask(rel_slots).bit_count(), 56)
-        self.assertEqual(LOADER_VALID_SLOT_MASK.bit_count(), 62)
+        self.assertEqual(len(set(ids)), 62)
+        self.assertEqual(compute_slot_valid_mask(rel_slots).bit_count(), 62)
+        self.assertEqual(LOADER_VALID_SLOT_MASK.bit_count(), 68)
 
         # Slot 19 must call stock og_plan_type_mov directly (no resident 6K fallback)
         slot19 = LOADER_SLOT_BY_ID[19]
@@ -66,7 +66,7 @@ class TestLoaderBoundary(unittest.TestCase):
         self.assertEqual(slot19.sites[0].orig_callee, 0x4103E540)
         self.assertEqual(slot19.sites[0].kind, "b_call")
 
-        # Slot 62 must be generic settings_save; slot 63 is hud_assist_slot45_commit; slot 10 is a sparse hole
+        # Slot 62 must be generic settings_save; slot 63 is hud_assist_slot45_commit; slot 24 is a sparse hole
         slot62 = LOADER_SLOT_BY_ID[62]
         self.assertEqual(slot62.name, "settings_save")
         self.assertEqual(slot62.mode, "single")
@@ -75,8 +75,8 @@ class TestLoaderBoundary(unittest.TestCase):
         self.assertEqual(slot62.sites[0].kind, "bl")
         self.assertIn(63, LOADER_SLOT_BY_ID)
         self.assertEqual(LOADER_SLOT_BY_ID[63].name, "hud_assist_slot45_commit")
-        self.assertNotIn(10, LOADER_SLOT_BY_ID)
-        self.assertEqual((LOADER_VALID_SLOT_MASK >> 10) & 1, 0)
+        self.assertNotIn(24, LOADER_SLOT_BY_ID)
+        self.assertEqual((LOADER_VALID_SLOT_MASK >> 24) & 1, 0)
         self.assertEqual((LOADER_VALID_SLOT_MASK >> 62) & 1, 1)
         self.assertEqual((LOADER_VALID_SLOT_MASK >> 63) & 1, 1)
 
@@ -115,6 +115,12 @@ class TestLoaderBoundary(unittest.TestCase):
             (14, "w5_bringup", "shared", "call", 2),
             (46, "imb_layout_check", "shared", "call", 2),
             (48, "still_fe_be_handoff", "single", "call", 1),
+            (10, "audio_post_preempt", "single", "call", 1),
+            (15, "dcf_dir_filter", "single", "call", 1),
+            (18, "pb_key_decode", "single", "call", 1),
+            (21, "pb_info_record", "single", "call", 1),
+            (22, "pb_fs_open", "single", "call", 1),
+            (23, "pb_fs_stat", "single", "call", 1),
         ):
             s = LOADER_SLOT_BY_ID[exp_id]
             self.assertEqual(s.name, exp_name)
@@ -585,6 +591,11 @@ class TestModuleIsolationAndPresets(unittest.TestCase):
                     "raw_precapture.c",
                     ROOT / "features" / "photo" / "raw_precapture" / "raw_precapture.c",
                     [ROOT / "features" / "photo" / "raw_precapture"],
+                ),
+                (
+                    "live_photo_internal.h",
+                    '#include "live_photo_internal.h"\nvoid z52_probe_lp(void) { (void)lp_state(); }\n',
+                    [ROOT / "features" / "photo" / "live_photo"],
                 ),
             )
             for label, src_or_code, extra_inc in cases:

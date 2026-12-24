@@ -19,7 +19,12 @@ from firmware.z52_c120.symbols import (
     LUT_POOL_VA,
     STATE_RAM_VA,
 )
-from tests.helpers import assert_aarch64_pure_ro, get_cached_loader_dir, prepare_target_gen_dir
+from tests.helpers import (
+    RELEASE_LOADER_ID,
+    assert_aarch64_pure_ro,
+    get_cached_loader_dir,
+    prepare_target_gen_dir,
+)
 from z52patch.hooks import HookSpec, generate_hooks_source, is_aarch64_pc_relative
 from z52patch.image import Image
 from z52patch.linker import compile_and_link
@@ -286,11 +291,11 @@ class TestLoaderV3SlotsAndGroupResolution(unittest.TestCase):
         # 1. Full preset resolves 161 feature HookSpecs + 4 common Slot 43 PNG service HookSpecs -> 85 logical registrations
         full_feats = resolve_features(list(PRESETS["full"]))
         phys_count = sum(len(f.hooks()) for f in full_feats)
-        self.assertEqual(phys_count, 171)
+        self.assertEqual(phys_count, 173)
         png_count = sum(len(f.png_overrides()) for f in full_feats)
         self.assertEqual(png_count, 3)
         used_slots, hook_regs = resolve_dynamic_hook_registrations(full_feats, slots=LOADER_HOOK_SLOTS)
-        self.assertEqual(len(hook_regs), 91)
+        self.assertEqual(len(hook_regs), 93)
         self.assertIn("png_asset_get", used_slots)
         self.assertIn("og_cls", used_slots)
         self.assertIn("og_plan", used_slots)
@@ -617,7 +622,7 @@ class TestH1AndV3ManifestPairingAndAtomicPublish(unittest.TestCase):
             rel_valid_mask = compute_slot_valid_mask(slots_for_profile("release"))
             self.assertEqual(
                 (res.schema_version, res.abi_version, res.profile, res.api_size, res.slot_count, res.slot_valid_mask, res.baseline_source),
-                (3, 3, "release", LOADER_API_STRUCT_SIZE, 56, rel_valid_mask, "manifest_only"),
+                (3, 3, "release", LOADER_API_STRUCT_SIZE, 62, rel_valid_mask, "manifest_only"),
             )
             ctl_meta = z52_ctl._read_loader_manifest_meta(p_v3)
             self.assertIsNotNone(ctl_meta)
@@ -736,11 +741,11 @@ class TestH1AndV3ManifestPairingAndAtomicPublish(unittest.TestCase):
             self.assertEqual(int(built_doc["capabilities"], 16), loader_capabilities_for_profile("release"))
             self.assertEqual(built_doc["api_size"], LOADER_API_STRUCT_SIZE)
             self.assertEqual(built_doc["target"], LOADER_TARGET)
-            self.assertEqual(built_doc["slot_count"], 56)
+            self.assertEqual(built_doc["slot_count"], 62)
             self.assertEqual(built_doc["max_slots"], 128)
-            self.assertEqual(built_doc["physical_site_count"], 103)
+            self.assertEqual(built_doc["physical_site_count"], 109)
             self.assertEqual(int(built_doc["slot_valid_mask"], 16), compute_slot_valid_mask(slots_for_profile("release")))
-            self.assertEqual(int(built_doc["loader_id"], 16), 0x6D92F738)
+            self.assertEqual(int(built_doc["loader_id"], 16), RELEASE_LOADER_ID)
             self.assertIn("z52_loader_sd_mount_trampoline", built_doc["symbols"])
             for sym in built_doc["symbols"]:
                 self.assertFalse(
@@ -788,8 +793,8 @@ class TestH1AndV3ManifestPairingAndAtomicPublish(unittest.TestCase):
             self.assertEqual(pm_a["header"]["loader_id"], built_doc["loader_id"])
             self.assertEqual(pm_a["header"]["data_size"], 0)
             self.assertEqual(pm_a["header"]["bss_size"], 0)
-            self.assertEqual(len(pm_a["hooks"]), 91)
-            self.assertEqual(len(pm_a["single_entry_hooks"]), 84)
+            self.assertEqual(len(pm_a["hooks"]), 93)
+            self.assertEqual(len(pm_a["single_entry_hooks"]), 86)
             self.assertTrue(pm_a["pairing"]["verified_against_loader_main"])
             entry = (sd_a / "gen" / "z52_wl_entry.c").read_text(encoding="utf-8")
             # Multi-subscriber slots (17 before/after, 37 before, 53 before) use generated single-entry dispatchers;

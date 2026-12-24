@@ -17,7 +17,7 @@
 | `log_lut` | 16 槽视频监看 LUT（`01: Rec.709` 硬件 DISP；`02..16` 机内 `.cube` 烘焙 `.ZVL` v3 17³ NEON 3D LUT，仅 Log 生效） | 通过 | — | 通过（H.265/N-RAW/回放/SDR 跳过） | [ISP](reference/ISP_COLOR.md#视频监看) |
 | `photo_lut` | 16 槽照片 2A LUT（机内 `.cube` 拟合 4 档 `.ZPL`，原生 Neutral Stage-0 注入 + HUD `[PC] LUT`） | 通过 | 通过 | 通过 | [ISP](reference/ISP_COLOR.md#照片预览) |
 | `photo_fx` | 白/黑柔光与 Fuji 400 / HP5 颗粒（实时取景 + 单拍 JPEG，HSFC+ C15/C30 自动旁路） | 通过 | 通过 | 通过（含 C15/C30 旁路） | [ISP](reference/ISP_COLOR.md#伪色与-jpeg) |
-| `live_photo` | 连续实况照片（EXPEED 7 Wave5 1280×852 @ 20 Mbps 硬件 HEVC 滚环 + WB 乒乓无撕裂快照 + NEON 可分离双线性缩放 + Apple `.JPG+.MOV` / Android 单文件 Motion Photo / 双格式 + DCF `file_id` 精确路径、单飞连拍合并与取景 `LIVE` OSD 徽标） | 通过 | — | 通过（`debug` 实机双格式出片、无撕裂、OPPO 实况播放、图片播放压测、精确 `file_id` 匹配、`LIVE` 三缓冲徽标与 NEON 提速后 `min_dt=29.6 ms`/82 帧/10.7 Mbps 实拍已验；连拍合并 / RAW-only 超时与 iPhone 导入待日常确认） | [架构](ARCHITECTURE.md#模块入口) |
+| `live_photo` | 连续实况照片（EXPEED 7 Wave5 1280×852 @ 20 Mbps 硬件 HEVC 滚环 + 48 kHz 立体声录音/热唤醒自愈 + Apple `lpcm` / Android `mp4a` AAC-LC 双格式混流 + CAS 零 UAF 双线程采集/写卡解耦 + 快门静音 + 子面板 + `DCIM/100LIVE_/` 统一归口） | 通过 | — | Stage 1 + Stage 2 实机全通过（`0xfe187dbf` 双线程连拍 `28.4 fps`、写卡中途抢占零花屏并自动恢复、冷启/热唤醒双格式有声、主目录洁净）；Stage 3 回放隐藏/徽标/REC 机内播待推进 | [架构](ARCHITECTURE.md#模块入口) |
 | `false_color` | ARRI IRE / SmallHD IRE 实时取景伪色（60 FPS） | 通过 | 通过 | 通过 | [ISP](reference/ISP_COLOR.md#伪色与-jpeg) |
 | `shutter_sound` | 16 槽电子快门音（3 内置 + 机内 `.wav` 转 `.ZSM`，静音模式自动旁路） | 通过 | — | 通过（含 500 ms 机内 WAV 导入与静音旁路） | [PITFALLS](PITFALLS.md#p-aud-01-电子快门无声) |
 | `nraw_opengate` | FX 4K/6K 16:9 与 3:2 OpenGate N-RAW、4 档码率、兼容保存与 MP4 代理 SAR | 通过 | 通过 | 通过 | [传感器](reference/SENSOR_VIDEO.md) |
@@ -61,14 +61,14 @@
 
 | 资源 | 容量 | 当前占用 | 余量 | 说明 |
 | --- | ---: | ---: | ---: | --- |
-| Loader 逻辑槽 | 128 槽 | `release`: 56 槽（103+9 点）；`debug`: 62 槽（115+9 点） | 66–72 槽 | `sd_mount_state` 6 点为 0 槽被动服务 |
-| Loader 代码洞（`0x408D4000..0x408FFFFF`） | 180,224 B | `release`: 32,532 B；`debug`: 33,140 B | 147,084–147,692 B | 门控、FS、持久化、版本页、跳板（新增槽 14/46/48，须重刷 `.bi`） |
+| Loader 逻辑槽 | 128 槽 | `release`: 62 槽（109+9 点）；`debug`: 68 槽（121+9 点） | 60–66 槽 | `sd_mount_state` 6 点为 0 槽被动服务 |
+| Loader 代码洞（`0x408D4000..0x408FFFFF`） | 180,224 B | `release`: 33,124 B；`debug`: 33,732 B | 146,492–147,100 B | 门控、FS、持久化、版本页、跳板（新增槽 10/15/18/21/22/23，须一次性重刷 `.bi`） |
 | Loader 状态页（`+0xF000`） | 4,096 B | 2,480 B | 1,616 B | `st`/`ticks`/`hooks[128][2]`/`api`/`mount_gen` |
 | 主功能区 State RAM（`+0x0100..+0xCFFF`） | 52,992 B | 46,400 B | 6,592 B | 禁入驱动专属区 `+0xD000..+0xEFFF`（8 KiB） |
-| 扩展功能区 RAM（`0x0A16580000..0x0A1659BFFF`） | 114,688 B | 110,592 B | 4,096 B | `shutter_sound` 96 KiB + `live_photo` 12 KiB；顶 16 KiB（`0x0A1659C000`）为 UI 共享区与 ViewStack |
+| 扩展功能区 RAM（`0x0A16580000..0x0A1659BFFF`） | 114,688 B | 112,640 B | 2,048 B | `shutter_sound` 96 KiB + `live_photo` 14 KiB；顶 16 KiB（`0x0A1659C000`）为 UI 共享区与 ViewStack |
 | 补丁扩容 RAM（`0x0A164C0000..0x0A1657FFFF`） | 768 KiB | `release`: 0 B；`debug`: `ptp_debug` 37 KiB + `observer` 64 KiB + SD 512 KiB | 功能区 155–256 KiB | 有效代码上限 `1.75 MiB`，零常驻 Loader 修改 |
 | 共享 LUT 池（`0x0A165A0000..0x0A165DFFFF`） | 256 KiB | 192 KiB | 64 KiB | 照片 16 槽 + 拟合区 + 视频当前槽/暂存 + 临时区 |
-| SNOR Word 1..4（`0x0F0B/20/2C/4B`） | 52 bit | 36 bit | 16 bit | 均为 u8 宿主项，见[持久化](ARCHITECTURE.md#断电持久化) |
+| SNOR Word 1..4（`0x0F0B/20/2C/4B`） | 52 bit | 38 bit | 14 bit | 均为 u8 宿主项，见[持久化](ARCHITECTURE.md#断电持久化) |
 
 | 模块 | `ram_bytes` | 逻辑槽 | SNOR 位 | 菜单入口 |
 | --- | ---: | --- | --- | --- |
@@ -80,6 +80,6 @@
 | `shutter_sound` | 98,304 | — | W3 8–12 | 设定 `0x2D5 → 0x2D7` |
 | `photo_lut` | 1,024 | 3、4、7、9、12、13、43、49–52 | W4 0–4；W3 6–7 | 照片 `0x01A → 0x0BC` |
 | `photo_fx` | 192 | 0、1、17、53 | W3 0–5 | 照片 `0x01A → 0x0BC` |
-| `live_photo` | 12,288 | 14、34、46、48、53 | W4 10–12 | 照片 `0x01A` |
+| `live_photo` | 14,336 | 10、14、15、34、43（经 `png_service`）、46、48、53 | W4 10–12；W2 0–1 | 照片 `0x01A` 子面板 |
 | `nraw_opengate` | 32,592 | 24 槽（含共享槽 37） | W1 6–7/10–11；W2 8–12 | 原生 `0x111`、`0x113` |
 | `raw_precapture` | 5,888 | 30–42（含共享槽 37） | — | 原生 `0x01A`、`0x02D` |
