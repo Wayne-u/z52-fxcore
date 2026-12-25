@@ -144,6 +144,10 @@
 
 /* ---- Stock Z5 II C1.20 LiveView HUD N-LOG & ASSIST Icon IDs (0x4316BEB8, flags=0x0100) ---- */
 #define FW_PNG_ASSET_FLAGS_GRAY8        0x0100u /* 8-bit grayscale PNG descriptor flags */
+#define FW_ICON_MENU_TOGGLE_ON          0x1259u /* 96x46 RGBA (flags=0): stock ON switch (yellow LED) */
+#define FW_ICON_MENU_TOGGLE_ON_DIM      0x125Au /* 96x46 RGBA (flags=0): stock ON switch (disabled) */
+#define FW_ICON_MENU_TOGGLE_OFF         0x125Bu /* 96x46 RGBA (flags=0): stock OFF switch (grey LED) */
+#define FW_ICON_MENU_TOGGLE_OFF_DIM     0x125Cu /* 96x46 RGBA (flags=0): stock OFF switch (disabled) */
 #define FW_ICON_NLOG_SOLID              2681u   /* 0x0A79: 64x32 N-LOG solid (white fg) */
 #define FW_ICON_NLOG_OUTLINE            2682u   /* 0x0A7A: 68x36 N-LOG outline (black 2px halo) */
 #define FW_ICON_ASSIST_SOLID            2724u   /* 0x0AA4: 64x32 (ASSIST) solid (white fg) */

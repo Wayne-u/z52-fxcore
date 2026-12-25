@@ -522,13 +522,24 @@ int main(void) {
             self.assertEqual(len(rad_seen), cnt, f"RADIO count={cnt} must produce {cnt} distinct PNGs")
             # RADIO val=0 (e.g. OFF) must light block 0 (distinct from all-dim SEGMENTS val=0)
             self.assertNotEqual(render_bar_png(2, 0, cnt), render_bar_png(1, 0, cnt))
-        tog_off = render_bar_png(3, 0, 2)
-        tog_on = render_bar_png(3, 1, 2)
-        self.assertNotEqual(tog_off, tog_on)
-        for png in (tog_off, tog_on):
-            self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
-            w, h, bd, ct = struct.unpack(">IIBB", png[16:26])
-            self.assertEqual((w, h, bd, ct), (PNG_W, PNG_H, 8, 0))
+
+        # Verify stock ROM 4-state RGBA menu toggle icons (0x1259..0x125C) referenced at runtime
+        stock_eg = ROOT / "local" / "unpacked_z52" / "eg2270_0120i0.bi"
+        if stock_eg.is_file():
+            from z52patch.image import Image, MAIN_BYTES
+            img = Image(stock_eg.read_bytes()[:MAIN_BYTES])
+            tbl_va = 0x4316BEB8
+            for iid in (0x1259, 0x125A, 0x125B, 0x125C):
+                desc = img.read(tbl_va + iid * 24, 24)
+                flags = struct.unpack_from("<H", desc, 0)[0]
+                size = struct.unpack_from("<I", desc, 4)[0]
+                ptr = struct.unpack_from("<Q", desc, 16)[0]
+                hdr = img.read(ptr, 26)
+                self.assertEqual(flags, 0, f"Stock toggle 0x{iid:04x} must be RGBA (flags=0)")
+                self.assertGreater(size, 64)
+                self.assertEqual(hdr[:8], b"\x89PNG\r\n\x1a\n")
+                w, h, bd, ct = struct.unpack_from(">IIBB", hdr, 16)
+                self.assertEqual((w, h, bd, ct), (96, 46, 8, 6))
 
     def test_panel_rows_clear_press_flash_bit_and_fsfr_uses_mode4(self) -> None:
         """Panel rows clear bit 12 (0x1000) to avoid Right-key 50ms flash; FSFR rows use mode-4 (0x2000)."""
@@ -551,6 +562,10 @@ int main(void) {
             # Panel rows have 0x102005 (bit 12 cleared: 0x101000 -> 0x100000 | 0x2000 | 0x05)
             self.assertIn("0x102005u", menu_txt)
             self.assertNotIn("0x103005u", menu_txt)
+            # Panel transitions route Up/Down/OK/Touch through disabled-row-aware handlers (stay 0x6e2)
+            self.assertIn("z52_menu_panel_up_custom", menu_txt)
+            self.assertIn("z52_menu_panel_down_custom", menu_txt)
+            self.assertIn("z52_menu_panel_ok_custom", menu_txt)
 
             fsfr_h = td_p / "z52_nraw_vft_fsfr_gen.h"
             generate_vft_fsfr_header(img, fsfr_h, fsfr_slot_base=220)

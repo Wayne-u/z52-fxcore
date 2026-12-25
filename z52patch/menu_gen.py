@@ -528,12 +528,16 @@ def _emit_sub_transitions_and_elements(
     stay_sub_tr = [(e, h, g, 0x6E2 if h == canonical_ok_fn else f) for (e, h, g, f) in canonical_sub_tr]
     panel_sub_tr: list[tuple[int, int, int, int]] = []
     for e, h, g, f in stay_sub_tr:
-        if e in (0x2B1, 0x2C9, 0x2CB):
+        if e == 0x2AF:
+            panel_sub_tr.append((e, 0x3, 0, 0x6E2))
+        elif e == 0x2B0:
+            panel_sub_tr.append((e, 0x4, 0, 0x6E2))
+        elif e in (0x2B1, 0x2C9, 0x2CB):
             panel_sub_tr.append((e, 0x1, 0, 0x6E2))
         elif e in (0x2B2, 0x2CA, 0x2CC):
             panel_sub_tr.append((e, 0x2, 0, 0x6E2))
         elif e in (0x2B7, 0x2DA):
-            panel_sub_tr.append((e, panel_guard_va, 0, 0x6E3))
+            panel_sub_tr.append((e, 0x5, 0, 0x6E2))
         else:
             panel_sub_tr.append((e, h, g, f))
 
@@ -558,7 +562,7 @@ def _emit_sub_transitions_and_elements(
             guard_2ae=guard_2ae,
         ),
         "",
-        "/* Parameter panel transition table (OK/Right stays; Main/Sub dial 0x2C9..0x2CC adjusts in-place) */",
+        "/* Parameter panel transition table (Up/Down skip disabled rows; OK/Touch stays on disabled row) */",
         *emit_c_event_table(
             "z52_menu_panel_trans",
             panel_sub_tr,
@@ -566,6 +570,9 @@ def _emit_sub_transitions_and_elements(
                 canonical_ok_fn: "z52_menu_pick_custom",
                 0x1: "z52_menu_dial_dec_custom",
                 0x2: "z52_menu_dial_inc_custom",
+                0x3: "z52_menu_panel_up_custom",
+                0x4: "z52_menu_panel_down_custom",
+                0x5: "z52_menu_panel_ok_custom",
             },
             guard_2ae=guard_2ae,
         ),

@@ -18,6 +18,9 @@ void            z52_menu_pick_custom(struct z52_nav *n);
 void            z52_menu_back_custom(struct z52_nav *n);
 void            z52_menu_dial_dec_custom(struct z52_nav *n);
 void            z52_menu_dial_inc_custom(struct z52_nav *n);
+void            z52_menu_panel_up_custom(struct z52_nav *n);
+void            z52_menu_panel_down_custom(struct z52_nav *n);
+void            z52_menu_panel_ok_custom(struct z52_nav *n);
 uint64_t        z52_menu_confirm_entry(void *window);
 void            z52_menu_confirm_yes(struct z52_nav *n);
 void            z52_menu_confirm_no(struct z52_nav *n);
@@ -282,6 +285,38 @@ static uint64_t z52_menu_parent_refresh(
 
 /* ---- Unified ViewStack -> Native Sub-Page Renderer ---- */
 
+static uint32_t find_first_enabled_row(const z52_ui_view_snapshot_t *snap, uint32_t visible) {
+    if (!snap || visible == 0u || !snap->is_row_disabled) {
+        return 0u;
+    }
+    for (uint32_t i = 0u; i < visible; i++) {
+        if (!snap->is_row_disabled(i, snap->row_ctx)) {
+            return i;
+        }
+    }
+    return 0u;
+}
+
+static uint32_t step_enabled_row(
+    const z52_ui_view_snapshot_t *snap, uint32_t visible, uint32_t cur, int dir) {
+    if (!snap || visible <= 1u) {
+        return (visible > 0u && cur < visible) ? cur : 0u;
+    }
+    uint32_t base = (cur < visible) ? cur : 0u;
+    for (uint32_t step = 1u; step < visible; step++) {
+        uint32_t cand = (dir > 0)
+            ? ((base + step) % visible)
+            : ((base + visible - step) % visible);
+        if (!snap->is_row_disabled || !snap->is_row_disabled(cand, snap->row_ctx)) {
+            return cand;
+        }
+    }
+    if (!snap->is_row_disabled || !snap->is_row_disabled(base, snap->row_ctx)) {
+        return base;
+    }
+    return find_first_enabled_row(snap, visible);
+}
+
 static void render_view_snapshot(void *window, const z52_menu_entry_t *entry, const z52_ui_view_snapshot_t *snap, int is_entry) {
     z52_ui_shared_ram_t *r = z52_ui_ram();
     uint64_t page = k_sub_page_va[entry->sub_domain];
@@ -341,14 +376,18 @@ static void render_view_snapshot(void *window, const z52_menu_entry_t *entry, co
         if (rw) {
             menu_bind_utf8(rw, entry->row_slot_base + i);
             uint32_t disabled = (snap->is_row_disabled && snap->is_row_disabled(i, snap->row_ctx)) ? 1u : 0u;
+            fw_menu_set_item_disabled(window, entry->opt_item_base + i, disabled);
             fw_widget_set_enabled(rw, disabled ? 0u : 1u);
         }
     }
     *(volatile uint16_t *)(uintptr_t)(page + 0x20u) = (uint16_t)visible;
     z52_mem_wmb();
 
-    /* 5. Cursor & optional checkmark */
+    /* 5. Cursor & optional checkmark (never leave focus on a disabled row) */
     uint32_t cursor = (visible > 0u && snap->cursor < visible) ? (uint32_t)snap->cursor : 0u;
+    if (visible > 0u && snap->is_row_disabled && snap->is_row_disabled(cursor, snap->row_ctx)) {
+        cursor = find_first_enabled_row(snap, visible);
+    }
     if (is_entry) {
         if (fw_entry_guard() != 1u) {
             uint64_t w = (uint64_t)(uintptr_t)window;
@@ -623,6 +662,15 @@ static void dispatch_subpage_fw_event(struct z52_nav *n, uint32_t fw_evt, int16_
         z52_widget_post_dispatch(vs, (void *)entry->page_ctx);
         z52_ui_view_snapshot_t snap;
         if (z52_widget_build_top_snapshot(vs, lang, entry->page_ctx, &snap)) {
+            uint32_t vis = (snap.row_count <= entry->capacity) ? (uint32_t)snap.row_count : entry->capacity;
+            if (vis > 0u && snap.cursor < vis && snap.is_row_disabled &&
+                snap.is_row_disabled(snap.cursor, snap.row_ctx)) {
+                uint32_t fb = find_first_enabled_row(&snap, vis);
+                if (vs->depth > 0u) {
+                    vs->frames[vs->depth - 1u].row = (uint16_t)fb;
+                }
+                snap.cursor = (uint16_t)fb;
+            }
             if (snap.stays_on_pick || fw_evt != Z52_FW_EVT_OK) {
                 redraw_active_subpage(n->window, entry, &snap);
             }
@@ -713,6 +761,101 @@ void z52_menu_dial_dec_custom(struct z52_nav *n) {
 
 void z52_menu_dial_inc_custom(struct z52_nav *n) {
     dispatch_subpage_fw_event(n, Z52_FW_EVT_MAIN_DIAL_R, 1);
+}
+
+static int resolve_active_panel(
+    struct z52_nav *n,
+    const z52_menu_entry_t **out_entry,
+    z52_view_stack_t **out_vs,
+    z52_ui_view_snapshot_t *out_snap,
+    uint32_t *out_visible,
+    uint32_t *out_row) {
+    if (!n || !n->window) {
+        return 0;
+    }
+    uint64_t w = (uint64_t)(uintptr_t)n->window;
+    uint64_t page_va = *(volatile const uint64_t *)(uintptr_t)(w + 0x50u);
+    int sub_domain = -1;
+    for (uint32_t d = 0u; d < Z52_SUB_DOMAIN_COUNT; d++) {
+        if (page_va == k_sub_page_va[d]) {
+            sub_domain = (int)d;
+            break;
+        }
+    }
+    if (sub_domain < 0) {
+        return 0;
+    }
+    int idx = find_active_custom_item_in_domain((uint32_t)sub_domain);
+    if (idx < 0) {
+        return 0;
+    }
+    const z52_menu_entry_t *entry = &k_z52_menu_entries[(uint32_t)idx];
+    uint32_t lang = z52_ui_effective_lang();
+    z52_ui_ram()->active_lang = lang;
+    z52_view_stack_t *vs = z52_ui_view_stack();
+    if (!z52_view_current(vs)) {
+        recover_root_subpage(n->window, (uint32_t)idx, entry, lang);
+        return 0;
+    }
+    if (!z52_widget_build_top_snapshot(vs, lang, entry->page_ctx, out_snap)) {
+        return 0;
+    }
+    uint32_t visible = (out_snap->row_count <= entry->capacity)
+        ? (uint32_t)out_snap->row_count : entry->capacity;
+    uint32_t row = (uint32_t)*(volatile const uint16_t *)(uintptr_t)(w + 0x32u) +
+                   (uint32_t)*(volatile const uint16_t *)(uintptr_t)(w + 0x58u);
+    *out_entry   = entry;
+    *out_vs      = vs;
+    *out_visible = visible;
+    *out_row     = row;
+    return 1;
+}
+
+static void z52_menu_panel_move(struct z52_nav *n, int dir) {
+    const z52_menu_entry_t *entry = (const z52_menu_entry_t *)0;
+    z52_view_stack_t *vs = (z52_view_stack_t *)0;
+    z52_ui_view_snapshot_t snap;
+    uint32_t visible = 0u, cur = 0u;
+    if (!resolve_active_panel(n, &entry, &vs, &snap, &visible, &cur) || visible == 0u) {
+        return;
+    }
+    uint32_t next = step_enabled_row(&snap, visible, cur, dir);
+    int cur_ok = (cur < visible) && (!snap.is_row_disabled || !snap.is_row_disabled(cur, snap.row_ctx));
+    if (next == cur && cur_ok) {
+        return;
+    }
+    vs->frames[vs->depth - 1u].row = (uint16_t)next;
+    snap.cursor = (uint16_t)next;
+    redraw_active_subpage(n->window, entry, &snap);
+}
+
+void z52_menu_panel_up_custom(struct z52_nav *n) {
+    z52_menu_panel_move(n, -1);
+}
+
+void z52_menu_panel_down_custom(struct z52_nav *n) {
+    z52_menu_panel_move(n, 1);
+}
+
+void z52_menu_panel_ok_custom(struct z52_nav *n) {
+    const z52_menu_entry_t *entry = (const z52_menu_entry_t *)0;
+    z52_view_stack_t *vs = (z52_view_stack_t *)0;
+    z52_ui_view_snapshot_t snap;
+    uint32_t visible = 0u, row = 0u;
+    if (!resolve_active_panel(n, &entry, &vs, &snap, &visible, &row)) {
+        fw_menu_goto_page(0x6E3u);
+        return;
+    }
+    if (visible > 0u && row < visible && snap.is_row_disabled &&
+        snap.is_row_disabled(row, snap.row_ctx)) {
+        /* Disabled row tapped or OK'd: stay on panel and snap highlight to an enabled row. */
+        uint32_t fb = find_first_enabled_row(&snap, visible);
+        vs->frames[vs->depth - 1u].row = (uint16_t)fb;
+        snap.cursor = (uint16_t)fb;
+        redraw_active_subpage(n->window, entry, &snap);
+        return;
+    }
+    fw_menu_goto_page(0x6E3u);
 }
 
 int z52_menu_query_row_bar(uint32_t row, z52_ui_row_bar_t *out) {

@@ -3,12 +3,14 @@
 #include "z52_ui_bar_pngs_gen.h"
 
 /*
- * Pure read-only native Slot 43 PNG selector for adaptive small-block menu row bars (v3).
+ * Pure read-only native Slot 43 PNG selector for menu row bars & stock toggles (v3).
  *
- * When a custom sub-page with row bars is active (z52_ui_ram()->bar_active == 1),
- * virtual icon IDs Z52_UI_BAR_ICON_BASE..+5 (rows 0..5) resolve to crisp 108x36
- * GRAY8 rounded small-block PNGs composited natively by Nikon's menu engine
- * (automatic white/black/disabled tinting, zero VSYNC race, zero tick overhead).
+ * When a custom sub-page with row bars/toggles is active (z52_ui_ram()->bar_active == 1):
+ *   - SEGMENTS / RADIO rows resolve virtual icon IDs 0x1324..0x1329 to crisp 108x36
+ *     GRAY8 rounded small-block PNGs composited natively by Nikon's menu engine.
+ *   - TOGGLE rows dynamically look up Nikon's genuine 4-state stock ROM RGBA toggle
+ *     icons (ON / ON_DIM / OFF / OFF_DIM) from FW_PNG_ASSET_TABLE_PTR_VA at runtime
+ *     (zero ROM asset bytes redistributed in WL.PATCH).
  * Everywhere else in the camera (bar_active == 0), returns untouched for 100% stock passthrough.
  *
  * ZERO writable .data/.bss, ZERO heap, ZERO libc.
@@ -38,14 +40,24 @@ void z52_ui_bar_select_png(const z52_png_select_req_t *req, z52_png_select_res_t
     }
     const uint8_t *png_data = (const uint8_t *)0;
     uint32_t png_size = 0u;
-    uint8_t eff_mode = bar.disabled ? (uint8_t)Z52_UI_BAR_SEGMENTS : bar.mode;
-    uint8_t eff_val  = bar.disabled ? 0u : bar.value;
-    if (!z52_ui_bar_lookup_png(eff_mode, eff_val, bar.count, &png_data, &png_size)) {
-        return;
+    uint16_t png_flags = (uint16_t)FW_PNG_ASSET_FLAGS_GRAY8;
+    if (bar.mode == (uint8_t)Z52_UI_BAR_TOGGLE) {
+        uint32_t stock_id = (bar.value != 0u)
+            ? (bar.disabled ? (uint32_t)FW_ICON_MENU_TOGGLE_ON_DIM  : (uint32_t)FW_ICON_MENU_TOGGLE_ON)
+            : (bar.disabled ? (uint32_t)FW_ICON_MENU_TOGGLE_OFF_DIM : (uint32_t)FW_ICON_MENU_TOGGLE_OFF);
+        if (!z52_png_lookup_stock_asset(stock_id, &png_data, &png_size, &png_flags)) {
+            return;
+        }
+    } else {
+        uint8_t eff_mode = bar.disabled ? (uint8_t)Z52_UI_BAR_SEGMENTS : bar.mode;
+        uint8_t eff_val  = bar.disabled ? 0u : bar.value;
+        if (!z52_ui_bar_lookup_png(eff_mode, eff_val, bar.count, &png_data, &png_size)) {
+            return;
+        }
     }
     res->png_data     = png_data;
     res->png_size     = png_size;
-    res->flags        = (uint16_t)FW_PNG_ASSET_FLAGS_GRAY8;
+    res->flags        = png_flags;
     res->replace      = 1u;
     res->bypass_cache = 1u;
 }

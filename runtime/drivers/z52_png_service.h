@@ -108,6 +108,35 @@ static inline volatile z52_png_service_state_t *z52_png_service_state(void) {
 }
 #endif
 
+#if defined(FW_PNG_ASSET_COUNT_VA) && defined(FW_PNG_ASSET_TABLE_PTR_VA)
+/* Look up a stock ROM PNG asset directly from Nikon's registered descriptor table (zero ROM copy). */
+static inline int z52_png_lookup_stock_asset(
+    uint32_t icon_id,
+    const uint8_t **out_data,
+    uint32_t *out_size,
+    uint16_t *out_flags) {
+    if (!out_data || !out_size || !out_flags) {
+        return 0;
+    }
+    uint32_t count = *(const volatile uint32_t *)(uintptr_t)FW_PNG_ASSET_COUNT_VA;
+    uint64_t tbl   = *(const volatile uint64_t *)(uintptr_t)FW_PNG_ASSET_TABLE_PTR_VA;
+    if (tbl == 0ULL || icon_id >= count) {
+        return 0;
+    }
+    uint64_t ent   = tbl + (uint64_t)icon_id * 24ULL;
+    uint16_t flags = *(const volatile uint16_t *)(uintptr_t)(ent + 0x00u);
+    uint32_t size  = *(const volatile uint32_t *)(uintptr_t)(ent + 0x04u);
+    uint64_t ptr   = *(const volatile uint64_t *)(uintptr_t)(ent + 0x10u);
+    if (ptr == 0ULL || size == 0u) {
+        return 0;
+    }
+    *out_data  = (const uint8_t *)(uintptr_t)ptr;
+    *out_size  = size;
+    *out_flags = flags;
+    return 1;
+}
+#endif
+
 /* Unified Slot 43 (fw_png_asset_get) before/after hook entry points */
 void z52_png_service_before(uint64_t *regs);
 void z52_png_service_after(uint64_t *regs);

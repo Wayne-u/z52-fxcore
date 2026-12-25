@@ -1,10 +1,12 @@
-"""Pure-stdlib build-time generator for adaptive small-block & stock toggle GRAY8 PNGs (v3).
+"""Pure-stdlib build-time generator for adaptive small-block GRAY8 PNGs (v3).
 
 Generates crisp 108x36 8-bit grayscale (color_type=0) PNGs for Nikon's native
 right-column menu icon slot (Slot 43 png_service, flags=FW_PNG_ASSET_FLAGS_GRAY8).
 Width 108px fits completely inside Nikon's fast Up/Down highlight redraw clip box
-(~104px in 720p), preventing any left-edge block clipping on cursor movement while
-keeping bars and right-aligned stock pill toggle switches pixel-aligned.
+(~104px in 720p), preventing any left-edge block clipping on cursor movement.
+Binary toggle rows (Z52_UI_BAR_TOGGLE) do not embed synthetic PNGs: they resolve
+directly to Nikon's genuine 4-state stock ROM toggle PNGs at runtime via
+z52_png_lookup_stock_asset().
 """
 from __future__ import annotations
 
@@ -19,43 +21,6 @@ UI_BAR_ICON_SLOTS = len(UI_BAR_ICON_IDS)
 
 PNG_W = 108
 PNG_H = 36
-
-# Clean 5x9 bitmap glyphs for stock-style "O", "N", "F" inside toggle pill (scaled 2x -> 10x18)
-_GLYPHS_5X9: dict[str, tuple[str, ...]] = {
-    "O": (
-        ".###.",
-        "#...#",
-        "#...#",
-        "#...#",
-        "#...#",
-        "#...#",
-        "#...#",
-        "#...#",
-        ".###.",
-    ),
-    "N": (
-        "#...#",
-        "##..#",
-        "##..#",
-        "#.#.#",
-        "#.#.#",
-        "#..##",
-        "#..##",
-        "#...#",
-        "#...#",
-    ),
-    "F": (
-        "#####",
-        "#....",
-        "#....",
-        "#....",
-        "####.",
-        "#....",
-        "#....",
-        "#....",
-        "#....",
-    ),
-}
 
 
 def _png_chunk(tag: bytes, payload: bytes) -> bytes:
@@ -75,19 +40,6 @@ def _encode_gray8_png(w: int, h: int, pixels: bytearray) -> bytes:
         + _png_chunk(b"IDAT", zlib.compress(bytes(raw), 9))
         + _png_chunk(b"IEND", b"")
     )
-
-
-def _rrect_sdf(px: float, py: float, x0: float, y0: float, x1: float, y1: float, r: float) -> float:
-    """Signed distance to axis-aligned rounded rectangle (negative = inside, positive = outside)."""
-    cx = (x0 + x1) * 0.5
-    cy = (y0 + y1) * 0.5
-    hx = (x1 - x0) * 0.5 - r
-    hy = (y1 - y0) * 0.5 - r
-    dx = max(abs(px - cx) - hx, 0.0)
-    dy = max(abs(py - cy) - hy, 0.0)
-    if dx > 0.0 or dy > 0.0:
-        return (dx * dx + dy * dy) ** 0.5 - r
-    return max(abs(px - cx) - (x1 - x0) * 0.5, abs(py - cy) - (y1 - y0) * 0.5)
 
 
 def _draw_rounded_block(
@@ -133,115 +85,12 @@ def _draw_rounded_block(
                 pixels[py * w + px] = val
 
 
-def _draw_text_2x(pixels: bytearray, w: int, h: int, text: str, x0: int, y0: int, val: int) -> None:
-    """Draw crisp 2x-scaled 5x9 bitmap glyphs with 2px letter spacing."""
-    cx = x0
-    for ch in text:
-        g = _GLYPHS_5X9.get(ch)
-        if g is None:
-            cx += 6
-            continue
-        for ry, row in enumerate(g):
-            for rx, bit in enumerate(row):
-                if bit != "#":
-                    continue
-                for sy in range(2):
-                    py = y0 + ry * 2 + sy
-                    if py < 0 or py >= h:
-                        continue
-                    for sx in range(2):
-                        px = cx + rx * 2 + sx
-                        if 0 <= px < w:
-                            pixels[py * w + px] = val
-        cx += 10 + 3  # 10px glyph + 3px tracking
-
-
-def render_toggle_png(on: bool) -> bytes:
-    """Render stock Nikon right-aligned pill toggle switch (108x36 GRAY8).
-
-    Matches Nikon Z5 II native toggle style (e.g. page 0x02E 'Enable DX image size'):
-      - OFF: right-aligned hollow pill capsule + left vertical oval knob + crisp 'OFF'
-      - ON:  right-aligned solid bright pill capsule + knocked-out 'ON' + right framed vertical oval knob
-    """
-    pixels = bytearray(PNG_W * PNG_H)
-    pill_w = 96.0
-    pill_h = 30.0
-    x1 = float(PNG_W - 4)  # right-aligned with 4px right padding (matches bars)
-    x0 = x1 - pill_w
-    y0 = (PNG_H - pill_h) * 0.5
-    y1 = y0 + pill_h
-    r_pill = 15.0
-
-    # Vertical oval knob dimensions inside capsule
-    knob_w = 18.0
-    knob_h = 22.0
-    knob_r = 8.5
-    ky0 = (PNG_H - knob_h) * 0.5
-    ky1 = ky0 + knob_h
-    if on:
-        kx1 = x1 - 5.0
-        kx0 = kx1 - knob_w
-    else:
-        kx0 = x0 + 5.0
-        kx1 = kx0 + knob_w
-
-    for py in range(PNG_H):
-        fy = py + 0.5
-        for px in range(PNG_W):
-            fx = px + 0.5
-            dp = _rrect_sdf(fx, fy, x0, y0, x1, y1, r_pill)
-            if dp > 0.75:
-                continue
-            cov_p = max(0.0, min(1.0, 0.75 - dp))
-            dk = _rrect_sdf(fx, fy, kx0, ky0, kx1, ky1, knob_r)
-
-            if on:
-                # Bright solid capsule; knob has a crisp dark ring separating it from the filled track
-                val = 255.0 * cov_p
-                if dk <= 2.2:
-                    if dk >= -0.2:
-                        # 2.4px dark separation ring around knob
-                        ring_cov = max(0.0, min(1.0, min(2.2 - dk, dk + 0.8)))
-                        val = val * (1.0 - ring_cov)
-                    else:
-                        # Solid bright inner knob
-                        val = 255.0
-                pixels[py * PNG_W + px] = int(round(max(0.0, min(255.0, val))))
-            else:
-                # Hollow capsule with 2px border; left vertical oval knob with 2px border + soft tint
-                val = 0.0
-                if dp >= -2.2:
-                    border_cov = min(cov_p, max(0.0, min(1.0, dp + 2.4)))
-                    val = max(val, 175.0 * border_cov)
-                if dk <= 0.75:
-                    cov_k = max(0.0, min(1.0, 0.75 - dk))
-                    if dk >= -2.0:
-                        val = max(val, 195.0 * cov_k)
-                    else:
-                        val = max(val, 80.0 * cov_k)
-                pixels[py * PNG_W + px] = int(round(max(0.0, min(255.0, val))))
-
-    # Text inside capsule: 'ON' on left (knocked out to 0) when ON; 'OFF' on right (bright 210) when OFF
-    ty = (PNG_H - 18) // 2
-    if on:
-        # 'ON' = 2*10 + 3 = 23px wide, centered in left track [x0+10 .. kx0-4]
-        _draw_text_2x(pixels, PNG_W, PNG_H, "ON", int(x0 + 20), ty, 0)
-    else:
-        # 'OFF' = 3*10 + 6 = 36px wide, centered in right track [kx1+4 .. x1-8]
-        _draw_text_2x(pixels, PNG_W, PNG_H, "OFF", int(kx1 + 12), ty, 210)
-
-    return _encode_gray8_png(PNG_W, PNG_H, pixels)
-
-
 def render_bar_png(mode: int, value: int, count: int) -> bytes:
-    """Render an adaptive N-block rounded bar PNG or stock toggle switch PNG (108x36 GRAY8).
+    """Render an adaptive N-block rounded bar PNG (108x36 GRAY8).
 
     mode == 1 (SEGMENTS): blocks 0..value-1 filled (value=0 -> all dim)
     mode == 2 (RADIO):    only block `value` filled (0..count-1)
-    mode == 3 (TOGGLE):   stock Nikon right-aligned pill switch (0=OFF, 1=ON)
     """
-    if mode == 3:
-        return render_toggle_png(value != 0)
     pixels = bytearray(PNG_W * PNG_H)
     gap = 5 if count <= 4 else 3
     usable_w = 98
@@ -249,7 +98,7 @@ def render_bar_png(mode: int, value: int, count: int) -> bytes:
     bh = 18
     r = 4 if bw >= 14 else 2
     total_w = count * bw + (count - 1) * gap
-    start_x = (PNG_W - 4) - total_w  # right-aligned with 4px right padding (matches toggle pill)
+    start_x = (PNG_W - 4) - total_w  # right-aligned with 4px right padding
     y0 = (PNG_H - bh) // 2
 
     for k in range(count):
@@ -265,13 +114,13 @@ def render_bar_png(mode: int, value: int, count: int) -> bytes:
 
 
 def generate_ui_bar_pngs_header(out_path: Path, counts: tuple[int, ...] = (3, 4)) -> None:
-    """Emit gen/z52_ui_bar_pngs_gen.h with adaptive small-block & stock toggle GRAY8 PNGs."""
+    """Emit gen/z52_ui_bar_pngs_gen.h with adaptive small-block GRAY8 PNGs."""
     unique_counts = sorted({c for c in counts if 2 <= c <= 8})
     if not unique_counts:
         unique_counts = [3, 4]
 
     lines: list[str] = [
-        "/* Auto-generated adaptive small-block & stock toggle GRAY8 PNG icons. Do not edit. */",
+        "/* Auto-generated adaptive small-block GRAY8 PNG icons. Do not edit. */",
         "#ifndef Z52_UI_BAR_PNGS_GEN_H",
         "#define Z52_UI_BAR_PNGS_GEN_H",
         "",
@@ -309,14 +158,6 @@ def generate_ui_bar_pngs_header(out_path: Path, counts: tuple[int, ...] = (3, 4)
             hex_bytes = ", ".join(f"0x{b:02x}u" for b in png)
             lines.append(f"static const uint8_t {sym}[{len(png)}] = {{ {hex_bytes} }};")
             entries.append((2, val, cnt, sym, len(png)))
-
-    # Mode 3: TOGGLE (stock right-aligned pill switch: value 0=OFF, 1=ON, count=2)
-    for val in (0, 1):
-        sym = f"k_z52_bar_tog_v{val}"
-        png = render_toggle_png(val != 0)
-        hex_bytes = ", ".join(f"0x{b:02x}u" for b in png)
-        lines.append(f"static const uint8_t {sym}[{len(png)}] = {{ {hex_bytes} }};")
-        entries.append((3, val, 2, sym, len(png)))
 
     lines.extend([
         "",
