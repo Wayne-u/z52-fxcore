@@ -81,8 +81,16 @@ PERSIST_MAGIC_MASK = 0xE000
 PERSIST_MAGIC_VAL = 0xA000
 
 SOCK_DEFAULT = RUN_DIR / "qmp.sock"
+MANIFEST_SD_DEBUG = ROOT / "build" / "sd_card_debug" / "patch_manifest.json"
+MANIFEST_SD_RELEASE = ROOT / "build" / "sd_card" / "patch_manifest.json"
 MANIFEST_DEFAULT = ROOT / "build" / "default" / "manifest.json"
 MANIFEST_FULL = ROOT / "build" / "full" / "manifest.json"
+DEFAULT_MANIFEST_CANDIDATES = (
+    MANIFEST_SD_DEBUG,
+    MANIFEST_SD_RELEASE,
+    MANIFEST_FULL,
+    MANIFEST_DEFAULT,
+)
 
 PHOTO_LUT_HEADER = ROOT / "features" / "photo" / "photo_lut" / "photo_lut.h"
 LOG_LUT_HEADER = ROOT / "features" / "video" / "log_lut" / "z52_log_lut.h"
@@ -282,18 +290,16 @@ def _parse_c_struct_layout(
 
 
 def resolve_feature_ram_va(manifest_path: Path | None, feature_name: str) -> int:
-    candidates = [manifest_path] if manifest_path is not None else [MANIFEST_FULL, MANIFEST_DEFAULT]
+    candidates = (manifest_path,) if manifest_path is not None else DEFAULT_MANIFEST_CANDIDATES
     for path in candidates:
         if path.exists():
             m = json.loads(path.read_text(encoding="utf-8"))
             slots = m.get("ram_slots", {})
             if feature_name in slots:
                 return int(slots[feature_name]["va"])
-    if feature_name == "log":
-        return STATE_RAM_VA + CORE_RAM_SIZE
     raise RuntimeError(
         f"Feature '{feature_name}' RAM slot not found in {[str(p) for p in candidates]}. "
-        "Pass --manifest build/<name>/manifest.json."
+        "Pass --manifest <path-to-manifest.json>."
     )
 
 

@@ -754,7 +754,7 @@ class TestSymbolShellAndGdbStub(unittest.TestCase):
         sh = Z52PtpShell(_FilterMockClient(), color=False)
         buf = io.StringIO()
         with redirect_stdout(buf):
-            sh.onecmd("tasks --grep lv")
+            sh.onecmd("tasks --grep lv_disp")
             sh.onecmd("tasks --core 0 --stat 0x01")
             sh.onecmd('log --grep "[FX]"')
             sh.onecmd('log --exclude "[mod "')

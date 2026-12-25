@@ -128,7 +128,9 @@ if [[ -n "$TRACE_CALLS" ]]; then
 fi
 
 if [[ "$HEADLESS" -eq 1 ]]; then
-  MACHINE+=",scanout-dump=$RUN_DIR/frame.ppm"
+  if [[ "$WAKE_HUD" -eq 0 ]]; then
+    MACHINE+=",scanout-dump=$RUN_DIR/frame.ppm"
+  fi
   CMD+=(-machine "$MACHINE" -display none -qmp "unix:$RUN_DIR/qmp.sock,server,nowait" "${EXTRA_QEMU_ARGS[@]}")
   [[ "$TIMEOUT_SEC" -eq 0 ]] && TIMEOUT_SEC=22
 
@@ -137,37 +139,54 @@ if [[ "$HEADLESS" -eq 1 ]]; then
   echo "    Log: $RUN_DIR/z52_run.log"
 
   if [[ "$WAKE_HUD" -eq 1 ]]; then
+    rm -f "$OUT_PNG"
     "${CMD[@]}" > "$RUN_DIR/z52_run.log" 2>&1 &
     QPID=$!
     trap 'kill "$QPID" 2>/dev/null || true' EXIT
-    for _ in $(seq 1 $((TIMEOUT_SEC * 2))); do
-      grep -qE "direct input \(live view\)|Z63_SCANOUT: first frame" "$RUN_DIR/z52_run.log" 2>/dev/null && break
-      kill -0 "$QPID" 2>/dev/null || break
-      sleep 0.5
-    done
-    sleep 2
-    python3 - "$RUN_DIR/qmp.sock" <<'PY'
-import sys, socket, json, time
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.connect(sys.argv[1])
-def recv():
-    b = b""
-    while b"\n" not in b:
-        b += s.recv(4096)
-    return b.decode()
-recv()
-s.sendall(b'{"execute":"qmp_capabilities"}\n'); recv()
-for pin in ("F8", "F9", "F10"):
-    s.sendall(json.dumps({"execute":"qom-set","arguments":{"path":"/machine","property":"mcu-pins","value":f"{pin}=0"}}).encode() + b"\n"); recv()
-    time.sleep(0.3)
-    s.sendall(json.dumps({"execute":"qom-set","arguments":{"path":"/machine","property":"mcu-pins","value":f"{pin}=1"}}).encode() + b"\n"); recv()
-    time.sleep(0.5)
-time.sleep(1.5)
-s.sendall(b'{"execute":"quit"}\n'); recv()
+    python3 - "$ROOT_DIR" "$RUN_DIR/qmp.sock" "$OUT_PNG" "$TIMEOUT_SEC" "$QPID" <<'PY'
+import os, sys, time
+from pathlib import Path
+
+root, sock, out_png, timeout_s, qpid = (
+    sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), float(sys.argv[4]), int(sys.argv[5])
+)
+sys.path.insert(0, root)
+from tools.qemu_harness import Z52Qmp
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+with Z52Qmp.connect_when_ready(sock, timeout=min(timeout_s, 30.0)) as q:
+    q.wait_liveview(timeout=timeout_s)
+    for pin in ("F8", "F9", "F10"):
+        q.cmd("qom-set", {"path": "/machine", "property": "mcu-pins", "value": f"{pin}=0"})
+        time.sleep(0.3)
+        q.cmd("qom-set", {"path": "/machine", "property": "mcu-pins", "value": f"{pin}=1"})
+        time.sleep(0.5)
+    q.snap(out_png, wait=1.5)
+    q.cmd("quit")
+if pid_alive(qpid):
+    time.sleep(0.2)
 PY
     wait "$QPID" 2>/dev/null || true
+    trap - EXIT
   else
     timeout "$TIMEOUT_SEC" "${CMD[@]}" > "$RUN_DIR/z52_run.log" 2>&1 || true
+    if [[ -f "$RUN_DIR/frame.ppm" ]]; then
+      python3 - "$ROOT_DIR" "$RUN_DIR/frame.ppm" "$OUT_PNG" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from tools.qemu_harness import Frame
+fr = Frame.read(Path(sys.argv[2]))
+fr.save(Path(sys.argv[3]))
+print(f"[+] Saved screenshot: {sys.argv[3]} ({fr.width}x{fr.height})")
+PY
+    fi
   fi
 
   grep -E "SCANOUT:|stopping|Z63_GFX: first" "$RUN_DIR/z52_run.log" | tail -n 15 || true
@@ -175,26 +194,10 @@ PY
     echo "=== Hook Calls ($RUN_DIR/z52_trace.log) ==="
     grep " call " "$RUN_DIR/z52_trace.log" | head -n 30 || true
   fi
-  if [[ -f "$RUN_DIR/frame.ppm" ]]; then
-    python3 - "$RUN_DIR/frame.ppm" "$OUT_PNG" <<'PY'
-import sys, struct, zlib
-f = open(sys.argv[1], 'rb')
-f.readline()
-line = f.readline()
-while line.startswith(b'#'): line = f.readline()
-w, h = map(int, line.split())
-f.readline()
-rgb = f.read()
-def chunk(t, d):
-    return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
-raw = b''.join(b'\x00' + rgb[y*w*3:(y+1)*w*3] for y in range(h))
-ihdr = struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)
-png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b'')
-open(sys.argv[2], 'wb').write(png)
-print(f"[+] Saved screenshot: {sys.argv[2]} ({w}x{h})")
-PY
+  if [[ -f "$OUT_PNG" ]]; then
+    [[ "$WAKE_HUD" -eq 1 ]] && echo "[+] Saved HUD screenshot via QMP screendump: $OUT_PNG"
   else
-    echo "[!] No frame.ppm produced. Inspect $RUN_DIR/z52_run.log" >&2
+    echo "[!] No screenshot produced ($OUT_PNG). Inspect $RUN_DIR/z52_run.log" >&2
     exit 1
   fi
 else

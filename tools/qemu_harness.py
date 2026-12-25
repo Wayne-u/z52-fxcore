@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import socket
 import struct
 import subprocess
@@ -50,7 +51,8 @@ QEMU_VFS_ALIGN = 64
 QEMU_VFS_FLAG_READY = 1
 
 RUN_DIR = Path(os.environ.get("Z52_RUN_DIR", str(Path.home() / "z52-qemu-build" / "run_z52")))
-QEMU_BIN = Path.home() / "z52-qemu-build" / "qemu-z63" / "build" / "qemu-system-aarch64"
+QEMU_DIR = Path(os.environ.get("Z52_QEMU_DIR", str(Path.home() / "z52-qemu-build" / "qemu-z63")))
+QEMU_BIN = QEMU_DIR / "build" / "qemu-system-aarch64"
 DEFAULT_USBIP_SOCK = RUN_DIR / "usbip.sock"
 
 LOADER_ST = {
@@ -113,6 +115,7 @@ class Frame:
         stride = self.width * 3
         raw = b"".join(b"\x00" + self.rgb[i : i + stride] for i in range(0, len(self.rgb), stride))
         ihdr = struct.pack(">IIBBBBB", self.width, self.height, 8, 2, 0, 0, 0)
+        png.parent.mkdir(parents=True, exist_ok=True)
         png.write_bytes(
             b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
             + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
@@ -124,6 +127,7 @@ class GdbSession:
 
     def __init__(self, host: str, port: int, timeout: float = 10.0) -> None:
         self.s = socket.create_connection((host, port), timeout=timeout)
+        self._buf = b""
         self.s.sendall(b"+")
 
     def __enter__(self) -> GdbSession:
@@ -140,21 +144,30 @@ class GdbSession:
             except OSError:
                 pass
 
+    def _recv_pkt(self) -> str:
+        while True:
+            start = self._buf.find(b"$")
+            if start >= 0:
+                if start > 0:
+                    self._buf = self._buf[start:]
+                end = self._buf.find(b"#", 1)
+                if end >= 0 and len(self._buf) >= end + 3:
+                    body = self._buf[1:end]
+                    self._buf = self._buf[end + 3 :]
+                    self.s.sendall(b"+")
+                    return body.decode(errors="replace")
+            elif self._buf:
+                # Discard leading '+' / '-' ACK bytes before the next '$' frame.
+                self._buf = b""
+            chunk = self.s.recv(4096)
+            if not chunk:
+                return ""
+            self._buf += chunk
+
     def send_pkt(self, payload: str) -> str:
         csum = sum(payload.encode()) & 0xFF
         self.s.sendall(f"${payload}#{csum:02x}".encode())
-        buf = b""
-        while True:
-            chunk = self.s.recv(4096)
-            if not chunk:
-                break
-            buf += chunk
-            if b"#" in buf and len(buf.split(b"#", 1)[1]) >= 2:
-                break
-        self.s.sendall(b"+")
-        if b"$" in buf:
-            return buf.split(b"$", 1)[1].split(b"#", 1)[0].decode(errors="replace")
-        return ""
+        return self._recv_pkt()
 
     def read_bytes(self, addr: int, length: int, chunk_size: int = 1024) -> bytes:
         out = bytearray()
@@ -189,10 +202,11 @@ class Z52Qmp:
     _STATEFUL_PREFIXES = ("lever=", "mode=", "power=")
 
     def __init__(self, sock_path: Path, *, timeout: float = 20.0) -> None:
+        self.sock_path = Path(sock_path)
         self.s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             self.s.settimeout(timeout)
-            self.s.connect(str(sock_path))
+            self.s.connect(str(self.sock_path))
             self._buf = b""
             self._recv()
             self.cmd("qmp_capabilities")
@@ -200,14 +214,28 @@ class Z52Qmp:
             self.close()
             raise
 
+    def _run_dir(self) -> Path:
+        sp = getattr(self, "sock_path", None)
+        return sp.parent if isinstance(sp, Path) else RUN_DIR
+
     @classmethod
     def connect_when_ready(
-        cls, sock_path: Path, *, timeout: float = 25.0, socket_timeout: float = 20.0
+        cls,
+        sock_path: Path,
+        *,
+        timeout: float = 25.0,
+        socket_timeout: float = 20.0,
+        proc: subprocess.Popen[Any] | None = None,
+        log_path: Path | None = None,
     ) -> Z52Qmp:
         """Wait until QEMU creates and binds qmp.sock, then return a ready Z52Qmp."""
         deadline = time.monotonic() + timeout
         last_err: Exception | None = None
         while True:
+            if proc is not None and proc.poll() is not None:
+                raise RuntimeError(
+                    f"QEMU exited prematurely (rc={proc.returncode}) before QMP ready{_tail_log(log_path)}"
+                )
             remaining = deadline - time.monotonic()
             if sock_path.exists() and remaining > 0:
                 try:
@@ -217,7 +245,9 @@ class Z52Qmp:
                 except (OSError, EOFError) as exc:
                     last_err = exc
             if time.monotonic() >= deadline:
-                raise TimeoutError(f"Timed out connecting to QMP socket {sock_path}: {last_err}")
+                raise TimeoutError(
+                    f"Timed out connecting to QMP socket {sock_path}: {last_err}{_tail_log(log_path)}"
+                )
             time.sleep(0.15)
 
     def close(self) -> None:
@@ -332,7 +362,7 @@ class Z52Qmp:
             time.sleep(delay)
 
     def _capture(self) -> Frame:
-        ppm = RUN_DIR / "live_snap.ppm"
+        ppm = self._run_dir() / "live_snap.ppm"
         ppm.unlink(missing_ok=True)
         self.cmd("screendump", {"filename": str(ppm)})
         return Frame.read(ppm)
@@ -414,7 +444,7 @@ class Z52Qmp:
                 streak = 0
             last = pixels
             if time.monotonic() >= deadline:
-                diagnostic = out_png.with_suffix(".timeout.png") if out_png else RUN_DIR / "last_timeout.png"
+                diagnostic = out_png.with_suffix(".timeout.png") if out_png else self._run_dir() / "last_timeout.png"
                 frame.save(diagnostic)
                 raise TimeoutError(
                     f"ready={ready}, changed={pixels != baseline}, stable={streak}/{samples}, "
@@ -756,12 +786,34 @@ def inject_mailbox(
         qmp.ensure_running()
 
 
-def wait_usbip_socket(sock_path: Path = DEFAULT_USBIP_SOCK, *, timeout: float = 20.0) -> Path:
+def _tail_log(log_path: Path | None, lines: int = 20) -> str:
+    if log_path is None or not log_path.is_file():
+        return ""
+    try:
+        tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]
+    except OSError:
+        return ""
+    if not tail:
+        return ""
+    return f"\n--- {log_path} (last {len(tail)} lines) ---\n" + "\n".join(tail)
+
+
+def wait_usbip_socket(
+    sock_path: Path = DEFAULT_USBIP_SOCK,
+    *,
+    timeout: float = 20.0,
+    proc: subprocess.Popen[Any] | None = None,
+    log_path: Path | None = None,
+) -> Path:
     """Wait until QEMU binds its USB/IP unix socket."""
     deadline = time.monotonic() + timeout
     while not sock_path.exists():
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(
+                f"QEMU exited prematurely (rc={proc.returncode}) before USB/IP socket ready{_tail_log(log_path)}"
+            )
         if time.monotonic() >= deadline:
-            raise TimeoutError(f"Timed out waiting for USB/IP socket {sock_path}")
+            raise TimeoutError(f"Timed out waiting for USB/IP socket {sock_path}{_tail_log(log_path)}")
         time.sleep(0.15)
     return sock_path
 
@@ -774,49 +826,81 @@ class QemuSession:
         fw_path: Path,
         *,
         log_path: Path,
-        usbip_sock: Path | None = DEFAULT_USBIP_SOCK,
+        usbip_sock: Path | None = None,
         qmp_sock: Path | None = None,
+        gdb_port: int | None = 1234,
         extra_args: Sequence[str] = (),
         wait_liveview_mode: int | None = 0,
         qmp_timeout: float = 30.0,
         liveview_timeout: float = 35.0,
+        boot_retries: int = 1,
     ) -> None:
+        if boot_retries < 0:
+            raise ValueError("boot_retries must be >= 0")
         self.fw_path = Path(fw_path)
         self.log_path = Path(log_path)
         self.usbip_sock = usbip_sock
         self.qmp_sock = qmp_sock or (RUN_DIR / "qmp.sock")
+        self.gdb_port = gdb_port
         self.extra_args = list(extra_args)
         self.wait_liveview_mode = wait_liveview_mode
         self.qmp_timeout = qmp_timeout
         self.liveview_timeout = liveview_timeout
+        self.boot_retries = boot_retries
         self._log_fh: Any = None
         self.proc: subprocess.Popen[bytes] | None = None
         self.qmp: Z52Qmp | None = None
 
     def __enter__(self) -> QemuSession:
         RUN_DIR.mkdir(parents=True, exist_ok=True)
+        self.qmp_sock.parent.mkdir(parents=True, exist_ok=True)
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        self.qmp_sock.unlink(missing_ok=True)
-        if self.usbip_sock is not None:
-            self.usbip_sock.unlink(missing_ok=True)
 
         cmd = [str(ROOT / "qemu" / "run_z52.sh"), "--fw", str(self.fw_path)]
         if self.usbip_sock is not None:
             cmd.extend(["--usbip", str(self.usbip_sock)])
-        cmd.extend(["-display", "none", "-s", *self.extra_args])
+        cmd.extend(["-display", "none"])
+        if self.gdb_port is not None:
+            cmd.extend(["-gdb", f"tcp::{self.gdb_port}"])
+        cmd.extend(self.extra_args)
 
-        self._log_fh = self.log_path.open("wb")
-        try:
-            self.proc = subprocess.Popen(cmd, stdout=self._log_fh, stderr=subprocess.STDOUT)
-            self.qmp = Z52Qmp.connect_when_ready(self.qmp_sock, timeout=self.qmp_timeout)
+        for attempt in range(self.boot_retries + 1):
+            self.qmp_sock.unlink(missing_ok=True)
             if self.usbip_sock is not None:
-                wait_usbip_socket(self.usbip_sock, timeout=20.0)
-            if self.wait_liveview_mode is not None:
-                self.qmp.wait_liveview(mode=self.wait_liveview_mode, timeout=self.liveview_timeout)
-            return self
-        except BaseException:
-            self.__exit__(None, None, None)
-            raise
+                self.usbip_sock.unlink(missing_ok=True)
+
+            self._log_fh = self.log_path.open("wb")
+            try:
+                self.proc = subprocess.Popen(
+                    cmd,
+                    stdout=self._log_fh,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+                self.qmp = Z52Qmp.connect_when_ready(
+                    self.qmp_sock,
+                    timeout=self.qmp_timeout,
+                    proc=self.proc,
+                    log_path=self.log_path,
+                )
+                if self.usbip_sock is not None:
+                    wait_usbip_socket(
+                        self.usbip_sock,
+                        timeout=20.0,
+                        proc=self.proc,
+                        log_path=self.log_path,
+                    )
+                if self.wait_liveview_mode is not None:
+                    self.qmp.wait_liveview(mode=self.wait_liveview_mode, timeout=self.liveview_timeout)
+                return self
+            except TimeoutError:
+                self.__exit__(None, None, None)
+                if attempt >= self.boot_retries:
+                    raise
+            except BaseException:
+                self.__exit__(None, None, None)
+                raise
+        raise AssertionError("unreachable")
 
     def __exit__(self, *_exc: object) -> None:
         if self.qmp is not None:
@@ -827,11 +911,31 @@ class QemuSession:
             self.qmp.close()
             self.qmp = None
         if self.proc is not None:
+            pid = self.proc.pid
             try:
-                self.proc.terminate()
-                self.proc.wait(timeout=5)
-            except Exception:
-                self.proc.kill()
+                self.proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                for sig, wait_s in ((signal.SIGTERM, 3), (signal.SIGKILL, 2)):
+                    try:
+                        os.killpg(pid, sig)
+                    except ProcessLookupError:
+                        break
+                    except PermissionError:
+                        if sig == signal.SIGTERM:
+                            self.proc.terminate()
+                        else:
+                            self.proc.kill()
+                    try:
+                        self.proc.wait(timeout=wait_s)
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
+            finally:
+                # Reap any remaining children in the session process group (e.g. stderr grep filter).
+                try:
+                    os.killpg(pid, signal.SIGTERM)
+                except (ProcessLookupError, PermissionError):
+                    pass
             self.proc = None
         if self._log_fh is not None:
             self._log_fh.close()

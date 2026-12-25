@@ -243,3 +243,77 @@ class TestQemuHarness(unittest.TestCase):
 
         with self.assertRaises(FileNotFoundError):
             qh.collect_vfs_dir_files(Path("/nonexistent/z52_vfs_dir"))
+
+    def test_z52_ctl_default_manifests_include_sd_card_and_no_stale_log_fallback(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dbg = root / "sd_card_debug" / "patch_manifest.json"
+            rel = root / "sd_card" / "patch_manifest.json"
+            full = root / "full" / "manifest.json"
+            dflt = root / "default" / "manifest.json"
+            dbg.parent.mkdir(parents=True)
+            dbg.write_text('{"ram_slots": {"log": {"va": 43324999488}}}', encoding="utf-8")
+
+            with patch.object(z52_ctl, "DEFAULT_MANIFEST_CANDIDATES", (dbg, rel, full, dflt)):
+                self.assertEqual(z52_ctl.resolve_feature_ram_va(None, "log"), 43324999488)
+                with self.assertRaisesRegex(RuntimeError, "Pass --manifest"):
+                    z52_ctl.resolve_feature_ram_va(None, "nonexistent_feature")
+
+            dbg.unlink()
+            with patch.object(z52_ctl, "DEFAULT_MANIFEST_CANDIDATES", (dbg, rel, full, dflt)):
+                # Must NOT silently fall back to STATE_RAM_VA + CORE_RAM_SIZE (which now holds `gate`).
+                with self.assertRaisesRegex(RuntimeError, "Pass --manifest"):
+                    z52_ctl.resolve_feature_ram_va(None, "log")
+
+    def test_gdb_session_handles_acks_fragmentation_and_coalesced_frames(self):
+        fake_sock = Mock()
+        fake_sock.recv.side_effect = [
+            b"+$O",
+            b"K#9a+$dead",
+            b"beef#00",
+        ]
+        with patch("tools.qemu_harness.socket.create_connection", return_value=fake_sock):
+            gdb = qh.GdbSession("127.0.0.1", 1234)
+            self.assertEqual(gdb.send_pkt("M1000,1:00"), "OK")
+            self.assertEqual(gdb.send_pkt("m1000,4"), "deadbeef")
+
+    def test_qmp_capture_uses_sock_parent_and_qemu_session_fast_fail_and_cleanup(self):
+        with TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            sock = tmp_dir / "qmp.sock"
+            log = tmp_dir / "qemu.log"
+            log.write_text("line1\nfatal: missing image\n", encoding="utf-8")
+
+            q = object.__new__(Z52Qmp)
+            q.sock_path = sock
+            self.assertEqual(q._run_dir(), tmp_dir)
+
+            dead_proc = Mock()
+            dead_proc.pid = 999999
+            dead_proc.poll.return_value = 1
+            dead_proc.returncode = 1
+            dead_proc.wait.return_value = 1
+
+            def fake_popen(cmd, stdout=None, **kwargs):
+                if stdout is not None:
+                    stdout.write(b"line1\nfatal: missing image\n")
+                    stdout.flush()
+                return dead_proc
+
+            sess = qh.QemuSession(Path("fake.bi"), log_path=log, qmp_sock=sock, qmp_timeout=30.0)
+            self.assertIsNone(sess.usbip_sock)
+            self.assertEqual(sess.gdb_port, 1234)
+
+            with (
+                patch("tools.qemu_harness.subprocess.Popen", side_effect=fake_popen) as popen_mock,
+                patch("tools.qemu_harness.os.killpg") as killpg_mock,
+            ):
+                with self.assertRaisesRegex(RuntimeError, r"(?s)exited prematurely \(rc=1\).*fatal: missing image"):
+                    sess.__enter__()
+
+            cmd = popen_mock.call_args.args[0]
+            self.assertNotIn("--usbip", cmd)
+            self.assertIn("-gdb", cmd)
+            self.assertIn("tcp::1234", cmd)
+            self.assertTrue(popen_mock.call_args.kwargs.get("start_new_session"))
+            killpg_mock.assert_called()

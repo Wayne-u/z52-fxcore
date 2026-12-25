@@ -129,7 +129,7 @@
 
 ## QEMU 机型适配与硬件差异
 
-对应 [z52_qemu_overlay.patch](../../qemu/z52_qemu_overlay.patch)，启动参数见 [run_z52.sh](../../qemu/run_z52.sh)。不可用于推算实机温度、吞吐或时序。
+对应独立 QEMU 仓库 [Wayne-u/z52-qemu](https://github.com/Wayne-u/z52-qemu)，构建与启动脚本见 [setup_qemu.sh](../../qemu/setup_qemu.sh)、[run_z52.sh](../../qemu/run_z52.sh)。不可用于推算实机温度、吞吐或时序。
 
 - **DRAM 与初始页表 (`nikon-z63.c`)**：预置 `0x40200000+0xa00000 → 0xa15c00000`、`0x40c00000+0xa00000 → 0xa16600000`、`0x40168000+0x26000 → 0xa17000000`；挂 `dram`（`0x0A00000000`, 1 GiB）与 `buffer_ext`（`0x0840000000`, 3 GiB）。
 - **双 SD 与 GENADC**：Z5 II 无 CFexpress，增 `z52_sd2_region`/`z52_sd2_phy`（`Z63_TOP_SIZE=0x400`）；`GENADC`（`0x0e002010..1c`）返回 `0x200`（~24.9°C）。
