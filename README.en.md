@@ -29,7 +29,7 @@ Build **a standalone static firmware image** or pair the **FXCore resident Loade
 
 ## Features
 
-The `full` preset includes all ten modules below. See [feature status](docs/FEATURE_STATUS.md) for verification results and hardware limits.
+The `full` preset includes all eleven modules below. See [feature status](docs/FEATURE_STATUS.md) for verification results and hardware limits.
 
 | Area | Feature | How it works |
 | --- | --- | --- |
@@ -40,6 +40,7 @@ The `full` preset includes all ten modules below. See [feature status](docs/FEAT
 | Video | **N-RAW OpenGate (`nraw_opengate`)** | Enables FX `6K` and `4K` in `3:2` OpenGate and `16:9` at `24p`, `25p` or `30p`. Includes four bitrate settings (`Normal`, `Basic`, `Low`, `Fine`), compatible settings storage and MP4 proxy sample aspect ratio (SAR) correction to `27:32`. |
 | Photo color | **16 photo 3D LUT slots (`photo_lut`)** | Slots `01–16` imported directly on-camera from `SD:/IMPORT/PHOTO/*.cube` (OKLab-fitted 4-strength MIPU 2A `.ZPL` stored in `Z52/LIB/PHOTO/`). Scrolling selector and 2-tap delete; hardware `MIPU_LV` preview and still `MIPU 2A` grading support `25%`/`50%`/`75%`/`100%` strength, native Neutral (`0x03C2`) Stage-0 base injection with Stage-2 isolation and the HUD `[PC] LUT` icon. |
 | Photo effects | **Mist and film grain (`photo_fx`)** | White/Black Mist (`1/4`, `1/2`, `1`) and Film Grain (Fuji 400 / HP5, `Low`/`Med`/`High`). Retained-frame Live View preview on slots 53/17, a 16-pixel NEON kernel and single-shot JPEG pre-encode. OSD badges `(MIST)`/`(GRN)`/`(M+G)` sit below Assist. HSFC+ C15/C30 automatically bypass preview, badge and JPEG, then resume in other release modes. |
+| Live Photo | **Continuous Live Photo (`live_photo`)** | Hardware EXPEED 7 Wave5 HEVC (`1280×852 @ 20 Mbps`) 3 s rolling ring buffer + 48 kHz stereo audio (Apple `lpcm` `.MOV` and/or Android `mp4a` AAC-LC embedded `LVP_####.JPG`) + shutter mute. Stored under hidden `DCIM/100LIVE_/`, displays an `◎ LIVE` playback badge, and plays back with sound via `REC` using stock MoviePlay. |
 | Bursts | **RAW pre-release capture (`raw_precapture`)** | Captures HE `RAW+NORMAL` or `RAW` without recompression in `C15` and `C30`. Uses the camera's image quality, release mode and `d3` timing controls. |
 | Exposure | **Live View false color (`false_color`)** | Renders `ARRI IRE` or `SmallHD IRE` at 60 fps and pauses the video monitoring LUT while active. |
 | Audio | **16 electronic shutter sound slots (`shutter_sound`)** | 48 kHz, 16-bit stereo: built-in presets `01–03` (`Leica M`, `Mech DSLR`, `Film Click`) plus slots `04–16` imported on-camera from `SD:/IMPORT/SOUND/*.wav` (converted to `.ZSM` in `Z52/LIB/SOUND/`). Disabled in silent mode. |
@@ -66,7 +67,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 tools/selftest.py
 | `base` | `gate` | Startup controls, persistence, version page and Live View frame handling |
 | `log` | `base` + `log` | Multi-Log recording with N-Log, S-Log3 and Log3G10 |
 | `default` | `log` + `ui_zh` | Adds Simplified Chinese and font fixes in static builds only |
-| `full` | All ten modules | `gate`, `log`, `false_color`, `log_lut`, `ui_zh`, `shutter_sound`, `photo_lut`, `photo_fx`, `nraw_opengate`, `raw_precapture` |
+| `full` | All eleven modules | `gate`, `log`, `false_color`, `log_lut`, `ui_zh`, `shutter_sound`, `photo_lut`, `photo_fx`, `nraw_opengate`, `raw_precapture`, `live_photo` |
 
 To check one module, run `python3 patch.py --features log_lut --dry-run`. The resolver adds `gate` and `log` and checks RAM allocations and image edit ranges.
 
@@ -143,6 +144,7 @@ Z52/
 | Photo shooting → `LUT strength` | `25%`, `50%`, `75%`, `100%` (saved in SNOR Word 3). |
 | Photo shooting → `Mist filter` | Two-row panel: `Type` cycles `OFF`/`White`/`Black`; `Strength` cycles `1/4`, `1/2`, `1`. Preview and JPEG share the strength values; C15/C30 hides the preview and badge. |
 | Photo shooting → `Film grain` | Two-row panel: `Style` cycles `OFF`/`Fuji 400`/`HP5`; `Strength` cycles `Low`/`Med`/`High`. Dynamic grain preview changes seed per frame; C15/C30 hides the preview and badge. |
+| Photo shooting → `Live Photo` | Three-row panel: `Format` cycles `OFF`/`Apple`/`Android`/`Both`; `Audio Rec` and `Mute Shutter` use native 4-state stock toggle switches (greyed out and skipped when `Format` is `OFF`). Playback shows an `◎ LIVE` badge and plays with audio via `REC`. |
 | Photo shooting → Image quality, release mode `C15`/`C30` and `d3` | Use the existing menus. Select `RAW+NORMAL`, `RAW` or `NORMAL` in C15/C30 and set the pre-release duration with d3. |
 | Video recording → `Log settings` | `N-Log`, `S-Log3`, `Log3G10` |
 | Video recording → `Video Log LUT` | Scrolling selector for `OFF`, built-in `01: Rec.709` (hardware DISP) or imported slots `02–16` (SNOR Word 4, 17³ 3D LUT). Active in Log tone only (SDR/H.264/HLG bypassed). False color pauses the LUT. |

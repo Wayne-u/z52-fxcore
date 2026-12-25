@@ -40,6 +40,7 @@
 | **视频拍摄** | **N-RAW OpenGate (`nraw_opengate`)** | 解锁 FX `6K`/`4K` 的 `3:2` OpenGate 与 `16:9` N-RAW（`24p`/`25p`/`30p`），提供 4 档码率（`Normal`/`Basic`/`Low`/`Fine`）、兼容保存及 MP4 代理 SAR 修正（`27:32`） |
 | **照片调色** | **16 槽照片 3D LUT (`photo_lut`)** | 槽 `01–16` 机内直接从 `SD:/IMPORT/PHOTO/` 导入 `.cube`（OKLab 拟合 4 档 MIPU 2A 参数为 `.ZPL` 存入 `Z52/LIB/PHOTO/`）；支持滚动选择、覆盖和删除；`MIPU_LV` 取景与静照 `MIPU 2A` 硬件调色，支持 `25%`/`50%`/`75%`/`100%` 强度、原生 Neutral (`0x03C2`) Stage-0 底色注入隔离与 HUD `[PC] LUT` 图标 |
 | **照片效果** | **柔光与胶片颗粒 (`photo_fx`)** | 白柔/黑柔（`1/4`、`1/2`、`1`）与胶片颗粒（Fuji 400 / HP5，`Low`/`Med`/`High`）；槽 53/17 保留帧实时取景预览、16 像素 NEON 内核与单拍 JPEG 预编码；Assist 下方 OSD 徽标 `(MIST)`/`(GRN)`/`(M+G)`；HSFC+ C15/C30 自动旁路取景预览、徽标与 JPEG，切回其他释放模式后恢复 |
+| **实况照片** | **连续实况照片 (`live_photo`)** | EXPEED 7 Wave5 硬件 HEVC（`1280×852 @ 20 Mbps`）3 秒前后卷滚环 + 48 kHz 立体声录音（Apple `lpcm` `.MOV` / Android `mp4a` AAC-LC 内嵌 `LVP_####.JPG` 双格式或独立模式）+ 快门静音；统一归口 `DCIM/100LIVE_/` 冷启隐藏，回放显示 `◎ LIVE` 徽标，按 `REC` 键调用原厂 MoviePlay 机内有声回放 |
 | **静照连拍** | **零重压缩 RAW 预拍 (`raw_precapture`)** | 在 `C15`/`C30` 下解锁零重压缩 HE `RAW+NORMAL` / `RAW` 预拍，联动原生图像品质、释放模式与 `d3` 预拍时长 |
 | **取景辅助** | **实时取景伪色 (`false_color`)** | 支持 `ARRI IRE` / `SmallHD IRE`，60 FPS 实时渲染（开启时自动暂停视频监看 LUT） |
 | **音频定制** | **16 槽电子快门音 (`shutter_sound`)** | 48 kHz 16-bit 立体声，内置 `01–03`（`Leica M`、`Mech DSLR`、`Film Click`）+ 槽 `04–16` 机内直接从 `SD:/IMPORT/SOUND/` 导入 `.wav`（转为 `.ZSM` 存入 `Z52/LIB/SOUND/`）；静音模式自动灰显 |
@@ -66,7 +67,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 tools/selftest.py
 | `base` | `gate` | 核心门控、持久化、版本页与取景帧基础设施 |
 | `log` | `base` + `log` | Multi-Log 录制曲线（N-Log / S-Log3 / Log3G10） |
 | `default` | `log` + `ui_zh` | 加简体中文界面与字库修正（仅静态构建生效） |
-| `full` | 全部 10 个已实现模块 | 含 `gate`、`log`、`false_color`、`log_lut`、`ui_zh`、`shutter_sound`、`photo_lut`、`photo_fx`、`nraw_opengate`、`raw_precapture` |
+| `full` | 全部 11 个已实现模块 | 含 `gate`、`log`、`false_color`、`log_lut`、`ui_zh`、`shutter_sound`、`photo_lut`、`photo_fx`、`nraw_opengate`、`raw_precapture`、`live_photo` |
 
 单模块验证可用 `python3 patch.py --features log_lut --dry-run`，依赖解析器会自动补齐 `gate`、`log` 并校验 RAM 与镜像编辑范围。
 
@@ -146,6 +147,7 @@ Z52/
 | 照片拍摄 → `LUT 强度` | `25%`、`50%`、`75%`、`100%`（随 SNOR Word 3 掉电保存） |
 | 照片拍摄 → `柔光滤镜` | 两行面板：第一行 `类型` 循环 `关`/`白柔`/`黑柔`，第二行 `强度` 循环 `1/4`、`1/2`、`1`；预览与 JPEG 共用强度，C15/C30 下不显示预览与徽标 |
 | 照片拍摄 → `质感噪点` | 两行面板：第一行 `风格` 循环 `关`/`FUJI400`/`HP5`，第二行 `强度` 循环 `弱`/`中`/`强`；动态颗粒预览随新帧换种子，C15/C30 下不显示预览与徽标 |
+| 照片拍摄 → `动态照片` | 三行面板：第一行 `格式` 循环 `关`/`Apple`/`安卓`/`双模`，第二行 `实况录音` 原厂二值开关，第三行 `快门静音` 原厂二值开关（`格式=关` 时后两行灰显跳过）；回放带 `◎ LIVE` 徽标，按 `REC` 键机内有声回放 |
 | 照片拍摄 → 图像品质 + 释放模式 `C15`/`C30` + `d3` | 无新增菜单。C15/C30 下图像品质可选 `RAW+NORMAL` / `RAW` / `NORMAL`，d3 设置预拍时长 |
 | 视频拍摄 → `Log 设置` | `N-Log`、`S-Log3`、`Log3G10` |
 | 视频拍摄 → `视频 Log LUT` | 滚动选择 `关闭`、内置 `01: Rec.709`（硬件 DISP）或已导入槽 `02–16`（SNOR Word 4，17³ 3D LUT），仅 Log 色调生效（SDR/H.264/HLG 自动跳过）；开启伪色时暂停 |

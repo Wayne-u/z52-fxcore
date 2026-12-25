@@ -28,7 +28,7 @@ runtime/ui/z52_ui_bars.c              ← Slot 43 原生 GRAY8 PNG 行尾自适�
 | --- | --- | --- | --- |
 | `ChoiceWidget` | `widgets/choice.c` | 1–9 项静态单选（如 Log、伪色） | `OK`/右键立即选中并返回；支持可选 `confirm_prompt` 弹原厂 `0x021` 是/否弹窗、可选 `row_bars` |
 | `ToggleWidget` | `widgets/panel.c` + `z52_ui_bars.c` | 独立 2 态开关 | 系统图标样式右对齐开关（`[ O OFF ]` / `[ ON O ]`），行文案自动省略「开/关」字样；左右键/拨轮/`OK` 切换 |
-| `PanelWidget` + `PanelRowSpec` | `widgets/panel.c` | 1–6 行参数面板（柔光、颗粒、LUT 强度、N-RAW 码率） | 每行独立声明 `kind="stepper"`（限位步进 + 累加小方块）、`kind="radio"`（循环切换 + 单格点亮）或 `kind="toggle"`（右对齐系统图标开关，自动省略开/关字样）；左右键/主副拨轮页内调节，`OK` 保存并返回；底部自动带原厂整行深灰提示栏 |
+| `PanelWidget` + `PanelRowSpec` | `widgets/panel.c` | 1–6 行参数面板（柔光、颗粒、LUT 强度、N-RAW 码率、实况照片） | 每行独立声明 `kind="stepper"`（限位步进 + 累加小方块）、`kind="radio"`（循环切换 + 单格点亮）或 `kind="toggle"`（原厂 4 态 RGBA 开关，自动省略开/关字样）；灰显禁用行自动跳过上下光标、拦截左右/拨轮/触控确认且不退出；启用行左右键/主副拨轮页内调节，`OK` 保存并返回；底部自动带原厂整行深灰提示栏 |
 | `ListWidget` | `widgets/list.c` | 1–17 项动态滚动单选（16 槽 LUT / 快门音） | 支持 `on_open_fn` 懒扫描 SD 与动态行文案 |
 | `FilePicker` | `widgets/file_picker.c` | 独立 SD 卡目录文件选择页 | 传入 `dir`、`ext_filter`、`on_file_picked` 回调，自动处理文件名省略与卷代次绑定 |
 | `AssetManagerWidget` | `widgets/asset_mgr.c` | 4 层导入/删除管理器 | 组合 `FilePicker` + 可选选项页 + 槽位页 + `confirm.c`（`0x021` 弹窗） |
@@ -99,7 +99,7 @@ C 侧只需提供极简 `uint32_t get(void)` / `void set(uint32_t v)`（以及�
 - 双语行文案拼装（`属性: 数值`）；
 - 左右键 / 主副拨轮步进与限位/循环；
 - 禁用行原厂置灰与输入拦截；
-- 右侧 `108×36` 自适应圆角小方块（2–8 格按 `len(values)` 自动均分生成，兼容原厂上下光标局部重绘裁剪框）与右对齐系统开关图标（`kind="toggle"` 自动省略行内「开/关」字样）。
+- 右侧 `108×36` 自适应圆角小方块（2–8 格按 `len(values)` 自动均分生成，兼容原厂上下光标局部重绘裁剪框）与原厂 4 态 RGBA 开关图标（`kind="toggle"` 运行期经 `z52_png_lookup_stock_asset()` 直接查原厂 PNG 资源表 `0x1259..0x125C` 实现开/关与置灰态，零原厂资源拷入补丁，自动省略行内「开/关」字样）。
 
 ### 3.3 独立复用 `FilePicker`（C 侧组合）
 
