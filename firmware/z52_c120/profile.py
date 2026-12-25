@@ -57,6 +57,7 @@ Z52_C120_CAPABILITIES: frozenset[str] = frozenset(
         "c120_isp_mipu",
         "c120_photo_fx_jpeg",
         "c120_og_nraw",
+        "c120_pcnnp_af",
         "c120_still_precap",
         "c120_shutter_pcm",
         "c120_ui_zh_rodata",
