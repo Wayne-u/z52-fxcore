@@ -1,17 +1,42 @@
 #include "z52_live_mux_internal.h"
 
-static void write_apple_mebx_trak(mux_box_t *o, const mux_parsed_t *m, uint32_t mebx_off) {
+/* Apple Live Photo still-image-time metadata track (strictly emitted as LAST child of moov
+ * so Nikon MOVFS_P can trim it in RAM while iPhone/macOS Photos reads full Live Photo). */
+static void write_apple_mebx_trak(mux_box_t *o, const mux_parsed_t *m,
+                                  uint32_t track_id, uint32_t mebx_off) {
     static const char key_still[] = "com.apple.quicktime.still-image-time";
+    uint32_t start = m->press_ticks;
+    uint32_t delta = m->press_dur ? m->press_dur : 33367u;
     uint32_t tr = z52_live_mux_bopen(o, MUX_TAG('t', 'r', 'a', 'k'));
     uint32_t t = z52_live_mux_bopen(o, MUX_TAG('t', 'k', 'h', 'd'));
-    z52_live_mux_bw(o, 0x00000003u, 4u); z52_live_mux_bw0(o, 8u); z52_live_mux_bw(o, 2u, 4u); z52_live_mux_bw0(o, 4u);
-    z52_live_mux_bw(o, m->total_ticks, 4u); z52_live_mux_bw0(o, 16u);
+    z52_live_mux_bw(o, 0x00000003u, 4u); z52_live_mux_bw0(o, 8u); z52_live_mux_bw(o, track_id, 4u); z52_live_mux_bw0(o, 4u);
+    z52_live_mux_bw(o, start + delta, 4u); z52_live_mux_bw0(o, 16u);
     z52_live_mux_bmatrix(o, 1u); z52_live_mux_bw0(o, 8u);
     z52_live_mux_bclose(o, t);
 
+    uint32_t tf = z52_live_mux_bopen(o, MUX_TAG('t', 'r', 'e', 'f'));
+    t = z52_live_mux_bopen(o, MUX_TAG('c', 'd', 's', 'c'));
+    z52_live_mux_bw(o, 1u, 4u);
+    z52_live_mux_bclose(o, t);
+    z52_live_mux_bclose(o, tf);
+
+    uint32_t ed = z52_live_mux_bopen(o, MUX_TAG('e', 'd', 't', 's'));
+    t = z52_live_mux_bopen(o, MUX_TAG('e', 'l', 's', 't'));
+    z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, start ? 2u : 1u, 4u);
+    if (start) {
+        z52_live_mux_bw(o, start, 4u);
+        z52_live_mux_bw(o, 0xFFFFFFFFu, 4u);
+        z52_live_mux_bw(o, 0x00010000u, 4u);
+    }
+    z52_live_mux_bw(o, delta, 4u);
+    z52_live_mux_bw(o, 0u, 4u);
+    z52_live_mux_bw(o, 0x00010000u, 4u);
+    z52_live_mux_bclose(o, t);
+    z52_live_mux_bclose(o, ed);
+
     uint32_t md = z52_live_mux_bopen(o, MUX_TAG('m', 'd', 'i', 'a'));
     t = z52_live_mux_bopen(o, MUX_TAG('m', 'd', 'h', 'd'));
-    z52_live_mux_bw0(o, 12u); z52_live_mux_bw(o, 1000000u, 4u); z52_live_mux_bw(o, m->total_ticks, 4u);
+    z52_live_mux_bw0(o, 12u); z52_live_mux_bw(o, 1000000u, 4u); z52_live_mux_bw(o, delta, 4u);
     z52_live_mux_bw(o, 0x55C4u, 2u); z52_live_mux_bw0(o, 2u);
     z52_live_mux_bclose(o, t);
 
@@ -38,12 +63,12 @@ static void write_apple_mebx_trak(mux_box_t *o, const mux_parsed_t *m, uint32_t 
     uint32_t mb = z52_live_mux_bopen(o, MUX_TAG('m', 'e', 'b', 'x'));
     z52_live_mux_bw0(o, 6u); z52_live_mux_bw(o, 1u, 2u);
     uint32_t ke = z52_live_mux_bopen(o, MUX_TAG('k', 'e', 'y', 's'));
-    uint32_t kd = z52_live_mux_bopen(o, 1u); /* local ID = 1 */
+    uint32_t kd = z52_live_mux_bopen(o, 1u);
     uint32_t ki = z52_live_mux_bopen(o, MUX_TAG('k', 'e', 'y', 'd'));
     z52_live_mux_bw(o, MUX_TAG('m', 'd', 't', 'a'), 4u);
     z52_live_mux_bbytes(o, key_still, (uint32_t)(sizeof(key_still) - 1u));
     z52_live_mux_bclose(o, ki);
-    uint32_t dt = z52_live_mux_bopen(o, MUX_TAG('d', 'a', 't', 'd'));
+    uint32_t dt = z52_live_mux_bopen(o, MUX_TAG('d', 't', 'y', 'p'));
     z52_live_mux_bw(o, 0u, 4u); z52_live_mux_bw(o, 65u, 4u); /* signed 8-bit integer dtype 65 */
     z52_live_mux_bclose(o, dt);
     z52_live_mux_bclose(o, kd);
@@ -51,23 +76,18 @@ static void write_apple_mebx_trak(mux_box_t *o, const mux_parsed_t *m, uint32_t 
     z52_live_mux_bclose(o, mb);
     z52_live_mux_bclose(o, sd);
 
-    /* Two samples: empty [0..press_ticks] + 9-byte still-image-time payload at press_ticks */
-    uint32_t pre = m->press_ticks ? m->press_ticks : 1u;
-    uint32_t post = (m->total_ticks > pre) ? (m->total_ticks - pre) : 1u;
     t = z52_live_mux_bopen(o, MUX_TAG('s', 't', 't', 's'));
-    z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, 2u, 4u);
-    z52_live_mux_bw(o, 1u, 4u); z52_live_mux_bw(o, pre, 4u);
-    z52_live_mux_bw(o, 1u, 4u); z52_live_mux_bw(o, post, 4u);
+    z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, 1u, 4u);
+    z52_live_mux_bw(o, 1u, 4u); z52_live_mux_bw(o, delta, 4u);
     z52_live_mux_bclose(o, t);
 
     t = z52_live_mux_bopen(o, MUX_TAG('s', 't', 's', 'c'));
     z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, 1u, 4u); z52_live_mux_bw(o, 1u, 4u);
-    z52_live_mux_bw(o, 2u, 4u); z52_live_mux_bw(o, 1u, 4u);
+    z52_live_mux_bw(o, 1u, 4u); z52_live_mux_bw(o, 1u, 4u);
     z52_live_mux_bclose(o, t);
 
     t = z52_live_mux_bopen(o, MUX_TAG('s', 't', 's', 'z'));
-    z52_live_mux_bw0(o, 8u); z52_live_mux_bw(o, 2u, 4u);
-    z52_live_mux_bw(o, 0u, 4u);
+    z52_live_mux_bw0(o, 8u); z52_live_mux_bw(o, 1u, 4u);
     z52_live_mux_bw(o, 9u, 4u); /* 9-byte mebx sample payload: 00000009 00000001 FF */
     z52_live_mux_bclose(o, t);
 
@@ -120,7 +140,7 @@ static void write_apple_lpcm_trak(mux_box_t *o,
 
     uint32_t tr = z52_live_mux_bopen(o, MUX_TAG('t', 'r', 'a', 'k'));
     uint32_t t  = z52_live_mux_bopen(o, MUX_TAG('t', 'k', 'h', 'd'));
-    z52_live_mux_bw(o, 7u, 4u); z52_live_mux_bw0(o, 8u); z52_live_mux_bw(o, 3u, 4u);
+    z52_live_mux_bw(o, 7u, 4u); z52_live_mux_bw0(o, 8u); z52_live_mux_bw(o, 2u, 4u);
     z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, total_us, 4u);
     z52_live_mux_bw0(o, 8u); z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, 0x0100u, 2u); z52_live_mux_bw0(o, 2u);
     z52_live_mux_bmatrix(o, 1u); z52_live_mux_bw0(o, 8u);
@@ -211,6 +231,7 @@ int z52_live_mux_apple_mov(const z52_live_io_ops_t *io,
                            uint64_t press_pts_us,
                            const char *uuid_36,
                            const z52_live_pcm_t *pcm,
+                           const z52_live_preview_t *preview,
                            uint8_t *work_buf,
                            uint32_t work_bytes,
                            uint8_t *io_buf,
@@ -218,28 +239,40 @@ int z52_live_mux_apple_mov(const z52_live_io_ops_t *io,
     if (!io || !mov_path || !uuid_36 || !work_buf || !io_buf) return -1;
     if (work_bytes < Z52_LIVE_MUX_WORK_MIN || io_bytes < Z52_LIVE_MUX_IO_BUF_MIN) return -2;
 
-    mux_nal_t *nals = (mux_nal_t *)work_buf;
-    mux_sample_t *samps = (mux_sample_t *)(work_buf + Z52_LIVE_MUX_MAX_NALS * sizeof(mux_nal_t));
-    uint32_t moov_off_in_work = (uint32_t)(Z52_LIVE_MUX_MAX_NALS * sizeof(mux_nal_t) +
-                                           Z52_LIVE_MUX_MAX_FRAMES * sizeof(mux_sample_t));
-    if (moov_off_in_work + 8192u > work_bytes) return -3;
+    uint32_t off = 0u;
+    mux_nal_t *nals = (mux_nal_t *)(void *)(work_buf + off);
+    off += (uint32_t)(Z52_LIVE_MUX_MAX_NALS * sizeof(mux_nal_t));
+    mux_sample_t *samps = (mux_sample_t *)(void *)(work_buf + off);
+    off += (uint32_t)(Z52_LIVE_MUX_MAX_FRAMES * sizeof(mux_sample_t));
+    off = (off + 15u) & ~15u;
+    uint8_t *sps_crop_buf = work_buf + off;
+    off += MUX_SPS_BUF_BYTES;
+    uint8_t *nikon_scr = work_buf + off;
+    off += MUX_NIKON_SCR_BYTES;
+    uint32_t moov_off_in_work = off;
+    if (moov_off_in_work + 24576u > work_bytes) return -3;
 
     mux_parsed_t m;
-    int prc = z52_live_mux_parse_hevc_aus(aus, au_count, press_pts_us, &m,
+    int prc = z52_live_mux_parse_hevc_aus(aus, au_count, width, height, press_pts_us, &m,
                                           nals, Z52_LIVE_MUX_MAX_NALS,
-                                          samps, Z52_LIVE_MUX_MAX_FRAMES);
+                                          samps, Z52_LIVE_MUX_MAX_FRAMES,
+                                          sps_crop_buf, MUX_SPS_BUF_BYTES, nikon_scr);
     if (prc != 0) return prc;
 
     int has_audio = (pcm && pcm->samples && pcm->frames > 0u && pcm->frames <= 240000u) ? 1 : 0;
     uint32_t audio_bytes = has_audio ? (pcm->frames * 6u) : 0u;
+    uint32_t turn = (orientation >= 1u && orientation <= 8u) ? orientation : 1u;
 
-    /* Layout: ftyp (20 B) + mdat header (8 B) + video_payload + mebx_sample (9 B) + [lpcm] + moov */
-    const uint32_t ftyp_sz = 20u;
+    /* Nikon MOV layout:
+     *   ftyp (24 B: 'qt  ', 0, 'qt  ', 'niko') + mdat hdr (8 B)
+     *   + video_payload + [lpcm] + mebx_sample (9 B)
+     *   + moov: [mvhd][trak(vide)][trak(soun)][udta/NCDT][meta UUID][trak(mebx) LAST] */
+    const uint32_t ftyp_sz = 24u;
     const uint32_t mdat_hdr_sz = 8u;
     const uint32_t mdat_data_off = ftyp_sz + mdat_hdr_sz;
-    const uint32_t mebx_off = mdat_data_off + m.video_payload;
-    const uint32_t audio_off = mebx_off + 9u;
-    const uint32_t mdat_total = mdat_hdr_sz + m.video_payload + 9u + audio_bytes;
+    const uint32_t audio_off = mdat_data_off + m.video_payload;
+    const uint32_t mebx_off = audio_off + audio_bytes;
+    const uint32_t mdat_total = mdat_hdr_sz + m.video_payload + audio_bytes + 9u;
 
     mux_box_t b = { work_buf + moov_off_in_work, 0u, work_bytes - moov_off_in_work };
     uint32_t mv = z52_live_mux_bopen(&b, MUX_TAG('m', 'o', 'o', 'v'));
@@ -248,32 +281,39 @@ int z52_live_mux_apple_mov(const z52_live_io_ops_t *io,
     z52_live_mux_bw(&b, 0x00010000u, 4u); z52_live_mux_bw(&b, 0x0100u, 2u); z52_live_mux_bw0(&b, 10u);
     z52_live_mux_bmatrix(&b, 1u); z52_live_mux_bw0(&b, 24u); z52_live_mux_bw(&b, has_audio ? 4u : 3u, 4u);
     z52_live_mux_bclose(&b, mh);
-    write_apple_meta(&b, uuid_36);
-    z52_live_mux_write_video_trak(&b, &m, width, height, orientation ? orientation : 1u, mdat_data_off, 1);
-    write_apple_mebx_trak(&b, &m, mebx_off);
+
+    z52_live_mux_write_video_trak(&b, &m, width, height, turn, mdat_data_off, 1);
     if (has_audio) {
         write_apple_lpcm_trak(&b, pcm, aus[0].pts_us, audio_off);
     }
+    if (z52_live_nikon_write_udta(&b, width, height, m.sample_count, turn,
+                                  has_audio ? MUX_NIKON_AUD_LPCM : MUX_NIKON_AUD_NONE,
+                                  preview, nikon_scr, io) != 0) {
+        return -9;
+    }
+    write_apple_meta(&b, uuid_36);
+    write_apple_mebx_trak(&b, &m, has_audio ? 3u : 2u, mebx_off);
     z52_live_mux_bclose(&b, mv);
     if (b.n > b.cap) return -10;
 
+    if (io->cancelled && io->cancelled(io->ctx)) return -20;
     int fd = -1;
     if (io->create_excl(io->ctx, mov_path, &fd) != 0 || fd < 0) return -11;
 
-    mux_out_t o = { io, fd, io_buf, io_bytes, 0u, 1 };
-    uint8_t hdr[28];
-    mux_put_be(hdr + 0, ftyp_sz, 4u);
-    mux_put_be(hdr + 4, MUX_TAG('f', 't', 'y', 'p'), 4u);
-    mux_put_be(hdr + 8, MUX_TAG('q', 't', ' ', ' '), 4u);
+    uint32_t chunk_cap = (io_bytes > 262144u) ? 262144u : io_bytes;
+    mux_out_t o = { io, fd, io_buf, chunk_cap, 0u, 1 };
+    uint8_t hdr[32];
+    mux_put_be(hdr + 0,  ftyp_sz, 4u);
+    mux_put_be(hdr + 4,  MUX_TAG('f', 't', 'y', 'p'), 4u);
+    mux_put_be(hdr + 8,  MUX_TAG('q', 't', ' ', ' '), 4u);
     mux_put_be(hdr + 12, 0u, 4u);
     mux_put_be(hdr + 16, MUX_TAG('q', 't', ' ', ' '), 4u);
-    mux_put_be(hdr + 20, mdat_total, 4u);
-    mux_put_be(hdr + 24, MUX_TAG('m', 'd', 'a', 't'), 4u);
-    z52_live_mux_out_write(&o, hdr, 28u);
+    mux_put_be(hdr + 20, MUX_TAG('n', 'i', 'k', 'o'), 4u);
+    mux_put_be(hdr + 24, mdat_total, 4u);
+    mux_put_be(hdr + 28, MUX_TAG('m', 'd', 'a', 't'), 4u);
+    z52_live_mux_out_write(&o, hdr, 32u);
 
     z52_live_mux_write_nal_stream(&o, &m);
-    static const uint8_t mebx_sample[9] = { 0, 0, 0, 9, 0, 0, 0, 1, 0xFFu };
-    z52_live_mux_out_write(&o, mebx_sample, 9u);
 
     if (has_audio && o.ok) {
         /* Losslessly pack s16le stereo -> signed LE24 (6 bytes/frame, 192 B stack) */
@@ -297,6 +337,9 @@ int z52_live_mux_apple_mov(const z52_live_io_ops_t *io,
             if (io->yield && ((++iter) & 63u) == 0u) io->yield(io->ctx);
         }
     }
+
+    static const uint8_t mebx_sample[9] = { 0, 0, 0, 9, 0, 0, 0, 1, 0xFFu };
+    z52_live_mux_out_write(&o, mebx_sample, 9u);
 
     z52_live_mux_out_write(&o, b.b, b.n);
     z52_live_mux_out_flush(&o);
@@ -376,12 +419,15 @@ int z52_live_mux_apple_jpeg_copy(const z52_live_io_ops_t *io,
                                  uint32_t io_bytes,
                                  uint32_t *out_orientation) {
     if (!io || !src_jpg || !dst_jpg || !uuid_36 || !io_buf || io_bytes < Z52_LIVE_MUX_IO_BUF_MIN) return -1;
+    if (io->cancelled && io->cancelled(io->ctx)) return -20;
+    /* Cap each read/write burst to 256 KiB so preemption (Playback/Movie switch) cancels in <20 ms
+     * while easily fitting the max 64 KiB APP1 EXIF segment in the initial read. */
+    uint32_t chunk = (io_bytes > 262144u) ? 262144u : io_bytes;
     int sfd = -1, dfd = -1;
     if (io->open_read(io->ctx, src_jpg, &sfd) != 0 || sfd < 0) return -2;
 
-    /* Read initial chunk (up to io_bytes, e.g. 2 MiB) so full 64 KiB APP1 EXIF fits */
     uint32_t got = 0u;
-    if (io->read(io->ctx, sfd, io_buf, io_bytes, &got) != 0 || got < 64u) {
+    if (io->read(io->ctx, sfd, io_buf, chunk, &got) != 0 || got < 64u) {
         (void)io->close(io->ctx, sfd);
         return -3;
     }
@@ -412,6 +458,10 @@ int z52_live_mux_apple_jpeg_copy(const z52_live_io_ops_t *io,
         return -5;
     }
 
+    if (io->cancelled && io->cancelled(io->ctx)) {
+        (void)io->close(io->ctx, sfd);
+        return -20;
+    }
     if (io->create_excl(io->ctx, dst_jpg, &dfd) != 0 || dfd < 0) {
         (void)io->close(io->ctx, sfd);
         return -6;
@@ -423,8 +473,9 @@ int z52_live_mux_apple_jpeg_copy(const z52_live_io_ops_t *io,
     while (ok) {
         if (io->cancelled && io->cancelled(io->ctx)) { ok = 0; break; }
         got = 0u;
-        if (io->read(io->ctx, sfd, io_buf, io_bytes, &got) != 0) { ok = 0; break; }
+        if (io->read(io->ctx, sfd, io_buf, chunk, &got) != 0) { ok = 0; break; }
         if (got == 0u) break;
+        if (io->cancelled && io->cancelled(io->ctx)) { ok = 0; break; }
         put = 0u;
         if (io->write(io->ctx, dfd, io_buf, got, &put) != 0 || put != got) { ok = 0; break; }
         if (io->yield) io->yield(io->ctx);

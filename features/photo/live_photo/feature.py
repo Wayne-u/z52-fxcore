@@ -4,6 +4,9 @@ Uses Loader v3 slots:
   - Slot 10 (audio_post_preempt, before): preempt photo audio capture before stock movie/playback audio
   - Slot 14 (w5_bringup, before):         preempt Wave5 before stock movie/playback bringup
   - Slot 15 (dcf_dir_filter, before):     hide DCIM/100LIVE_/ from stock in-camera playback index
+  - Slot 21 (pb_info_record, after):      patch borrowed DCF record for MoviePlay (1280x852 30p audio)
+  - Slot 22 (pb_fs_open, before):         redirect virtual <stem>.MOV open to DCIM/100LIVE_/LIVE####.MOV
+  - Slot 23 (pb_fs_stat, before):         redirect virtual <stem>.MOV stat to DCIM/100LIVE_/LIVE####.MOV
   - Slot 46 (imb_layout_check, before):   release PID 0x29 blocks before IMB layout switch
   - Slot 48 (still_fe_be_handoff, before): capture true normal-still exposure timestamp
   - Slot 34 (file_write, before/after):   receive completed JPEG file_id for async mux
@@ -29,7 +32,7 @@ LIVE_PANEL_ROWS = (
         values=(
             Text("关", "OFF"),
             Text("Apple", "Apple"),
-            Text("Android", "And"),
+            Text("安卓", "Android"),
             Text("双格式", "Both"),
         ),
         get_fn="z52_live_photo_menu_get",
@@ -39,19 +42,19 @@ LIVE_PANEL_ROWS = (
     PanelRowSpec(
         id="audio",
         label=Text("实况录音", "Audio Rec"),
-        values=(Text("开", "ON"), Text("关", "OFF")),
+        values=(Text("关", "OFF"), Text("开", "ON")),
         get_fn="z52_live_photo_audio_get",
         set_fn="z52_live_photo_audio_set",
-        kind="stepper",
+        kind="toggle",
         is_disabled_fn="z52_live_photo_is_off",
     ),
     PanelRowSpec(
         id="shutter_mute",
         label=Text("快门静音", "Mute Shutter"),
-        values=(Text("开", "ON"), Text("关", "OFF")),
+        values=(Text("关", "OFF"), Text("开", "ON")),
         get_fn="z52_live_photo_mute_get",
         set_fn="z52_live_photo_mute_set",
-        kind="stepper",
+        kind="toggle",
         is_disabled_fn="z52_live_photo_is_off",
     ),
 )
@@ -70,16 +73,18 @@ class LivePhotoFeature(Feature):
         ROOT / "runtime" / "drivers" / "z52_audio_rec.c",
         ROOT / "runtime" / "codecs" / "z52_aac_enc.c",
         ROOT / "runtime" / "codecs" / "z52_live_mux.c",
+        ROOT / "runtime" / "codecs" / "z52_live_mux_nikon.c",
         ROOT / "runtime" / "codecs" / "z52_live_mux_apple.c",
         ROOT / "runtime" / "codecs" / "z52_live_mux_android.c",
         FEAT_DIR / "live_photo.c",
         FEAT_DIR / "live_photo_dcim.c",
         FEAT_DIR / "live_photo_hooks.c",
         FEAT_DIR / "live_photo_menu.c",
+        FEAT_DIR / "live_photo_pb.c",
     )
     include_dirs = (FEAT_DIR,)
     tick_fn = "z52_live_photo_tick"
-    ram_bytes = 14336
+    ram_bytes = 16384
     ram_align = 64
 
     def lv_requests(self) -> tuple[LvPipeRequest, ...]:
@@ -138,7 +143,12 @@ class LivePhotoFeature(Feature):
                 widget=PanelWidget(
                     rows=LIVE_PANEL_ROWS,
                     get_fn="z52_live_photo_menu_get",
-                    get_short_label_fn="z52_live_photo_summary",
+                    short_options=(
+                        Text("关", "OFF"),
+                        Text("Apple", "Apple"),
+                        Text("安卓", "And"),
+                        Text("双模", "Both"),
+                    ),
                 ),
                 after_stock_row=16,
                 category="photo",
@@ -250,6 +260,32 @@ class LivePhotoFeature(Feature):
                 stage="before",
                 priority=70,
                 purpose="Read-only tap of LiveView NV12/NV16 frame for Live Photo ring",
+                feature=self.name,
+            ),
+            # Slot 21: Playback MovieInfo DCF record patch (borrowed-shell Live Photo playback)
+            t.make_hook(
+                "pb_info_record",
+                "z52_live_photo_pb_info_record_after",
+                stage="after",
+                priority=20,
+                purpose="Return patched DCF record copy (1280x852 29.97p audio) during Live Photo MoviePlay",
+                feature=self.name,
+            ),
+            # Slots 22 & 23: Playback FS open/stat virtual <stem>.MOV -> DCIM/100LIVE_/LIVE####.MOV
+            t.make_hook(
+                "pb_fs_open",
+                "z52_live_photo_pb_fs_redirect_before",
+                stage="before",
+                priority=20,
+                purpose="Redirect borrowed virtual MOV open to DCIM/100LIVE_/LIVE####.MOV during MoviePlay",
+                feature=self.name,
+            ),
+            t.make_hook(
+                "pb_fs_stat",
+                "z52_live_photo_pb_fs_redirect_before",
+                stage="before",
+                priority=20,
+                purpose="Redirect borrowed virtual MOV stat to DCIM/100LIVE_/LIVE####.MOV during MoviePlay",
                 feature=self.name,
             ),
         ]

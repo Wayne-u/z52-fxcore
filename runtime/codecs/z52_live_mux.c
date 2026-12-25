@@ -47,8 +47,19 @@ void z52_live_mux_out_write(mux_out_t *o, const void *src, uint32_t n) {
     }
 }
 
+/* Emit HVCC length-prefixed samples with exactly one 3-byte HEVC AUD per sample
+ * (Nikon MOVFS_P splits GOP chunks on AUD boundaries). */
 void z52_live_mux_write_nal_stream(mux_out_t *o, const mux_parsed_t *m) {
     for (uint32_t i = 0u; i < m->sample_count && o->ok; i++) {
+        if (o->io->cancelled && o->io->cancelled(o->io->ctx)) {
+            o->ok = 0;
+            break;
+        }
+        uint8_t aud[7] = {
+            0u, 0u, 0u, 3u,
+            0x46u, 0x01u, m->samples[i].is_idr ? 0x10u : 0x30u
+        };
+        z52_live_mux_out_write(o, aud, 7u);
         for (uint32_t k = 0u; k < m->samples[i].nal_count && o->ok; k++) {
             const mux_nal_t *u = &m->nals[m->samples[i].first_nal + k];
             uint8_t nl[4];
@@ -85,16 +96,20 @@ void z52_live_mux_bclose(mux_box_t *o, uint32_t at) {
     if (o->n <= o->cap && o->n >= at + 8u) mux_put_be(o->b + at, o->n - at, 4u);
 }
 
+void z52_live_mux_bmatrix_o(mux_box_t *o, uint32_t turn, uint32_t w, uint32_t h) {
+    uint32_t a[9] = { 0x00010000u, 0u, 0u, 0u, 0x00010000u, 0u, 0u, 0u, 0x40000000u };
+    if (turn == 6u) {
+        a[0] = 0u; a[1] = 0x00010000u; a[3] = 0xFFFF0000u; a[4] = 0u; a[6] = h << 16;
+    } else if (turn == 8u) {
+        a[0] = 0u; a[1] = 0xFFFF0000u; a[3] = 0x00010000u; a[4] = 0u; a[7] = w << 16;
+    } else if (turn == 3u) {
+        a[0] = 0xFFFF0000u; a[4] = 0xFFFF0000u; a[6] = w << 16; a[7] = h << 16;
+    }
+    for (uint32_t i = 0u; i < 9u; i++) z52_live_mux_bw(o, a[i], 4u);
+}
+
 void z52_live_mux_bmatrix(mux_box_t *o, uint32_t turn) {
-    const uint32_t one = 0x00010000u, minus = 0xFFFF0000u;
-    z52_live_mux_bw(o, turn == 3u ? minus : (turn == 6u || turn == 8u) ? 0u : one, 4u);
-    z52_live_mux_bw(o, turn == 6u ? one : turn == 8u ? minus : 0u, 4u);
-    z52_live_mux_bw0(o, 4u);
-    z52_live_mux_bw(o, turn == 6u ? minus : turn == 8u ? one : 0u, 4u);
-    z52_live_mux_bw(o, turn == 3u ? minus : (turn == 6u || turn == 8u) ? 0u : one, 4u);
-    z52_live_mux_bw0(o, 4u);
-    z52_live_mux_bw0(o, 8u);
-    z52_live_mux_bw(o, 0x40000000u, 4u);
+    z52_live_mux_bmatrix_o(o, turn, 0u, 0u);
 }
 
 /* ---- Annex-B NAL parser ---- */
@@ -114,16 +129,18 @@ static int next_nal(const uint8_t *b, uint32_t n, uint32_t *at_io, mux_nal_t *ou
 }
 
 int z52_live_mux_parse_hevc_aus(const z52_live_au_t *aus, uint32_t count,
+                                uint32_t width, uint32_t height,
                                 uint64_t press_pts_us,
                                 mux_parsed_t *m,
                                 mux_nal_t *nal_buf, uint32_t max_nals,
-                                mux_sample_t *samp_buf, uint32_t max_samps) {
+                                mux_sample_t *samp_buf, uint32_t max_samps,
+                                uint8_t *sps_crop_buf, uint32_t sps_crop_cap,
+                                uint8_t *scratch_3k) {
     if (!aus || count == 0u || count > max_samps) return -1;
     z52_mem_zero(m, (uint32_t)sizeof(*m));
     m->nals = nal_buf;
     m->samples = samp_buf;
 
-    /* Timescale = 1,000,000 (microseconds) for exact PTS fidelity */
     uint32_t used_nals = 0u;
     uint64_t base_pts = aus[0].pts_us;
     for (uint32_t i = 0u; i < count; i++) {
@@ -132,13 +149,12 @@ int z52_live_mux_parse_hevc_aus(const z52_live_au_t *aus, uint32_t count,
         mux_sample_t *q = &samp_buf[i];
         q->first_nal = used_nals;
         q->nal_count = 0u;
-        q->bytes = 0u;
+        q->bytes = 7u; /* Mandatory 3-byte HEVC AUD (4B length + 3B AUD NAL) */
         q->is_idr = 0u;
 
         uint32_t at = 0u;
         mux_nal_t u;
         while (next_nal(aus[i].data, aus[i].bytes, &at, &u)) {
-            /* HEVC NAL unit type: (hdr0 >> 1) & 0x3F */
             uint8_t ntype = (uint8_t)((u.ptr[0] >> 1) & 0x3Fu);
             if (ntype == 32u && m->vps.len == 0u) {
                 m->vps = u;
@@ -147,7 +163,6 @@ int z52_live_mux_parse_hevc_aus(const z52_live_au_t *aus, uint32_t count,
             } else if (ntype == 34u && m->pps.len == 0u) {
                 m->pps = u;
             } else if (ntype <= 21u) {
-                /* VCL NAL units (TRAIL 0..1, CRA 21, IDR_W_RADL 19, IDR_N_LP 20, etc.) */
                 if (used_nals >= max_nals) return -4;
                 nal_buf[used_nals++] = u;
                 q->nal_count++;
@@ -163,27 +178,71 @@ int z52_live_mux_parse_hevc_aus(const z52_live_au_t *aus, uint32_t count,
         m->sps.len < 4u || m->sps.len > 1024u ||
         m->pps.len < 2u || m->pps.len > 1024u) return -7;
 
-    uint32_t last_dur = 33333u;
-    uint32_t total = 0u;
-    for (uint32_t i = 0u; i < count; i++) {
-        uint32_t dur = last_dur;
-        if (i + 1u < count) {
-            uint64_t dt = aus[i + 1u].pts_us - aus[i].pts_us;
-            if (dt == 0ULL || dt > 1000000ULL) dt = 33333ULL;
-            dur = (uint32_t)dt;
-            last_dur = dur;
+    /* Crop SPS conformance_window (e.g. Wave5 coded 1280x864 -> 1280x852) into caller buffer */
+    if (sps_crop_buf && sps_crop_cap >= m->sps.len && scratch_3k && width > 0u && height > 0u) {
+        uint32_t cropped_len = 0u;
+        if (z52_live_hevc_sps_crop(m->sps.ptr, m->sps.len, width, height,
+                                   sps_crop_buf, sps_crop_cap, &cropped_len, scratch_3k) == 0 &&
+            cropped_len >= 4u) {
+            m->sps.ptr = sps_crop_buf;
+            m->sps.len = cropped_len;
         }
-        samp_buf[i].dur_ticks = dur;
-        total += dur;
     }
 
-    uint64_t press_rel = (press_pts_us > base_pts) ? (press_pts_us - base_pts) : 0ULL;
-    if (press_rel >= total) press_rel = (total > last_dur) ? (total - last_dur) : 0ULL;
+    /* Extract exact 23-byte hvcC configuration from SPS PTL; fall back to Main 8-bit 4:2:0 L4.0 */
+    if (!scratch_3k || z52_live_hevc_parse_ptl(m->sps.ptr, m->sps.len, m->hevc_config, scratch_3k) != 0) {
+        static const uint8_t k_hvcc_fallback[23] = {
+            0x01u, 0x01u,
+            0x60u, 0x00u, 0x00u, 0x00u,
+            0x90u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+            120u,
+            0xF0u, 0x00u, 0xFCu, 0xFDu, 0xF8u, 0xF8u,
+            0x00u, 0x00u, 0x0Fu, 0x03u
+        };
+        z52_mem_copy64(m->hevc_config, k_hvcc_fallback, 23u);
+    }
+
+    /* Detect nominal 29.97/30 fps capture to emit native Nikon 30000/1001 CFR mdhd/stts */
+    uint64_t avg_dt = (count > 1u) ? ((aus[count - 1u].pts_us - base_pts) / (uint64_t)(count - 1u)) : 33367ULL;
+    if (avg_dt >= 25000ULL && avg_dt <= 42000ULL) {
+        m->is_cfr_30000 = 1u;
+        uint32_t total = (uint32_t)(((uint64_t)count * 1001000ULL + 15ULL) / 30ULL);
+        uint32_t press_idx = 0u;
+        for (uint32_t i = 0u; i < count; i++) {
+            samp_buf[i].dur_ticks = 33367u;
+            if (aus[i].pts_us <= press_pts_us) press_idx = i;
+        }
+        uint32_t press_rel = (uint32_t)(((uint64_t)press_idx * 1001000ULL + 15ULL) / 30ULL);
+        if (press_rel >= total) press_rel = (total > 33367u) ? (total - 33367u) : 0u;
+        m->total_ticks = total;
+        m->press_ticks = press_rel;
+        m->press_dur   = 33367u;
+    } else {
+        m->is_cfr_30000 = 0u;
+        uint32_t last_dur = 33333u;
+        uint32_t total = 0u;
+        uint32_t press_idx = 0u;
+        for (uint32_t i = 0u; i < count; i++) {
+            uint32_t dur = last_dur;
+            if (i + 1u < count) {
+                uint64_t dt = aus[i + 1u].pts_us - aus[i].pts_us;
+                if (dt == 0ULL || dt > 1000000ULL) dt = 33333ULL;
+                dur = (uint32_t)dt;
+                last_dur = dur;
+            }
+            samp_buf[i].dur_ticks = dur;
+            total += dur;
+            if (aus[i].pts_us <= press_pts_us) press_idx = i;
+        }
+        uint64_t press_rel = (press_pts_us > base_pts) ? (press_pts_us - base_pts) : 0ULL;
+        if (press_rel >= total) press_rel = (total > last_dur) ? (total - last_dur) : 0ULL;
+        m->total_ticks = total;
+        m->press_ticks = (uint32_t)press_rel;
+        m->press_dur   = samp_buf[press_idx].dur_ticks;
+    }
 
     m->nal_count = used_nals;
     m->sample_count = count;
-    m->total_ticks = total;
-    m->press_ticks = (uint32_t)press_rel;
     return 0;
 }
 
@@ -195,22 +254,20 @@ void z52_live_mux_write_video_trak(mux_box_t *o, const mux_parsed_t *m,
     uint32_t t = z52_live_mux_bopen(o, MUX_TAG('t', 'k', 'h', 'd'));
     z52_live_mux_bw(o, 0x00000003u, 4u); z52_live_mux_bw0(o, 8u); z52_live_mux_bw(o, 1u, 4u); z52_live_mux_bw0(o, 4u);
     z52_live_mux_bw(o, m->total_ticks, 4u); z52_live_mux_bw0(o, 16u);
-    z52_live_mux_bmatrix(o, turn);
+    z52_live_mux_bmatrix_o(o, turn, width, height);
     z52_live_mux_bw(o, width << 16, 4u); z52_live_mux_bw(o, height << 16, 4u);
     z52_live_mux_bclose(o, t);
 
-    if (is_apple_mov) {
-        uint32_t ed = z52_live_mux_bopen(o, MUX_TAG('e', 'd', 't', 's'));
-        t = z52_live_mux_bopen(o, MUX_TAG('e', 'l', 's', 't'));
-        z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, 1u, 4u);
-        z52_live_mux_bw(o, m->total_ticks, 4u); z52_live_mux_bw(o, 0u, 4u); z52_live_mux_bw(o, 0x00010000u, 4u);
-        z52_live_mux_bclose(o, t);
-        z52_live_mux_bclose(o, ed);
-    }
-
     uint32_t md = z52_live_mux_bopen(o, MUX_TAG('m', 'd', 'i', 'a'));
     t = z52_live_mux_bopen(o, MUX_TAG('m', 'd', 'h', 'd'));
-    z52_live_mux_bw0(o, 12u); z52_live_mux_bw(o, 1000000u, 4u); z52_live_mux_bw(o, m->total_ticks, 4u);
+    z52_live_mux_bw0(o, 12u);
+    if (m->is_cfr_30000) {
+        z52_live_mux_bw(o, 30000u, 4u);
+        z52_live_mux_bw(o, m->sample_count * 1001u, 4u);
+    } else {
+        z52_live_mux_bw(o, 1000000u, 4u);
+        z52_live_mux_bw(o, m->total_ticks, 4u);
+    }
     z52_live_mux_bw(o, 0x55C4u, 2u); z52_live_mux_bw0(o, 2u);
     z52_live_mux_bclose(o, t);
 
@@ -244,26 +301,13 @@ void z52_live_mux_write_video_trak(mux_box_t *o, const mux_parsed_t *m,
     z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, 1u, 2u); z52_live_mux_bw0(o, 32u);
     z52_live_mux_bw(o, 24u, 2u); z52_live_mux_bw(o, 0xFFFFu, 2u);
 
-    /* ISO/IEC 14496-15 HEVCDecoderConfigurationRecord (hvcC): Main 8-bit 4:2:0 Level 4.0 */
+    /* Exact-PTL ISO/IEC 14496-15 HEVCDecoderConfigurationRecord (hvcC) */
     t = z52_live_mux_bopen(o, MUX_TAG('h', 'v', 'c', 'C'));
-    z52_live_mux_bw(o, 1u, 1u);                /* configurationVersion = 1 */
-    z52_live_mux_bw(o, 0x01u, 1u);             /* general_profile_space=0, tier=0, profile_idc=1 (Main) */
-    z52_live_mux_bw(o, 0x60000000u, 4u);       /* general_profile_compatibility_flags */
-    z52_live_mux_bw(o, 0x90000000u, 4u);       /* general_constraint_indicator_flags hi */
-    z52_live_mux_bw(o, 0x0000u, 2u);           /* general_constraint_indicator_flags lo */
-    z52_live_mux_bw(o, 120u, 1u);              /* general_level_idc = 120 (Level 4.0) */
-    z52_live_mux_bw(o, 0xF000u, 2u);           /* min_spatial_segmentation_idc */
-    z52_live_mux_bw(o, 0xFCu, 1u);             /* parallelismType */
-    z52_live_mux_bw(o, 0xFDu, 1u);             /* chromaFormat = 1 (4:2:0) */
-    z52_live_mux_bw(o, 0xF8u, 1u);             /* bitDepthLumaMinus8 = 0 (8-bit) */
-    z52_live_mux_bw(o, 0xF8u, 1u);             /* bitDepthChromaMinus8 = 0 (8-bit) */
-    z52_live_mux_bw(o, 0u, 2u);                /* avgFrameRate = 0 */
-    z52_live_mux_bw(o, 0x0Fu, 1u);             /* lengthSizeMinusOne=3 (4B) */
-    z52_live_mux_bw(o, 3u, 1u);                /* numOfArrays = 3 (VPS, SPS, PPS) */
+    z52_live_mux_bbytes(o, m->hevc_config, 23u);
     /* Array 0: VPS (type 32) */
     z52_live_mux_bw(o, 0x80u | 32u, 1u); z52_live_mux_bw(o, 1u, 2u);
     z52_live_mux_bw(o, m->vps.len, 2u); z52_live_mux_bbytes(o, m->vps.ptr, m->vps.len);
-    /* Array 1: SPS (type 33) */
+    /* Array 1: SPS (type 33, cropped to target width x height) */
     z52_live_mux_bw(o, 0x80u | 33u, 1u); z52_live_mux_bw(o, 1u, 2u);
     z52_live_mux_bw(o, m->sps.len, 2u); z52_live_mux_bbytes(o, m->sps.ptr, m->sps.len);
     /* Array 2: PPS (type 34) */
@@ -274,25 +318,60 @@ void z52_live_mux_write_video_trak(mux_box_t *o, const mux_parsed_t *m,
     z52_live_mux_bclose(o, sd);
 
     t = z52_live_mux_bopen(o, MUX_TAG('s', 't', 't', 's'));
-    z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, m->sample_count, 4u);
-    for (uint32_t i = 0u; i < m->sample_count; i++) {
+    z52_live_mux_bw0(o, 4u);
+    if (m->is_cfr_30000) {
         z52_live_mux_bw(o, 1u, 4u);
-        z52_live_mux_bw(o, m->samples[i].dur_ticks, 4u);
+        z52_live_mux_bw(o, m->sample_count, 4u);
+        z52_live_mux_bw(o, 1001u, 4u);
+    } else {
+        z52_live_mux_bw(o, m->sample_count, 4u);
+        for (uint32_t i = 0u; i < m->sample_count; i++) {
+            z52_live_mux_bw(o, 1u, 4u);
+            z52_live_mux_bw(o, m->samples[i].dur_ticks, 4u);
+        }
     }
     z52_live_mux_bclose(o, t);
 
-    uint32_t idr_cnt = 0u;
-    for (uint32_t i = 0u; i < m->sample_count; i++) idr_cnt += m->samples[i].is_idr;
-    t = z52_live_mux_bopen(o, MUX_TAG('s', 't', 's', 's'));
-    z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, idr_cnt, 4u);
+    /* GOP-aligned chunks (one chunk per IDR) matching Nikon MOVFS_P expectations */
+    uint32_t chunks = 0u;
     for (uint32_t i = 0u; i < m->sample_count; i++) {
-        if (m->samples[i].is_idr) z52_live_mux_bw(o, i + 1u, 4u);
+        if (i == 0u || m->samples[i].is_idr) chunks++;
     }
-    z52_live_mux_bclose(o, t);
+
+    /* Count distinct stsc run-length entries in O(N) with zero stack arrays */
+    uint32_t stsc_entries = 0u;
+    uint32_t prev_spc = 0u;
+    uint32_t chunk_idx = 0u;
+    for (uint32_t i = 0u; i < m->sample_count; ) {
+        uint32_t j = i + 1u;
+        while (j < m->sample_count && !m->samples[j].is_idr) j++;
+        uint32_t spc = j - i;
+        if (chunk_idx == 0u || spc != prev_spc || chunk_idx + 1u == chunks) {
+            stsc_entries++;
+            prev_spc = spc;
+        }
+        chunk_idx++;
+        i = j;
+    }
 
     t = z52_live_mux_bopen(o, MUX_TAG('s', 't', 's', 'c'));
-    z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, 1u, 4u); z52_live_mux_bw(o, 1u, 4u);
-    z52_live_mux_bw(o, m->sample_count, 4u); z52_live_mux_bw(o, 1u, 4u);
+    z52_live_mux_bw0(o, 4u);
+    z52_live_mux_bw(o, stsc_entries, 4u);
+    prev_spc = 0u;
+    chunk_idx = 0u;
+    for (uint32_t i = 0u; i < m->sample_count; ) {
+        uint32_t j = i + 1u;
+        while (j < m->sample_count && !m->samples[j].is_idr) j++;
+        uint32_t spc = j - i;
+        if (chunk_idx == 0u || spc != prev_spc || chunk_idx + 1u == chunks) {
+            z52_live_mux_bw(o, chunk_idx + 1u, 4u);
+            z52_live_mux_bw(o, spc, 4u);
+            z52_live_mux_bw(o, 1u, 4u);
+            prev_spc = spc;
+        }
+        chunk_idx++;
+        i = j;
+    }
     z52_live_mux_bclose(o, t);
 
     t = z52_live_mux_bopen(o, MUX_TAG('s', 't', 's', 'z'));
@@ -301,7 +380,22 @@ void z52_live_mux_write_video_trak(mux_box_t *o, const mux_parsed_t *m,
     z52_live_mux_bclose(o, t);
 
     t = z52_live_mux_bopen(o, MUX_TAG('s', 't', 'c', 'o'));
-    z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, 1u, 4u); z52_live_mux_bw(o, mdat_data_off, 4u);
+    z52_live_mux_bw0(o, 4u);
+    z52_live_mux_bw(o, chunks, 4u);
+    uint32_t cur_off = mdat_data_off;
+    for (uint32_t i = 0u; i < m->sample_count; i++) {
+        if (i == 0u || m->samples[i].is_idr) {
+            z52_live_mux_bw(o, cur_off, 4u);
+        }
+        cur_off += m->samples[i].bytes;
+    }
+    z52_live_mux_bclose(o, t);
+
+    t = z52_live_mux_bopen(o, MUX_TAG('s', 't', 's', 's'));
+    z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, chunks, 4u);
+    for (uint32_t i = 0u; i < m->sample_count; i++) {
+        if (i == 0u || m->samples[i].is_idr) z52_live_mux_bw(o, i + 1u, 4u);
+    }
     z52_live_mux_bclose(o, t);
 
     z52_live_mux_bclose(o, st);

@@ -19,6 +19,7 @@ from tests.helpers import (
 )
 
 MUX_C = ROOT / "runtime" / "codecs" / "z52_live_mux.c"
+MUX_NIKON_C = ROOT / "runtime" / "codecs" / "z52_live_mux_nikon.c"
 MUX_APPLE_C = ROOT / "runtime" / "codecs" / "z52_live_mux_apple.c"
 MUX_ANDROID_C = ROOT / "runtime" / "codecs" / "z52_live_mux_android.c"
 AAC_C = ROOT / "runtime" / "codecs" / "z52_aac_enc.c"
@@ -31,6 +32,7 @@ LP_SOURCES = (
     LP_DIR / "live_photo_dcim.c",
     LP_DIR / "live_photo_hooks.c",
     LP_DIR / "live_photo_menu.c",
+    LP_DIR / "live_photo_pb.c",
 )
 
 
@@ -46,6 +48,13 @@ class TestLivePhotoFeature(unittest.TestCase):
         self.assertIn("live_photo.shutter_mute_off", keys)
         lv_feats = {r.feature: (r.stage, r.access) for r in plan.lv_pipeline}
         self.assertEqual(lv_feats["live_photo"], ("read_only_analysis", "read_only"))
+        hooks = LivePhotoFeature().hooks(Z52_C120_PROFILE)
+        hook_sites = {(h.target_va, h.stage, h.fn) for h in hooks}
+        self.assertIn((Z52_C120_PROFILE.fw_hooks["pb_info_record"][0], "after", "z52_live_photo_pb_info_record_after"), hook_sites)
+        self.assertIn((Z52_C120_PROFILE.fw_hooks["pb_fs_open"][0], "before", "z52_live_photo_pb_fs_redirect_before"), hook_sites)
+        self.assertIn((Z52_C120_PROFILE.fw_hooks["pb_fs_stat"][0], "before", "z52_live_photo_pb_fs_redirect_before"), hook_sites)
+        pb_key_va = Z52_C120_PROFILE.fw_hooks["pb_key_decode"][0]
+        self.assertFalse(any(h.target_va == pb_key_va for h in hooks))
 
     @unittest.skipUnless(shutil.which("clang"), "clang required")
     def test_live_photo_aarch64_pure_ro(self) -> None:
@@ -69,7 +78,7 @@ class TestLivePhotoFeature(unittest.TestCase):
             )
             assert_aarch64_pure_ro(
                 self,
-                [MUX_C, MUX_APPLE_C, MUX_ANDROID_C, AAC_C, AUD_C, W5_C, BADGE_C, *LP_SOURCES],
+                [MUX_C, MUX_NIKON_C, MUX_APPLE_C, MUX_ANDROID_C, AAC_C, AUD_C, W5_C, BADGE_C, *LP_SOURCES],
                 include_dirs=[
                     gen_dir,
                     ROOT / "firmware" / "z52_c120",
@@ -93,7 +102,7 @@ class TestLivePhotoFeature(unittest.TestCase):
 #include "z52_live_mux.h"
 
 #define MAX_FILES 8
-#define MAX_FSIZE (256 * 1024)
+#define MAX_FSIZE (384 * 1024)
 
 typedef struct {
     char     name[64];
@@ -243,10 +252,13 @@ static uint32_t make_stock_jpeg(uint8_t *buf) {
 
 int main(void) {
     static mem_fs_t fs;
-    static uint8_t work[320 * 1024];
+    static uint8_t work[512 * 1024];
     static uint8_t iobuf[128 * 1024];
+    static uint8_t prev_i420[64 * 42 * 3 / 2];
     static int16_t pcm_samples[4096 * 2];
     memset(&fs, 0, sizeof(fs));
+    memset(prev_i420, 128, sizeof(prev_i420));
+    z52_live_preview_t preview = { prev_i420, 64u, 42u };
 
     /* Synthesize 4096 frames (~85 ms) of 48 kHz stereo tone */
     for (uint32_t i = 0; i < 4096u; i++) {
@@ -298,60 +310,97 @@ int main(void) {
     assert(contains_bytes(ajpg->data, ajpg->size, "MPOTAIL_KEEP_ME!", 16));
 
     assert(z52_live_mux_apple_mov(&io, "A:\\DCIM\\100LIVE_\\LIVE0042.MOV",
-                                  aus, 3, 1280, 852, orient, 1033333ULL, uuid, &pcm,
+                                  aus, 3, 1280, 852, orient, 1033333ULL, uuid, &pcm, &preview,
                                   work, sizeof(work), iobuf, sizeof(iobuf)) == 0);
     mem_file_t *amov = find_file(&fs, "A:\\DCIM\\100LIVE_\\LIVE0042.MOV");
     assert(amov != NULL && amov->size > 4096u * 6u);
+    /* Verify 24B Nikon ftyp ('qt  ', 0, 'qt  ', 'niko') */
+    assert(amov->data[3] == 24u && memcmp(amov->data + 4, "ftypqt  ", 8) == 0);
+    assert(memcmp(amov->data + 20, "niko", 4) == 0);
     assert(contains_bytes(amov->data, amov->size, "hvc1", 4));
     assert(contains_bytes(amov->data, amov->size, "hvcC", 4));
+    assert(contains_bytes(amov->data, amov->size, "NCDT", 4));
+    assert(contains_bytes(amov->data, amov->size, "NCHD", 4));
+    assert(contains_bytes(amov->data, amov->size, "NCTG", 4));
+    assert(contains_bytes(amov->data, amov->size, "NCTH", 4));
+    assert(contains_bytes(amov->data, amov->size, "NCVW", 4));
+    assert(contains_bytes(amov->data, amov->size, "NCM1", 4));
+    assert(contains_bytes(amov->data, amov->size, "NCM2", 4));
+    assert(contains_bytes(amov->data, amov->size, "NCDB", 4));
     assert(contains_bytes(amov->data, amov->size, "mebx", 4));
     assert(contains_bytes(amov->data, amov->size, "soun", 4));
     assert(contains_bytes(amov->data, amov->size, "lpcm", 4));
     assert(contains_bytes(amov->data, amov->size, "com.apple.quicktime.content.identifier", 38));
     assert(contains_bytes(amov->data, amov->size, "com.apple.quicktime.still-image-time", 36));
     assert(contains_bytes(amov->data, amov->size, uuid, 36));
+    /* Verify 3-byte HEVC AUD emitted at start of mdat (offset 32: 00 00 00 03 46 01 10) */
+    static const uint8_t aud_idr[7] = { 0, 0, 0, 3, 0x46, 0x01, 0x10 };
+    assert(memcmp(amov->data + 32, aud_idr, 7) == 0);
+    /* Verify trak(mebx) is strictly the LAST child of moov so RAM trim works cleanly */
+    uint32_t mdat_sz = ((uint32_t)amov->data[24] << 24) | ((uint32_t)amov->data[25] << 16) |
+                       ((uint32_t)amov->data[26] << 8) | amov->data[27];
+    uint32_t moov_off = 24u + mdat_sz;
+    assert(moov_off + 8u <= amov->size && memcmp(amov->data + moov_off + 4, "moov", 4) == 0);
+    uint32_t moov_sz = ((uint32_t)amov->data[moov_off] << 24) | ((uint32_t)amov->data[moov_off + 1] << 16) |
+                       ((uint32_t)amov->data[moov_off + 2] << 8) | amov->data[moov_off + 3];
+    uint32_t cpos = moov_off + 8u, cend = moov_off + moov_sz, last_child = 0u, last_len = 0u;
+    while (cpos + 8u <= cend) {
+        uint32_t csz = ((uint32_t)amov->data[cpos] << 24) | ((uint32_t)amov->data[cpos + 1] << 16) |
+                       ((uint32_t)amov->data[cpos + 2] << 8) | amov->data[cpos + 3];
+        assert(csz >= 8u && cpos + csz <= cend);
+        last_child = cpos; last_len = csz;
+        cpos += csz;
+    }
+    assert(cpos == cend && memcmp(amov->data + last_child + 4, "trak", 4) == 0);
+    assert(contains_bytes(amov->data + last_child, last_len, "mebx", 4));
 
-    /* Video-only fallback when pcm == NULL */
+    /* Video-only fallback when pcm == NULL and preview == NULL */
     assert(z52_live_mux_apple_mov(&io, "A:\\DCIM\\100LIVE_\\LIVE0043.MOV",
-                                  aus, 3, 1280, 852, orient, 1033333ULL, uuid, NULL,
+                                  aus, 3, 1280, 852, orient, 1033333ULL, uuid, NULL, NULL,
                                   work, sizeof(work), iobuf, sizeof(iobuf)) == 0);
     mem_file_t *amov_vo = find_file(&fs, "A:\\DCIM\\100LIVE_\\LIVE0043.MOV");
     assert(amov_vo != NULL && !contains_bytes(amov_vo->data, amov_vo->size, "lpcm", 4));
+    assert(contains_bytes(amov_vo->data, amov_vo->size, "NCDT", 4));
 
     /* Exclusive create refuses overwriting existing file */
     assert(z52_live_mux_apple_mov(&io, "A:\\DCIM\\100LIVE_\\LIVE0042.MOV",
-                                  aus, 3, 1280, 852, orient, 1033333ULL, uuid, &pcm,
+                                  aus, 3, 1280, 852, orient, 1033333ULL, uuid, &pcm, &preview,
                                   work, sizeof(work), iobuf, sizeof(iobuf)) < 0);
 
-    /* 2. Android Motion Photo single-file JPEG (with 48 kHz stereo mp4a AAC-LC track) */
+    /* 2. Android Motion Photo single-file JPEG (Nikon 28B ftyp + mp4a AAC-LC + udta/NCDT + SEFT) */
     assert(z52_live_mux_android_jpeg(&io, "A:\\DCIM\\100NCZ52\\DSC_0042.JPG",
-                                     "A:\\DCIM\\100NCZ52\\LVP_0042.JPG",
-                                     aus, 3, 1280, 852, 1033333ULL, &pcm,
+                                     "A:\\DCIM\\100LIVE_\\LVP_0042.JPG",
+                                     aus, 3, 1280, 852, 1033333ULL, &pcm, &preview,
                                      work, sizeof(work), iobuf, sizeof(iobuf)) == 0);
-    mem_file_t *andf = find_file(&fs, "A:\\DCIM\\100NCZ52\\LVP_0042.JPG");
+    mem_file_t *andf = find_file(&fs, "A:\\DCIM\\100LIVE_\\LVP_0042.JPG");
     assert(andf != NULL && andf->size > fs.files[0].size);
     assert(contains_bytes(andf->data, andf->size, "GCamera:MotionPhoto=\"1\"", 23));
     assert(contains_bytes(andf->data, andf->size, "oplus_8388608", 13));
+    assert(contains_bytes(andf->data, andf->size, "ftypmp42", 8));
+    assert(contains_bytes(andf->data, andf->size, "iso2niko", 8));
     assert(contains_bytes(andf->data, andf->size, "hvc1", 4));
     assert(contains_bytes(andf->data, andf->size, "mp4a", 4));
     assert(contains_bytes(andf->data, andf->size, "esds", 4));
+    assert(contains_bytes(andf->data, andf->size, "NCDT", 4));
     static const uint8_t asc_48k_stereo[2] = { 0x11, 0x90 };
     assert(contains_bytes(andf->data, andf->size, asc_48k_stereo, 2));
-    assert(contains_bytes(andf->data, andf->size, "SEFT", 4));
+    assert(memcmp(andf->data + andf->size - 32u, "SEFH", 4) == 0);
+    assert(memcmp(andf->data + andf->size - 4u,  "SEFT", 4) == 0);
 
     /* Android video-only fallback when pcm == NULL */
     assert(z52_live_mux_android_jpeg(&io, "A:\\DCIM\\100NCZ52\\DSC_0042.JPG",
-                                     "A:\\DCIM\\100NCZ52\\LVP_0043.JPG",
-                                     aus, 3, 1280, 852, 1033333ULL, NULL,
+                                     "A:\\DCIM\\100LIVE_\\LVP_0043.JPG",
+                                     aus, 3, 1280, 852, 1033333ULL, NULL, NULL,
                                      work, sizeof(work), iobuf, sizeof(iobuf)) == 0);
-    mem_file_t *andf_vo = find_file(&fs, "A:\\DCIM\\100NCZ52\\LVP_0043.JPG");
+    mem_file_t *andf_vo = find_file(&fs, "A:\\DCIM\\100LIVE_\\LVP_0043.JPG");
     assert(andf_vo != NULL && !contains_bytes(andf_vo->data, andf_vo->size, "mp4a", 4));
+    assert(contains_bytes(andf_vo->data, andf_vo->size, "NCDT", 4));
 
     /* 3. Write failure cleans up incomplete file */
     fs.fail_write_after = 1;
     fs.writes_seen = 0;
     assert(z52_live_mux_apple_mov(&io, "A:\\DCIM\\100LIVE_\\LIVE0099.MOV",
-                                  aus, 3, 1280, 852, 1, 1033333ULL, uuid, &pcm,
+                                  aus, 3, 1280, 852, 1, 1033333ULL, uuid, &pcm, NULL,
                                   work, sizeof(work), iobuf, sizeof(iobuf)) < 0);
     assert(find_file(&fs, "A:\\DCIM\\100LIVE_\\LIVE0099.MOV") == NULL);
 
@@ -364,7 +413,7 @@ int main(void) {
             hpath.write_text(harness, encoding="utf-8")
             res = compile_and_run_host_c(
                 self,
-                [hpath, MUX_C, MUX_APPLE_C, MUX_ANDROID_C, AAC_C],
+                [hpath, MUX_C, MUX_NIKON_C, MUX_APPLE_C, MUX_ANDROID_C, AAC_C],
                 include_dirs=[ROOT / "runtime" / "codecs"],
             )
         self.assertIn("LIVE_PHOTO_MUX_OK", res.stdout)
@@ -473,6 +522,216 @@ int main(void) {
                 ],
             )
         self.assertIn("AAC_AND_AUDIO_RING_OK", res.stdout)
+
+    @unittest.skipUnless(shutil.which("clang"), "clang required")
+    def test_playback_bridge_helpers_and_cache(self) -> None:
+        harness = r"""
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "live_photo.h"
+
+/* Pure helpers from live_photo_pb.c (compiled with -DZ52_LP_PB_HOST_PURE_ONLY) */
+uint32_t z52_lp_pb_make_media_fid(uint32_t orig_fid, uint8_t is_mp4);
+int      z52_lp_pb_format_real_mov_path(char drive, uint32_t file_num, char out[Z52_LP_PB_REAL_PATH_CAP]);
+int      z52_lp_pb_format_real_android_path(char drive, uint32_t file_num, char out[Z52_LP_PB_REAL_PATH_CAP]);
+int      z52_lp_pb_make_virt_path(const char *orig_path, uint8_t is_mp4, char out[Z52_LP_PB_PATH_CAP]);
+int      z52_lp_pb_path_eq_ci(const char *a, const char *b);
+void     z52_lp_pb_patch_dcf_record(const uint8_t orig_rec[Z52_LP_PB_REC_BYTES],
+                                    uint8_t fake_rec[Z52_LP_PB_REC_BYTES],
+                                    uint16_t width, uint16_t height);
+int      z52_lp_pb_cache_lookup(const z52_lp_pb_state_t *pb, uint32_t fid, uint32_t mgen,
+                                z52_lp_pb_cache_entry_t *out_ent);
+void     z52_lp_pb_cache_store(z52_lp_pb_state_t *pb, const z52_lp_pb_cache_entry_t *ent);
+int      z52_lp_pb_is_single_page(uint16_t kind, uint16_t page_id);
+int      z52_lp_pb_is_movieplay_page(uint16_t kind, uint16_t page_id);
+int      z52_lp_pb_trim_moov_buf(uint8_t *b, uint32_t got, uint32_t moov_sz, uint16_t trim);
+int      z52_lp_pb_parse_seft_tail(const uint8_t tail32[32], uint32_t file_size,
+                                   uint32_t *out_mp_base, uint32_t *out_mp_len);
+int      z52_lp_pb_tail_seek_calc(uint32_t cur_pos, uint32_t mp_len, int64_t off,
+                                  uint32_t whence, uint32_t *out_new_pos);
+
+int main(void) {
+    /* 1. media_fid construction sets ext_type=5 (MOV) or 7 (MP4) while preserving slot/dir/file */
+    uint32_t jpg_fid = (0u << 29) | (100u << 19) | (42u << 5) | 0u;
+    uint32_t nef_fid = (1u << 29) | (105u << 19) | (9999u << 5) | 2u;
+    assert(z52_lp_pb_make_media_fid(jpg_fid, 0u) == ((0u << 29) | (100u << 19) | (42u << 5) | 5u));
+    assert(z52_lp_pb_make_media_fid(nef_fid, 0u) == ((1u << 29) | (105u << 19) | (9999u << 5) | 5u));
+
+    /* 2. Page classification (0x05B3..0x05C4 & 0x05C8..0x05CA & 0x05CC single PB; 0x05C5..0x05C7 grid/zoom excluded) */
+    assert(z52_lp_pb_is_single_page(3u, 0x05B3u) == 1);
+    assert(z52_lp_pb_is_single_page(3u, 0x05C4u) == 1);
+    assert(z52_lp_pb_is_single_page(3u, 0x05C5u) == 0);
+    assert(z52_lp_pb_is_single_page(3u, 0x05C7u) == 0);
+    assert(z52_lp_pb_is_single_page(3u, 0x05C8u) == 1);
+    assert(z52_lp_pb_is_single_page(3u, 0x05C9u) == 1);
+    assert(z52_lp_pb_is_single_page(3u, 0x05CAu) == 1);
+    assert(z52_lp_pb_is_single_page(3u, 0x05CCu) == 1);
+    assert(z52_lp_pb_is_single_page(3u, 0x05CDu) == 0);
+    assert(z52_lp_pb_is_single_page(2u, 0x05B3u) == 0);
+    assert(z52_lp_pb_is_movieplay_page(3u, 0x05CDu) == 1);
+    assert(z52_lp_pb_is_movieplay_page(3u, 0x05CEu) == 1);
+    assert(z52_lp_pb_is_movieplay_page(3u, 0x05D4u) == 1);
+    assert(z52_lp_pb_is_movieplay_page(3u, 0x05E2u) == 1);
+    assert(z52_lp_pb_is_movieplay_page(3u, 0x06ECu) == 0);
+    assert(z52_lp_pb_is_movieplay_page(3u, 0x05C8u) == 0);
+
+    /* 3. Real & virtual path formatting + case-insensitive path matching */
+    char real_p[Z52_LP_PB_REAL_PATH_CAP];
+    assert(z52_lp_pb_format_real_mov_path('A', 42u, real_p) == 1);
+    assert(strcmp(real_p, "A:\\DCIM\\100LIVE_\\LIVE0042.MOV") == 0);
+    assert(z52_lp_pb_format_real_mov_path('B', 9999u, real_p) == 1);
+    assert(strcmp(real_p, "B:\\DCIM\\100LIVE_\\LIVE9999.MOV") == 0);
+    assert(z52_lp_pb_format_real_mov_path('C', 1u, real_p) == 0);
+    assert(z52_lp_pb_format_real_mov_path('A', 0u, real_p) == 0);
+    assert(z52_lp_pb_format_real_mov_path('A', 10000u, real_p) == 0);
+
+    char virt_p[Z52_LP_PB_PATH_CAP];
+    char bad_p[Z52_LP_PB_PATH_CAP];
+    assert(z52_lp_pb_make_virt_path("A:\\DCIM\\100NCZ52\\DSC_0042.JPG", 0u, virt_p) == 1);
+    assert(strcmp(virt_p, "A:\\DCIM\\100NCZ52\\DSC_0042.MOV") == 0);
+    assert(z52_lp_pb_make_virt_path("bad", 0u, bad_p) == 0);
+    assert(z52_lp_pb_make_virt_path("A:\\DCIM\\100NCZ52\\NOEXT", 0u, bad_p) == 0);
+
+    assert(z52_lp_pb_path_eq_ci("a:\\dcim\\100ncz52\\dsc_0042.mov", virt_p) == 1);
+    assert(z52_lp_pb_path_eq_ci("A:\\DCIM\\100NCZ52\\DSC_0042.JPG", virt_p) == 0);
+    assert(z52_lp_pb_path_eq_ci("", virt_p) == 0);
+
+    /* 4. 36-byte DCF record patch (non-destructive, 1280x852->1920x1080 FHD res_class=3, 29.97p, movie bit2=1, sound_class=1) */
+    uint8_t orig_rec[Z52_LP_PB_REC_BYTES];
+    uint8_t fake_rec[Z52_LP_PB_REC_BYTES];
+    for (uint32_t i = 0; i < Z52_LP_PB_REC_BYTES; i++) orig_rec[i] = (uint8_t)(0xA0u + i);
+    orig_rec[0x04] = 0xFFu;
+    orig_rec[0x05] = 0xFBu; /* bit2=0, bit3=1 (chapter) */
+    orig_rec[0x06] = 0xFFu; /* bit7=proxy */
+    orig_rec[0x0B] = 0xFCu; /* sound_class=0 */
+    z52_lp_pb_patch_dcf_record(orig_rec, fake_rec, 1280u, 852u);
+    assert(orig_rec[0x04] == 0xFFu); /* source untouched */
+    assert(fake_rec[0x04] == 3u);
+    assert((fake_rec[0x05] & 0x0Cu) == 0x04u && (fake_rec[0x05] & 0xF3u) == 0xF3u);
+    assert((fake_rec[0x06] & 0x80u) == 0u && (fake_rec[0x06] & 0x7Fu) == 0x7Fu);
+    assert((fake_rec[0x0B] & 0x03u) == 0x01u && (fake_rec[0x0B] & 0xFCu) == 0xFCu);
+    assert((uint16_t)(fake_rec[0x0C] | ((uint16_t)fake_rec[0x0D] << 8)) == 1920u);
+    assert((uint16_t)(fake_rec[0x0E] | ((uint16_t)fake_rec[0x0F] << 8)) == 1080u);
+    assert(fake_rec[0x00] == orig_rec[0x00] && fake_rec[35] == orig_rec[35]);
+    /* Standard Wave5 decoder height (2160p) is preserved verbatim; 720p maps to FHD (res_class=3) */
+    z52_lp_pb_patch_dcf_record(orig_rec, fake_rec, 3840u, 2160u);
+    assert((uint16_t)(fake_rec[0x0C] | ((uint16_t)fake_rec[0x0D] << 8)) == 3840u);
+    assert((uint16_t)(fake_rec[0x0E] | ((uint16_t)fake_rec[0x0F] << 8)) == 2160u);
+    z52_lp_pb_patch_dcf_record(orig_rec, fake_rec, 1280u, 720u);
+    assert((uint16_t)(fake_rec[0x0C] | ((uint16_t)fake_rec[0x0D] << 8)) == 1920u);
+    assert((uint16_t)(fake_rec[0x0E] | ((uint16_t)fake_rec[0x0F] << 8)) == 1080u);
+
+    /* 5. 16-entry (fid, mount_gen) LRU cache, full metadata atomicity & card-swap invalidation */
+    z52_lp_pb_state_t pb;
+    memset(&pb, 0, sizeof(pb));
+    z52_lp_pb_cache_entry_t ent, got;
+    assert(z52_lp_pb_cache_lookup(&pb, jpg_fid, 1u, &got) == 0);
+    /* Even mount_gen (unmounted) is always rejected */
+    memset(&ent, 0, sizeof(ent));
+    ent.fid = jpg_fid; ent.mount_gen = 2u; ent.has_mov = 1u; ent.mov_w = 1280u; ent.mov_h = 852u;
+    z52_lp_pb_cache_store(&pb, &ent);
+    assert(z52_lp_pb_cache_lookup(&pb, jpg_fid, 2u, &got) == 0);
+    /* Store & hit full Android metadata on mount_gen=3 */
+    ent.mount_gen = 3u; ent.is_mp4 = 1u; ent.mp_base = 100024u; ent.mp_len = 50000u;
+    z52_lp_pb_cache_store(&pb, &ent);
+    assert(z52_lp_pb_cache_lookup(&pb, jpg_fid, 3u, &got) == 1 && got.has_mov == 1u &&
+           got.mov_w == 1280u && got.mov_h == 852u && got.is_mp4 == 1u &&
+           got.mp_base == 100024u && got.mp_len == 50000u);
+    /* Card swap (mount_gen=5) misses old entry */
+    assert(z52_lp_pb_cache_lookup(&pb, jpg_fid, 5u, &got) == 0);
+    /* Fill 20 entries on mount_gen=5 -> oldest 4 evicted, latest 16 retained with zero stale fields */
+    for (uint32_t i = 1u; i <= 20u; i++) {
+        memset(&ent, 0, sizeof(ent));
+        ent.fid = (100u << 19) | (i << 5);
+        ent.mount_gen = 5u;
+        ent.has_mov = (uint8_t)(i & 1u);
+        ent.mov_w = 1280u; ent.mov_h = 852u;
+        ent.moov_size = 90000u + i; ent.mebx_trim = 513u;
+        z52_lp_pb_cache_store(&pb, &ent);
+    }
+    assert(z52_lp_pb_cache_lookup(&pb, (100u << 19) | (1u << 5), 5u, &got) == 0);
+    assert(z52_lp_pb_cache_lookup(&pb, (100u << 19) | (20u << 5), 5u, &got) == 1 &&
+           got.has_mov == 0u && got.mov_w == 0u && got.mp_base == 0u && got.is_mp4 == 0u);
+    assert(z52_lp_pb_cache_lookup(&pb, (100u << 19) | (19u << 5), 5u, &got) == 1 &&
+           got.has_mov == 1u && got.mov_w == 1280u && got.moov_size == 90019u &&
+           got.mebx_trim == 513u && got.is_mp4 == 0u && got.mp_base == 0u);
+
+    /* 6. MOVFS_P moov header trim (4B read + SWAR scan across all alignments) */
+    uint8_t hdr4[4] = { 0x00u, 0x01u, 0x53u, 0x8Eu }; /* 86926 */
+    assert(z52_lp_pb_trim_moov_buf(hdr4, 4u, 86926u, 513u) == 1);
+    assert(hdr4[0] == 0x00u && hdr4[1] == 0x01u && hdr4[2] == 0x51u && hdr4[3] == 0x8Du); /* 86413 */
+    uint8_t blk[80];
+    for (uint32_t shift = 0u; shift < 8u; shift++) {
+        for (uint32_t pos = 0u; pos <= 40u; pos++) {
+            uint8_t *p = blk + shift;
+            uint32_t len = pos + 8u;
+            memset(p, 'm', len); /* worst-case dense 'm' bytes */
+            p[pos] = 0x00u; p[pos + 1u] = 0x01u; p[pos + 2u] = 0x53u; p[pos + 3u] = 0x8Eu;
+            p[pos + 4u] = 'm'; p[pos + 5u] = 'o'; p[pos + 6u] = 'o'; p[pos + 7u] = 'v';
+            assert(z52_lp_pb_trim_moov_buf(p, len, 86926u, 513u) == 1);
+            assert(p[pos] == 0x00u && p[pos + 1u] == 0x01u && p[pos + 2u] == 0x51u && p[pos + 3u] == 0x8Du);
+            assert(z52_lp_pb_trim_moov_buf(p, len, 86926u, 513u) == 0); /* idempotent */
+        }
+    }
+
+    /* 7. Pure-Android LVP_####.JPG helpers: MP4 fid, real/virt paths, SEFT parser, tail-view seek */
+    assert(z52_lp_pb_make_media_fid(jpg_fid, 1u) == ((0u << 29) | (100u << 19) | (42u << 5) | 7u));
+    assert(z52_lp_pb_format_real_android_path('A', 42u, real_p) == 1);
+    assert(strcmp(real_p, "A:\\DCIM\\100LIVE_\\LVP_0042.JPG") == 0);
+    assert(z52_lp_pb_make_virt_path("A:\\DCIM\\100NCZ52\\DSC_0042.JPG", 1u, virt_p) == 1);
+    assert(strcmp(virt_p, "A:\\DCIM\\100NCZ52\\DSC_0042.MP4") == 0);
+
+    uint8_t seft[32];
+    memset(seft, 0, sizeof(seft));
+    memcpy(seft + 0,  "SEFH", 4);
+    seft[4] = 107u; seft[8] = 1u;
+    seft[12] = 0x00u; seft[13] = 0x00u; seft[14] = 0x30u; seft[15] = 0x0Au;
+    uint32_t blk_len = 24u + 50000u;
+    seft[16] = (uint8_t)(blk_len); seft[17] = (uint8_t)(blk_len >> 8);
+    seft[18] = (uint8_t)(blk_len >> 16); seft[19] = (uint8_t)(blk_len >> 24);
+    memcpy(seft + 20, seft + 16, 4);
+    seft[24] = 24u;
+    memcpy(seft + 28, "SEFT", 4);
+    uint32_t mp_base = 0u, mp_len = 0u;
+    assert(z52_lp_pb_parse_seft_tail(seft, 100000u + blk_len + 32u, &mp_base, &mp_len) == 1);
+    assert(mp_base == 100024u && mp_len == 50000u);
+    assert(z52_lp_pb_parse_seft_tail(seft, blk_len + 31u, &mp_base, &mp_len) == 0); /* truncated */
+    seft[31] = 'X';
+    assert(z52_lp_pb_parse_seft_tail(seft, 100000u + blk_len + 32u, &mp_base, &mp_len) == 0);
+
+    uint32_t npos = 0u;
+    assert(z52_lp_pb_tail_seek_calc(0u, 50000u, 1024, 0u, &npos) == 1 && npos == 1024u);
+    assert(z52_lp_pb_tail_seek_calc(1024u, 50000u, -24, 1u, &npos) == 1 && npos == 1000u);
+    assert(z52_lp_pb_tail_seek_calc(1000u, 50000u, 0, 2u, &npos) == 1 && npos == 50000u);
+    assert(z52_lp_pb_tail_seek_calc(1000u, 50000u, -32, 2u, &npos) == 1 && npos == 49968u);
+    assert(z52_lp_pb_tail_seek_calc(0u, 50000u, -1, 0u, &npos) == 0);
+    assert(z52_lp_pb_tail_seek_calc(0u, 50000u, 50001, 0u, &npos) == 0);
+    assert(z52_lp_pb_tail_seek_calc(0u, 50000u, 0, 3u, &npos) == 0);
+
+    printf("LIVE_PHOTO_PB_HELPERS_OK\n");
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as td:
+            gen_dir = prepare_target_gen_dir(Path(td))
+            hpath = Path(td) / "harness_pb.c"
+            hpath.write_text(harness, encoding="utf-8")
+            res = compile_and_run_host_c(
+                self,
+                [hpath, LP_DIR / "live_photo_pb.c"],
+                include_dirs=[
+                    gen_dir,
+                    ROOT / "firmware" / "z52_c120",
+                    ROOT / "runtime" / "core",
+                    ROOT / "runtime" / "drivers",
+                    ROOT / "runtime" / "codecs",
+                    LP_DIR,
+                ],
+                extra_flags=["-DZ52_LP_PB_HOST_PURE_ONLY=1"],
+            )
+        self.assertIn("LIVE_PHOTO_PB_HELPERS_OK", res.stdout)
 
 
 if __name__ == "__main__":

@@ -971,7 +971,7 @@ class TestRawPrecaptureHostAndBuild(unittest.TestCase):
         self.assertEqual(len(regs_only), 18)
 
         used_combo, regs_combo = resolve_dynamic_hook_registrations(combo, slots=LOADER_HOOK_SLOTS)
-        self.assertEqual(len(regs_combo), 75 + 18)
+        self.assertEqual(len(regs_combo), 78 + 18)
         for sname in used_only:
             self.assertIn(sname, used_combo)
 

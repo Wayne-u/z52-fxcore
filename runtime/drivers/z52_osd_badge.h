@@ -30,7 +30,7 @@
 typedef enum z52_osd_badge_slot {
     Z52_OSD_BADGE_SLOT_0 = 0, /* y=132, alpha=224..227 (photo_fx: MIST / GRN / M+G) */
     Z52_OSD_BADGE_SLOT_1 = 1, /* y=168, alpha=228..231 (live_photo: LIVE) */
-    Z52_OSD_BADGE_SLOT_2 = 2, /* y=204, alpha=232..235 (reserved) */
+    Z52_OSD_BADGE_SLOT_2 = 2, /* y=204, alpha=232..235 (live_photo_pb: Playback ◎ LIVE) */
     Z52_OSD_BADGE_SLOT_3 = 3, /* y=240, alpha=236..239 (reserved) */
     Z52_OSD_BADGE_SLOT_COUNT
 } z52_osd_badge_slot_t;

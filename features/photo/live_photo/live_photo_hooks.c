@@ -128,7 +128,7 @@ void z52_live_photo_file_write_after(uint64_t *regs) {
 void z52_live_photo_lv_submit_before(uint64_t *regs) {
     if (!regs || !regs[0]) return;
     z52_live_photo_state_t *st = z52_lp_init_if_needed();
-    if (!st->active || st->mode == Z52_LIVE_MODE_OFF) return;
+    if (!__atomic_load_n(&st->active, __ATOMIC_ACQUIRE) || st->mode == Z52_LIVE_MODE_OFF) return;
     if (!z52_cam_is_photo_mode() || !z52_cam_is_lv_visible()) {
         return;
     }
@@ -159,11 +159,20 @@ void z52_live_photo_lv_submit_before(uint64_t *regs) {
     if (st->lv_mbox.last_tap_us != 0ULL && (now - st->lv_mbox.last_tap_us) < 31000ULL) {
         return;
     }
-    if (!st->ring_buf.va || __atomic_load_n(&st->release_req, __ATOMIC_ACQUIRE)) return;
 
     uint32_t y_plane_sz = g.crop_w * g.crop_h;
     uint32_t uv_plane_sz = g.crop_w * uv_h;
     if (y_plane_sz + uv_plane_sz > Z52_LIVE_SNAP_SLOT_BYTES) return;
+
+    /* Increment in-flight tap guard BEFORE checking active/ring_buf/release_req so
+     * lp_ring_release() strictly drains this copy before freeing PID 0x29 IMB memory. */
+    __atomic_fetch_add(&st->lv_tap_active, 1u, __ATOMIC_SEQ_CST);
+    if (!__atomic_load_n(&st->active, __ATOMIC_SEQ_CST) ||
+        !st->ring_buf.va ||
+        __atomic_load_n(&st->release_req, __ATOMIC_ACQUIRE)) {
+        __atomic_fetch_sub(&st->lv_tap_active, 1u, __ATOMIC_RELEASE);
+        return;
+    }
 
     /* Pick a ping-pong slot not currently read by worker */
     uint32_t busy_slot = __atomic_load_n(&st->lv_mbox.worker_reading_slot, __ATOMIC_ACQUIRE);
@@ -214,7 +223,8 @@ void z52_live_photo_lv_submit_before(uint64_t *regs) {
     st->lv_mbox.ts_us = now;
     st->lv_mbox.last_tap_us = now;
     st->lv_mbox.snap_slot = slot;
-    __atomic_store_n(&st->lv_mbox.seq, next_seq, __ATOMIC_RELEASE);
+    __atomic_store_n(&st->lv_mbox.seq, next_seq, __ATOMIC_SEQ_CST);
+    __atomic_fetch_sub(&st->lv_tap_active, 1u, __ATOMIC_RELEASE);
 }
 
 /* ---- LiveView OSD LIVE badge (Slot 1: y=168..198, alpha=228..231 via z52_osd_badge) ---- */
@@ -226,6 +236,7 @@ void z52_lp_update_badge(z52_live_photo_state_t *st) {
         z52_feature_enabled(Z52_FEAT_LIVE_PHOTO) &&
         z52_cam_is_photo_mode() &&
         z52_cam_is_lv_visible() &&
+        !z52_lp_pb_is_in_playback_or_mp() &&
         !z52_cam_is_hsfc_active()) {
         uint32_t cstate = __atomic_load_n(&st->capture_state, __ATOMIC_ACQUIRE);
         badge = (cstate != Z52_LIVE_CAP_IDLE) ? 2u : 1u;

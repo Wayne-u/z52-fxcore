@@ -70,7 +70,7 @@ typedef struct z52_w5_ctx {
 /* Query if our Wave5 hardware instance is currently alive and owned by client 4. */
 int z52_w5_is_alive(const z52_w5_ctx_t *w);
 
-/* Open Wave5 HEVC encoder (1280x852, 12 Mbps) borrowing PID 0x29 memory.
+/* Open Wave5 HEVC encoder (1280x852, 20 Mbps) borrowing PID 0x29 memory.
  * Returns 0 on success, <0 on failure (all resources cleanly rolled back). */
 int z52_w5_open(z52_w5_ctx_t *w);
 

@@ -288,14 +288,14 @@ class TestLoaderV3SlotsAndGroupResolution(unittest.TestCase):
             verify_loader_slots_against_image(img, (bad_cs,))
 
     def test_group_subscription_resolution_invariants(self) -> None:
-        # 1. Full preset resolves 161 feature HookSpecs + 4 common Slot 43 PNG service HookSpecs -> 85 logical registrations
+        # 1. Full preset resolves 176 feature HookSpecs + common Slot 43 PNG service HookSpecs -> 96 logical registrations
         full_feats = resolve_features(list(PRESETS["full"]))
         phys_count = sum(len(f.hooks()) for f in full_feats)
-        self.assertEqual(phys_count, 173)
+        self.assertEqual(phys_count, 176)
         png_count = sum(len(f.png_overrides()) for f in full_feats)
         self.assertEqual(png_count, 3)
         used_slots, hook_regs = resolve_dynamic_hook_registrations(full_feats, slots=LOADER_HOOK_SLOTS)
-        self.assertEqual(len(hook_regs), 93)
+        self.assertEqual(len(hook_regs), 96)
         self.assertIn("png_asset_get", used_slots)
         self.assertIn("og_cls", used_slots)
         self.assertIn("og_plan", used_slots)
@@ -793,8 +793,8 @@ class TestH1AndV3ManifestPairingAndAtomicPublish(unittest.TestCase):
             self.assertEqual(pm_a["header"]["loader_id"], built_doc["loader_id"])
             self.assertEqual(pm_a["header"]["data_size"], 0)
             self.assertEqual(pm_a["header"]["bss_size"], 0)
-            self.assertEqual(len(pm_a["hooks"]), 93)
-            self.assertEqual(len(pm_a["single_entry_hooks"]), 86)
+            self.assertEqual(len(pm_a["hooks"]), 96)
+            self.assertEqual(len(pm_a["single_entry_hooks"]), 89)
             self.assertTrue(pm_a["pairing"]["verified_against_loader_main"])
             entry = (sd_a / "gen" / "z52_wl_entry.c").read_text(encoding="utf-8")
             # Multi-subscriber slots (17 before/after, 37 before, 53 before) use generated single-entry dispatchers;

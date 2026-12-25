@@ -72,18 +72,18 @@ static inline int z52_imb_borrow(
     return 0;
 }
 
-/* Idempotent, NULL-safe release of a borrowed IMB buffer (zeroes *buf). */
+/* Idempotent, thread-safe, NULL-safe release of a borrowed IMB buffer (zeroes *buf). */
 static inline void z52_imb_release(z52_imb_buf_t *buf) {
     if (!buf) {
         return;
     }
-    if (buf->desc) {
-        fw_imb_free(buf->desc);
-    }
-    buf->desc  = (void *)0;
+    void *d = __atomic_exchange_n(&buf->desc, (void *)0, __ATOMIC_ACQ_REL);
     buf->pa    = (z52_pa_t)0;
     buf->va    = (uint8_t *)0;
     buf->bytes = 0u;
+    if (d) {
+        fw_imb_free(d);
+    }
 }
 
 #endif /* Z52_IMB_H */

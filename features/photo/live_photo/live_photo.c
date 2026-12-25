@@ -79,6 +79,10 @@ static int lp_ring_acquire(z52_live_photo_state_t *st) {
 }
 
 static void lp_ring_release(z52_live_photo_state_t *st) {
+    /* Stop new Slot 53 LV taps and drain any in-flight 1.5 MiB NEON copy BEFORE freeing PID 0x29 */
+    __atomic_store_n(&st->active, 0u, __ATOMIC_SEQ_CST);
+    Z52_RTOS_WAIT_UNTIL_US(
+        __atomic_load_n(&st->lv_tap_active, __ATOMIC_ACQUIRE) == 0u, 100000ULL, 1u);
     z52_imb_release(&st->ring_buf);
     st->ring_head = 0u;
     st->ring_byte_wr = 0u;
@@ -86,7 +90,51 @@ static void lp_ring_release(z52_live_photo_state_t *st) {
     st->frozen_ready = 0u;
     __atomic_store_n(&st->capture_file_id, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&st->capture_state, Z52_LIVE_CAP_IDLE, __ATOMIC_RELEASE);
-    st->active = 0u;
+}
+
+static uint8_t *lp_prev_va(const z52_live_photo_state_t *st) {
+    return lp_ring_base_va(st) + Z52_LIVE_RING_BYTES + Z52_LIVE_FROZEN_BYTES +
+           Z52_LIVE_WORK_BYTES + Z52_LIVE_IO_BUF_BYTES;
+}
+
+static void lp_capture_preview_i420(z52_live_photo_state_t *st) {
+    st->frozen_has_prev = 0u;
+    uint32_t seq = __atomic_load_n(&st->lv_mbox.seq, __ATOMIC_ACQUIRE);
+    if (seq == 0u || !st->lv_mbox.y_va || !st->lv_mbox.uv_va) return;
+    uint32_t slot = st->lv_mbox.snap_slot;
+    __atomic_store_n(&st->lv_mbox.worker_reading_slot, slot, __ATOMIC_SEQ_CST);
+    z52_lp_lv_mbox_t snap = st->lv_mbox;
+    if (__atomic_load_n(&st->lv_mbox.seq, __ATOMIC_SEQ_CST) == seq && snap.snap_slot == slot &&
+        snap.width >= 64u && snap.height >= 64u && snap.y_stride >= snap.width && snap.uv_stride >= snap.width) {
+        const uint8_t *src_y  = (const uint8_t *)(uintptr_t)snap.y_va;
+        const uint8_t *src_uv = (const uint8_t *)(uintptr_t)snap.uv_va;
+        uint8_t *dst_y = lp_prev_va(st);
+        uint8_t *dst_u = dst_y + (size_t)Z52_LIVE_PREV_W * Z52_LIVE_PREV_H;
+        uint8_t *dst_v = dst_u + (size_t)(Z52_LIVE_PREV_W / 2u) * (Z52_LIVE_PREV_H / 2u);
+        for (uint32_t dy = 0u; dy < Z52_LIVE_PREV_H; dy++) {
+            uint32_t sy = dy * snap.height / Z52_LIVE_PREV_H;
+            const uint8_t *yr = src_y + (size_t)sy * snap.y_stride;
+            uint8_t *oy = dst_y + (size_t)dy * Z52_LIVE_PREV_W;
+            for (uint32_t dx = 0u; dx < Z52_LIVE_PREV_W; dx++) {
+                oy[dx] = yr[dx * snap.width / Z52_LIVE_PREV_W];
+            }
+            if ((dy & 1u) == 0u) {
+                uint32_t cy = snap.is_nv12 ? (sy >> 1) : sy;
+                const uint8_t *uvr = src_uv + (size_t)cy * snap.uv_stride;
+                uint32_t cdy = dy >> 1;
+                uint8_t *ou = dst_u + (size_t)cdy * (Z52_LIVE_PREV_W / 2u);
+                uint8_t *ov = dst_v + (size_t)cdy * (Z52_LIVE_PREV_W / 2u);
+                for (uint32_t cdx = 0u; cdx < Z52_LIVE_PREV_W / 2u; cdx++) {
+                    uint32_t sx = (cdx * 2u) * snap.width / Z52_LIVE_PREV_W;
+                    uint32_t px = sx & ~1u;
+                    ou[cdx] = uvr[px];
+                    ov[cdx] = uvr[px + 1u];
+                }
+            }
+        }
+        st->frozen_has_prev = 1u;
+    }
+    __atomic_store_n(&st->lv_mbox.worker_reading_slot, 0xFFFFFFFFu, __ATOMIC_RELEASE);
 }
 
 /* Freeze [press - 1.5s .. press + 1.5s] starting at an IDR into the frozen arena. */
@@ -136,19 +184,30 @@ static int lp_freeze_window(z52_live_photo_state_t *st) {
                                           lp_aud_frozen_va(st), Z52_AUD_FROZEN_MAX_FRAMES,
                                           &st->frozen_aud_frames, &st->frozen_aud_first_us);
     }
+    lp_capture_preview_i420(st);
     st->frozen_ready = 1u;
     return 0;
 }
 
+static inline int lp_mux_is_cancelled(const z52_live_photo_state_t *st) {
+    return (__atomic_load_n(&st->release_req, __ATOMIC_ACQUIRE) ||
+            __atomic_load_n(&st->mux_cancel, __ATOMIC_ACQUIRE) ||
+            st->mode == Z52_LIVE_MODE_OFF) ? 1 : 0;
+}
+
 static void lp_mux_ticket(z52_live_photo_state_t *st, uint32_t file_id) {
+    if (lp_mux_is_cancelled(st)) return;
     char drive = 'A';
     char src_path[64];
     char digits[5];
     if (z52_lp_find_still_jpeg(st, file_id, &drive, src_path, digits) != 0) {
-        st->last_err = (uint32_t)(-401);
-        st->clips_failed++;
+        if (!lp_mux_is_cancelled(st)) {
+            st->last_err = (uint32_t)(-401);
+            st->clips_failed++;
+        }
         return;
     }
+    if (lp_mux_is_cancelled(st)) return;
 
     uint32_t mgen = z52_fs_mount_gen(drive);
     if ((mgen & 1u) == 0u) return;
@@ -178,6 +237,11 @@ static void lp_mux_ticket(z52_live_photo_state_t *st, uint32_t file_id) {
     };
     const z52_live_pcm_t *pcm_ptr = (pcm_clip.frames > 0u) ? &pcm_clip : (const z52_live_pcm_t *)0;
 
+    z52_live_preview_t prev_img = {
+        lp_prev_va(st), Z52_LIVE_PREV_W, Z52_LIVE_PREV_H
+    };
+    const z52_live_preview_t *prev_ptr = st->frozen_has_prev ? &prev_img : (const z52_live_preview_t *)0;
+
     lp_fs_ctx_t fctx;
     z52_live_io_ops_t io;
     z52_lp_init_io_ops(&io, &fctx, st, drive, mgen);
@@ -190,7 +254,26 @@ static void lp_mux_ticket(z52_live_photo_state_t *st, uint32_t file_id) {
     z52_mem_copy64(dir_live + 3, "DCIM\\100LIVE_", 14u);
     (void)fw_fs_mkdir(dir_live);
 
-    if (mode == Z52_LIVE_MODE_APPLE || mode == Z52_LIVE_MODE_BOTH) {
+    /* Clean any stale companion files for this exact 4-digit number inside OUR managed
+     * DCIM/100LIVE_/ folder (never touches stock DCIM/NNNNCZ52/). Handles in-camera
+     * photo deletion + DCF number reuse and Apple<->Android mode switches cleanly. */
+    {
+        char stale[48];
+        z52_mem_copy64(stale, dir_live, 16u);
+        z52_mem_copy64(stale + 16, "\\LIVE", 5u);
+        z52_mem_copy64(stale + 21, digits, 4u);
+        z52_mem_copy64(stale + 25, ".JPG", 5u);
+        (void)fw_fs_unlink(stale);
+        z52_mem_copy64(stale + 26, "MOV", 4u);
+        (void)fw_fs_unlink(stale);
+        z52_mem_copy64(stale + 16, "\\LVP_", 5u);
+        z52_mem_copy64(stale + 21, digits, 4u);
+        z52_mem_copy64(stale + 25, ".JPG", 5u);
+        (void)fw_fs_unlink(stale);
+    }
+
+    if (ok && !lp_mux_is_cancelled(st) &&
+        (mode == Z52_LIVE_MODE_APPLE || mode == Z52_LIVE_MODE_BOTH)) {
         char dst_jpg[48], dst_mov[48], uuid[37];
         z52_live_format_uuid(uuid, st->frozen_press_us ^ ((uint64_t)file_id << 32),
                              ((uint64_t)st->exposures << 32) | st->clips_saved);
@@ -205,19 +288,22 @@ static void lp_mux_ticket(z52_live_photo_state_t *st, uint32_t file_id) {
         uint32_t orient = 1u;
         int jrc = z52_live_mux_apple_jpeg_copy(&io, src_path, dst_jpg, uuid,
                                                io_buf, Z52_LIVE_IO_BUF_BYTES, &orient);
-        int mrc = (jrc == 0)
+        int mrc = (jrc == 0 && !lp_mux_is_cancelled(st))
                       ? z52_live_mux_apple_mov(&io, dst_mov, aus, cnt, Z52_W5_WIDTH, Z52_W5_HEIGHT,
-                                               orient, st->frozen_press_us, uuid, pcm_ptr,
+                                               orient, st->frozen_press_us, uuid, pcm_ptr, prev_ptr,
                                                work_buf, work_bytes, io_buf, Z52_LIVE_IO_BUF_BYTES)
-                      : jrc;
+                      : ((jrc == 0) ? -20 : jrc);
         if (mrc != 0) {
             if (jrc == 0) (void)fw_fs_unlink(dst_jpg);
-            st->last_err = (jrc != 0) ? (uint32_t)(1000 - jrc) : (uint32_t)(2000 - mrc);
+            if (!lp_mux_is_cancelled(st)) {
+                st->last_err = (jrc != 0) ? (uint32_t)(1000 - jrc) : (uint32_t)(2000 - mrc);
+            }
             ok = 0;
         }
     }
 
-    if (ok && (mode == Z52_LIVE_MODE_ANDROID || mode == Z52_LIVE_MODE_BOTH)) {
+    if (ok && !lp_mux_is_cancelled(st) &&
+        (mode == Z52_LIVE_MODE_ANDROID || mode == Z52_LIVE_MODE_BOTH)) {
         /* Store Android Motion Photo inside DCIM/100LIVE_/LVP_####.JPG (aligns with Z8:
          * keeps stock DCIM/NNNNCZ52/ folder 100% clean with zero duplicate JPEGs). */
         char dst_and[48];
@@ -227,17 +313,24 @@ static void lp_mux_ticket(z52_live_photo_state_t *st, uint32_t file_id) {
         z52_mem_copy64(dst_and + 25, ".JPG", 5u);
         int arc = z52_live_mux_android_jpeg(&io, src_path, dst_and, aus, cnt,
                                             Z52_W5_WIDTH, Z52_W5_HEIGHT,
-                                            st->frozen_press_us, pcm_ptr,
+                                            st->frozen_press_us, pcm_ptr, prev_ptr,
                                             work_buf, work_bytes, io_buf, Z52_LIVE_IO_BUF_BYTES);
         if (arc != 0) {
-            st->last_err = (uint32_t)(3000 - arc);
+            if (!lp_mux_is_cancelled(st)) {
+                st->last_err = (uint32_t)(3000 - arc);
+            }
             ok = 0;
         }
     }
 
     st->last_mux_ms = (uint32_t)((z52_mem_now_us() - mux_t0) / 1000ULL);
-    if (ok) st->clips_saved++;
-    else st->clips_failed++;
+    if (ok && !lp_mux_is_cancelled(st)) {
+        st->last_err = 0u;
+        st->clips_saved++;
+        z52_lp_pb_cache_invalidate(st, file_id);
+    } else if (!lp_mux_is_cancelled(st)) {
+        st->clips_failed++;
+    }
 }
 
 /* Atomically cancel any pending mux job and wait until mux_task reaches MUX_IDLE.
@@ -309,7 +402,8 @@ static void lp_mux_entry(uintptr_t exinf) {
         uint32_t exp = Z52_LIVE_MUX_PENDING;
         if (!__atomic_compare_exchange_n(&st->mux_state, &exp, Z52_LIVE_MUX_RUNNING, 0,
                                          __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-            z52_rtos_sleep_ms(5u);
+            int in_pb = z52_lp_pb_bg_step(st);
+            z52_rtos_sleep_ms(in_pb ? 15u : 50u);
             continue;
         }
         uint32_t fid = st->mux_job_fid;
@@ -329,14 +423,22 @@ static void lp_mux_entry(uintptr_t exinf) {
 }
 
 static void lp_stop_all_worker(z52_live_photo_state_t *st) {
+    if (!__atomic_load_n(&st->active, __ATOMIC_ACQUIRE) && !st->ring_buf.desc &&
+        !st->w5.magic && st->aud.phase == Z52_AUD_PHASE_IDLE && !st->shutter_muted) {
+        return;
+    }
+    /* Hold worker_busy=1 across teardown so z52_lp_preempt_all waits for full close
+     * instead of racing z52_audio_rec_stop / z52_w5_close / lp_ring_release. */
+    __atomic_store_n(&st->worker_busy, 1u, __ATOMIC_RELEASE);
     lp_shutter_mute_apply(st, 0);
     /* Strictly drain mux_task before ever releasing PID 0x29 ring_desc (zero UAF) */
     int mux_idle = lp_mux_cancel_and_drain(st, 3000000ULL);
     lp_stop_audio_wait(st, 400000ULL);
-    if (mux_idle && (st->active || st->ring_buf.desc || st->w5.magic)) {
+    if (mux_idle && (__atomic_load_n(&st->active, __ATOMIC_ACQUIRE) || st->ring_buf.desc || st->w5.magic)) {
         z52_w5_close(&st->w5);
         lp_ring_release(st);
     }
+    __atomic_store_n(&st->worker_busy, 0u, __ATOMIC_RELEASE);
 }
 
 /* ---- Background RTOS worker task (realtime Wave5 + audio capture, preemptible) ---- */
@@ -348,14 +450,20 @@ static void lp_worker_entry(uintptr_t exinf) {
             st->mode == Z52_LIVE_MODE_OFF ||
             !z52_feature_enabled(Z52_FEAT_LIVE_PHOTO)) {
             lp_stop_all_worker(st);
-            __atomic_store_n(&st->worker_busy, 0u, __ATOMIC_RELEASE);
             z52_rtos_sleep_ms(20u);
             continue;
         }
 
-        /* Only operate in Photo mode (non-HSFC+ IMB layout with PID 0x29 active) & SD mounted */
+        /* Only operate in Photo LiveView (never while in Playback or MoviePlay!).
+         * Let an already-frozen post-roll / mux job finish in Playback unless MoviePlay starts. */
+        int in_pb = z52_lp_pb_is_in_playback_or_mp();
+        int mp_redirect = (__atomic_load_n(&st->pb.redirect_active, __ATOMIC_ACQUIRE) != Z52_LP_PB_REDIR_IDLE) ? 1 : 0;
+        int idle_cap = (__atomic_load_n(&st->capture_state, __ATOMIC_ACQUIRE) == Z52_LIVE_CAP_IDLE &&
+                        __atomic_load_n(&st->mux_state, __ATOMIC_ACQUIRE) == Z52_LIVE_MUX_IDLE) ? 1 : 0;
+        uint64_t cool_until = __atomic_load_n(&st->preempt_until_us, __ATOMIC_ACQUIRE);
         if (!z52_imb_photo_pool_ready(FW_IMB_PID_RAW_WORK) || !z52_fs_is_mounted() ||
-            (st->preempt_until_us != 0ULL && z52_mem_now_us() < st->preempt_until_us)) {
+            mp_redirect || (in_pb && idle_cap) ||
+            (cool_until != 0ULL && z52_mem_now_us() < cool_until)) {
             lp_stop_all_worker(st);
             z52_rtos_sleep_ms(25u);
             continue;
@@ -363,14 +471,14 @@ static void lp_worker_entry(uintptr_t exinf) {
 
         __atomic_store_n(&st->worker_busy, 1u, __ATOMIC_RELEASE);
 
-        if (!st->active) {
+        if (!__atomic_load_n(&st->active, __ATOMIC_ACQUIRE)) {
             int rrc = lp_ring_acquire(st);
             int wrc = (rrc == 0) ? z52_w5_open(&st->w5) : 0;
             if (rrc == 0 && wrc == 0) {
                 z52_audio_rec_init(&st->aud, lp_aud_buf_va(st), 0u);
-                st->active = 1u;
+                __atomic_store_n(&st->active, 1u, __ATOMIC_RELEASE);
                 st->last_idr_us = 0ULL;
-                st->last_err = 0u;
+                if ((int32_t)st->last_err < 0) st->last_err = 0u;
             } else {
                 st->last_err = (rrc != 0) ? (uint32_t)(rrc - 100) : (uint32_t)(wrc - 200);
                 lp_ring_release(st);
@@ -406,9 +514,9 @@ static void lp_worker_entry(uintptr_t exinf) {
         uint32_t seq = __atomic_load_n(&st->lv_mbox.seq, __ATOMIC_ACQUIRE);
         if (seq != last_seq && st->lv_mbox.y_va && st->lv_mbox.uv_va) {
             uint32_t slot = st->lv_mbox.snap_slot;
-            __atomic_store_n(&st->lv_mbox.worker_reading_slot, slot, __ATOMIC_RELEASE);
+            __atomic_store_n(&st->lv_mbox.worker_reading_slot, slot, __ATOMIC_SEQ_CST);
             z52_lp_lv_mbox_t snap = st->lv_mbox;
-            if (__atomic_load_n(&st->lv_mbox.seq, __ATOMIC_ACQUIRE) == seq && snap.snap_slot == slot) {
+            if (__atomic_load_n(&st->lv_mbox.seq, __ATOMIC_SEQ_CST) == seq && snap.snap_slot == slot) {
                 last_seq = seq;
                 uint64_t now = z52_mem_now_us();
                 int force_idr = (st->last_idr_us == 0ULL || (now - st->last_idr_us) >= Z52_LIVE_IDR_PERIOD_US) ? 1 : 0;
@@ -452,8 +560,7 @@ static void lp_worker_entry(uintptr_t exinf) {
     }
 }
 
-void z52_lp_ensure_worker(z52_live_photo_state_t *st) {
-    /* Independent idempotent 3-state spawn for each task: partial failure never clobbers the other's stack. */
+void z52_lp_ensure_mux_task(z52_live_photo_state_t *st) {
     const z52_rtos_task_cfg_t mux_cfg = {
         .entry       = lp_mux_entry,
         .ctx         = (uintptr_t)st,
@@ -463,6 +570,12 @@ void z52_lp_ensure_worker(z52_live_photo_state_t *st) {
         .cpu_hint    = FW_RTOS_CPU_WORKER,
         .pin_cpu     = 0,
     };
+    (void)z52_rtos_task_spawn_once(&st->mux_task, &mux_cfg);
+}
+
+void z52_lp_ensure_worker(z52_live_photo_state_t *st) {
+    /* Independent idempotent 3-state spawn for each task: partial failure never clobbers the other's stack. */
+    z52_lp_ensure_mux_task(st);
     const z52_rtos_task_cfg_t cap_cfg = {
         .entry       = lp_worker_entry,
         .ctx         = (uintptr_t)st,
@@ -472,25 +585,54 @@ void z52_lp_ensure_worker(z52_live_photo_state_t *st) {
         .cpu_hint    = FW_RTOS_CPU_WORKER,
         .pin_cpu     = 0,
     };
-    (void)z52_rtos_task_spawn_once(&st->mux_task, &mux_cfg);
     (void)z52_rtos_task_spawn_once(&st->cap_task, &cap_cfg);
 }
 
 /* ---- Shared preemption routine (Slot 10 audio_post, Slot 14 w5_bringup, Slot 46 imb_layout_check) ---- */
+static void lp_extend_preempt_cooldown(z52_live_photo_state_t *st, uint64_t dur_us) {
+    uint64_t want = z52_mem_now_us() + dur_us;
+    uint64_t cur = __atomic_load_n(&st->preempt_until_us, __ATOMIC_ACQUIRE);
+    while (want > cur) {
+        if (__atomic_compare_exchange_n(&st->preempt_until_us, &cur, want, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            break;
+        }
+    }
+}
+
 void z52_lp_preempt_all(z52_live_photo_state_t *st) {
-    if (!st->active && !st->ring_buf.desc && !st->w5.magic && st->aud.phase == Z52_AUD_PHASE_IDLE) return;
+    /* Always extend cooldown BEFORE early-idle check so cap_task cannot jump in mid-transition */
+    lp_extend_preempt_cooldown(st, 2000000ULL);
+    if (!__atomic_load_n(&st->active, __ATOMIC_ACQUIRE) && !st->ring_buf.desc &&
+        !st->w5.magic && st->aud.phase == Z52_AUD_PHASE_IDLE &&
+        !__atomic_load_n(&st->worker_busy, __ATOMIC_ACQUIRE)) {
+        return;
+    }
+    /* Serialize concurrent preemption callers (e.g. Slot 46 + Slot 14 + Playback launch) */
+    uint64_t lock_t0 = z52_mem_now_us();
+    while (__atomic_exchange_n(&st->preempt_lock, 1u, __ATOMIC_ACQ_REL) != 0u) {
+        if (z52_mem_now_us() - lock_t0 >= 2000000ULL) return;
+        z52_rtos_sleep_ms(1u);
+    }
+    /* Signal BOTH release_req and mux_cancel immediately so mux_task aborts in parallel
+     * with Wave5 teardown (prevents Slot 46 imb_layout_check timeout in Both mode). */
     __atomic_store_n(&st->release_req, 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&st->mux_cancel, 1u, __ATOMIC_RELEASE);
     z52_audio_rec_abort_irq(&st->aud);
     lp_shutter_mute_apply(st, 0);
     st->preempt_count++;
     z52_w5_preempt(&st->w5);
-    int mux_idle = lp_mux_cancel_and_drain(st, 1500000ULL);
+    int mux_idle = lp_mux_cancel_and_drain(st, 4000000ULL);
     Z52_RTOS_WAIT_UNTIL_US(
-        __atomic_load_n(&st->worker_busy, __ATOMIC_ACQUIRE) == 0u, 1500000ULL, 2u);
+        __atomic_load_n(&st->worker_busy, __ATOMIC_ACQUIRE) == 0u, 4000000ULL, 2u);
+    /* Must send FW_AUDIO_MSG_STOP and wait for AUDIOAPL idle BEFORE releasing PID 0x29 DMA ring
+     * and BEFORE MoviePlay / Movie mode opens WM8962 audio! */
+    lp_stop_audio_wait(st, 600000ULL);
     /* Never free PID 0x29 ring_desc unless BOTH cap_task and mux_task are provably idle */
     if (mux_idle && __atomic_load_n(&st->worker_busy, __ATOMIC_ACQUIRE) == 0u) {
         lp_ring_release(st);
     }
-    st->preempt_until_us = z52_mem_now_us() + 2000000ULL;
+    lp_extend_preempt_cooldown(st, 2000000ULL);
     __atomic_store_n(&st->release_req, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&st->preempt_lock, 0u, __ATOMIC_RELEASE);
 }

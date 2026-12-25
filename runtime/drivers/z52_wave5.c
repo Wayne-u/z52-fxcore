@@ -79,7 +79,14 @@ static void w5_build_reg_table(const z52_w5_ctx_t *w, uint8_t *t, const uint32_t
 int z52_w5_open(z52_w5_ctx_t *w) {
     if (!w) return -1;
     if (z52_w5_is_alive(w)) return 0;
-    if (__atomic_load_n(&w->release_req, __ATOMIC_ACQUIRE)) return -2;
+    uint32_t expected = 0u;
+    if (!__atomic_compare_exchange_n(&w->busy, &expected, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return -2;
+    }
+    if (__atomic_load_n(&w->release_req, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&w->busy, 0u, __ATOMIC_RELEASE);
+        return -2;
+    }
 
     /* Region sizes matching EXPEED 7 Wave5 HEVC Main 8-bit 1280x852 */
     static const uint32_t rsz[Z52_W5_R_COUNT] = {
@@ -96,22 +103,28 @@ int z52_w5_open(z52_w5_ctx_t *w) {
         0x00080000u  /* R_USER:  512 KiB (service scratch + header reply) */
     };
 
-    uint32_t slot_sz = (Z52_W5_STRIDE * Z52_W5_HEIGHT * 3u / 2u + 0xFFFu) & ~0xFFFu;
+    uint32_t slot_h = (Z52_W5_HEIGHT + 31u) & ~31u;
+    uint32_t slot_sz = (Z52_W5_STRIDE * slot_h * 3u / 2u + 0xFFFu) & ~0xFFFu;
     uint32_t total_block = 0u;
     for (uint32_t i = 0u; i < Z52_W5_R_COUNT; i++) total_block += rsz[i];
     total_block += slot_sz * Z52_W5_SLOTS;
 
     /* 1. Ensure Wave5 is not already held by stock video/playback */
-    if (W5_RD64(FW_W5_VDI_BASE_VA) != 0ULL) return -2;
+    if (W5_RD64(FW_W5_VDI_BASE_VA) != 0ULL) {
+        __atomic_store_n(&w->busy, 0u, __ATOMIC_RELEASE);
+        return -2;
+    }
 
     if (z52_imb_borrow(&w->arena_buf, W5_IMB_TAG, FW_IMB_PID_RAW_WORK,
                        FW_W5_LIVE_ARENA_BYTES + 0x1000u) != 0) {
+        __atomic_store_n(&w->busy, 0u, __ATOMIC_RELEASE);
         return -3;
     }
     if (z52_imb_borrow(&w->block_buf, W5_IMB_TAG, FW_IMB_PID_RAW_WORK,
                        total_block + 0x1000u) != 0) {
         z52_imb_release(&w->arena_buf);
         w->arena_pa = 0ULL;
+        __atomic_store_n(&w->busy, 0u, __ATOMIC_RELEASE);
         return -4;
     }
     w->arena_pa = ((uint64_t)w->arena_buf.pa + 0xFFFULL) & ~0xFFFULL;
@@ -165,7 +178,7 @@ int z52_w5_open(z52_w5_ctx_t *w) {
     w5_build_reg_table(w, scr + 0x200u, rsz);
     if (fw_w5_register(st, scr + 0x200u) != 0u) { fail_rc = -9; goto fail_exit; }
 
-    /* 4. Build 0x24-byte mode-table entry & set HEVC 12 Mbps encoder parameters */
+    /* 4. Build 0x24-byte mode-table entry & set HEVC 20 Mbps encoder parameters */
     uint8_t *mt = scr + 0x300u;
     mt[0x00u] = (uint8_t)FW_W5_LIVE_CODEC_HEVC; mt[0x01u] = 0u;
     mt[0x02u] = 0u; mt[0x03u] = 0u;
@@ -232,6 +245,7 @@ int z52_w5_open(z52_w5_ctx_t *w) {
     w->native_instance = W5_INST_PTR(st);
     w->magic = Z52_W5_MAGIC;
     w->opens++;
+    __atomic_store_n(&w->busy, 0u, __ATOMIC_RELEASE);
     return 0;
 
 fail_exit:
@@ -243,6 +257,7 @@ fail_free:
     w->block_pa = 0ULL;
     w->magic = 0u;
     w->err_count++;
+    __atomic_store_n(&w->busy, 0u, __ATOMIC_RELEASE);
     return fail_rc;
 }
 
@@ -618,6 +633,10 @@ void z52_w5_close(z52_w5_ctx_t *w) {
     if (!w) return;
     uint32_t expected = 0u;
     if (!__atomic_compare_exchange_n(&w->close_lock, &expected, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        /* Another thread is already tearing down Wave5 + PID 0x29: wait until teardown finishes
+         * so preemption callers never return into stock bringup mid-close. */
+        Z52_RTOS_WAIT_UNTIL_US(
+            __atomic_load_n(&w->close_lock, __ATOMIC_ACQUIRE) == 0u, W5_PREEMPT_WAIT_US, 1u);
         return;
     }
     if (z52_w5_is_alive(w)) {

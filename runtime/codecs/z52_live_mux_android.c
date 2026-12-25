@@ -1,6 +1,8 @@
 #include "z52_live_mux_internal.h"
 #include "z52_aac_enc.h"
 
+#define AAC_CHUNK_FRAMES 24u /* ~0.512 s per chunk, matching Nikon stock MP4 */
+
 static void write_android_aac_trak(mux_box_t *o,
                                    const uint16_t *frame_sizes,
                                    uint32_t aac_frames,
@@ -69,9 +71,19 @@ static void write_android_aac_trak(mux_box_t *o,
     z52_live_mux_bw(o, aac_frames, 4u); z52_live_mux_bw(o, Z52_AAC_FRAME_SAMPLES, 4u);
     z52_live_mux_bclose(o, t);
 
+    uint32_t chunks = (aac_frames + AAC_CHUNK_FRAMES - 1u) / AAC_CHUNK_FRAMES;
+    uint32_t last = aac_frames - (chunks - 1u) * AAC_CHUNK_FRAMES;
     t = z52_live_mux_bopen(o, MUX_TAG('s', 't', 's', 'c'));
-    z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, 1u, 4u); z52_live_mux_bw(o, 1u, 4u);
-    z52_live_mux_bw(o, aac_frames, 4u); z52_live_mux_bw(o, 1u, 4u);
+    z52_live_mux_bw0(o, 4u);
+    z52_live_mux_bw(o, (chunks > 1u && last != AAC_CHUNK_FRAMES) ? 2u : 1u, 4u);
+    z52_live_mux_bw(o, 1u, 4u);
+    z52_live_mux_bw(o, (chunks == 1u) ? last : AAC_CHUNK_FRAMES, 4u);
+    z52_live_mux_bw(o, 1u, 4u);
+    if (chunks > 1u && last != AAC_CHUNK_FRAMES) {
+        z52_live_mux_bw(o, chunks, 4u);
+        z52_live_mux_bw(o, last, 4u);
+        z52_live_mux_bw(o, 1u, 4u);
+    }
     z52_live_mux_bclose(o, t);
 
     t = z52_live_mux_bopen(o, MUX_TAG('s', 't', 's', 'z'));
@@ -82,7 +94,14 @@ static void write_android_aac_trak(mux_box_t *o,
     z52_live_mux_bclose(o, t);
 
     t = z52_live_mux_bopen(o, MUX_TAG('s', 't', 'c', 'o'));
-    z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, 1u, 4u); z52_live_mux_bw(o, aac_offset, 4u);
+    z52_live_mux_bw0(o, 4u); z52_live_mux_bw(o, chunks, 4u);
+    uint32_t cur_off = aac_offset;
+    for (uint32_t i = 0u; i < aac_frames; i++) {
+        if ((i % AAC_CHUNK_FRAMES) == 0u) {
+            z52_live_mux_bw(o, cur_off, 4u);
+        }
+        cur_off += frame_sizes[i];
+    }
     z52_live_mux_bclose(o, t);
 
     z52_live_mux_bclose(o, st);
@@ -181,6 +200,7 @@ int z52_live_mux_android_jpeg(const z52_live_io_ops_t *io,
                               uint32_t height,
                               uint64_t press_pts_us,
                               const z52_live_pcm_t *pcm,
+                              const z52_live_preview_t *preview,
                               uint8_t *work_buf,
                               uint32_t work_bytes,
                               uint8_t *io_buf,
@@ -188,19 +208,27 @@ int z52_live_mux_android_jpeg(const z52_live_io_ops_t *io,
     if (!io || !src_jpg || !dst_jpg || !work_buf || !io_buf) return -1;
     if (work_bytes < Z52_LIVE_MUX_WORK_MIN || io_bytes < Z52_LIVE_MUX_IO_BUF_MIN) return -2;
 
-    mux_nal_t *nals = (mux_nal_t *)work_buf;
-    mux_sample_t *samps = (mux_sample_t *)(work_buf + Z52_LIVE_MUX_MAX_NALS * sizeof(mux_nal_t));
-    uint32_t moov_off_in_work = (uint32_t)(Z52_LIVE_MUX_MAX_NALS * sizeof(mux_nal_t) +
-                                           Z52_LIVE_MUX_MAX_FRAMES * sizeof(mux_sample_t));
-    if (moov_off_in_work + 8192u > work_bytes) return -3;
+    uint32_t woff = 0u;
+    mux_nal_t *nals = (mux_nal_t *)(void *)(work_buf + woff);
+    woff += (uint32_t)(Z52_LIVE_MUX_MAX_NALS * sizeof(mux_nal_t));
+    mux_sample_t *samps = (mux_sample_t *)(void *)(work_buf + woff);
+    woff += (uint32_t)(Z52_LIVE_MUX_MAX_FRAMES * sizeof(mux_sample_t));
+    woff = (woff + 15u) & ~15u;
+    uint8_t *sps_crop_buf = work_buf + woff;
+    woff += MUX_SPS_BUF_BYTES;
+    uint8_t *nikon_scr = work_buf + woff;
+    woff += MUX_NIKON_SCR_BYTES;
+    uint32_t moov_off_in_work = woff;
+    if (moov_off_in_work + 26624u > work_bytes) return -3;
 
     mux_parsed_t m;
-    int prc = z52_live_mux_parse_hevc_aus(aus, au_count, press_pts_us, &m,
+    int prc = z52_live_mux_parse_hevc_aus(aus, au_count, width, height, press_pts_us, &m,
                                           nals, Z52_LIVE_MUX_MAX_NALS,
-                                          samps, Z52_LIVE_MUX_MAX_FRAMES);
+                                          samps, Z52_LIVE_MUX_MAX_FRAMES,
+                                          sps_crop_buf, MUX_SPS_BUF_BYTES, nikon_scr);
     if (prc != 0) return prc;
 
-    /* Optional AAC-LC encoding into upper work_buf region when caller provides >= 224 KiB.
+    /* Optional AAC-LC encoding into upper work_buf region when caller provides >= 256 KiB.
      * Keep aac_sizes[256] inside work_buf (zero stack bloat) and yield every 4 frames. */
     uint8_t *aac_stream = NULL;
     uint16_t *aac_sizes = NULL;
@@ -210,13 +238,18 @@ int z52_live_mux_android_jpeg(const z52_live_io_ops_t *io,
 
     if (pcm && pcm->samples && pcm->frames >= Z52_AAC_FRAME_SAMPLES &&
         work_bytes >= Z52_LIVE_MUX_AAC_WORK_MIN) {
-        uint32_t sizes_off = (moov_off_in_work + 16384u + 15u) & ~15u;
+        /* Reserve 256 KiB for moov+udta(real previews) when work_bytes >= 448 KiB,
+         * 160 KiB when >= 384 KiB, else 48 KiB (compact DC-only previews) for AAC. */
+        uint32_t moov_reserve = (work_bytes >= (448u * 1024u)) ? (256u * 1024u)
+                              : (work_bytes >= (384u * 1024u)) ? (160u * 1024u)
+                                                               : (48u * 1024u);
+        uint32_t sizes_off = (moov_off_in_work + moov_reserve + 15u) & ~15u;
         uint32_t enc_off   = (sizes_off + 256u * (uint32_t)sizeof(uint16_t) + 15u) & ~15u;
         uint32_t aac_off   = (enc_off + (uint32_t)sizeof(z52_aac_enc_t) + 15u) & ~15u;
         uint32_t xmp_reserve = 2048u;
         if (aac_off + xmp_reserve < work_bytes) {
             aac_sizes = (uint16_t *)(void *)(work_buf + sizes_off);
-            z52_aac_enc_t *enc = (z52_aac_enc_t *)(work_buf + enc_off);
+            z52_aac_enc_t *enc = (z52_aac_enc_t *)(void *)(work_buf + enc_off);
             aac_stream = work_buf + aac_off;
             uint32_t aac_cap = work_bytes - xmp_reserve - aac_off;
             uint32_t want = pcm->frames / Z52_AAC_FRAME_SAMPLES;
@@ -241,14 +274,17 @@ int z52_live_mux_android_jpeg(const z52_live_io_ops_t *io,
         }
     }
 
-    /* Balanced 50/50 read+write chunks (e.g. 1 MiB + 1 MiB) when io_bytes >= 512 KiB */
-    uint32_t wcap = (io_bytes >= 524288u) ? (io_bytes >> 1)
+    /* Cap read+write bursts to 256 KiB + 256 KiB so preemption (Playback/Movie switch)
+     * cancels within <20 ms while still holding the full ~102 KiB Z5 II SOS header. */
+    uint32_t wcap = (io_bytes >= 524288u) ? 262144u
                   : (io_bytes > 65536u)   ? 32768u
                   : (io_bytes >> 1);
     uint32_t rcap = io_bytes - wcap;
+    if (rcap > 262144u) rcap = 262144u;
     uint8_t *rbuf = io_buf;
     uint8_t *wbuf = io_buf + rcap;
 
+    if (io->cancelled && io->cancelled(io->ctx)) return -20;
     int sfd = -1;
     if (io->open_read(io->ctx, src_jpg, &sfd) != 0 || sfd < 0) return -4;
 
@@ -277,7 +313,12 @@ int z52_live_mux_android_jpeg(const z52_live_io_ops_t *io,
         return -6;
     }
 
-    /* Build MP4 moov (ftyp 32 B + mdat hdr 8 B = offset 40) */
+    /* Build Nikon-compatible ISO BMFF MP4 moov:
+     *   ftyp (28 B: 'mp42', 0, 'mp42', 'iso2', 'niko') + mdat hdr (8 B) = offset 36
+     *   moov: [mvhd][trak(vide)][trak(soun mp4a)][udta/NCDT (0x31=2 AAC)] */
+    const uint32_t ftyp_sz = 28u;
+    const uint32_t mdat_data_off = ftyp_sz + 8u; /* 36 */
+
     mux_box_t b = { work_buf + moov_off_in_work, 0u, moov_cap };
     uint32_t mv = z52_live_mux_bopen(&b, MUX_TAG('m', 'o', 'o', 'v'));
     uint32_t mh = z52_live_mux_bopen(&b, MUX_TAG('m', 'v', 'h', 'd'));
@@ -286,9 +327,16 @@ int z52_live_mux_android_jpeg(const z52_live_io_ops_t *io,
     z52_live_mux_bmatrix(&b, 1u); z52_live_mux_bw0(&b, 24u);
     z52_live_mux_bw(&b, (aac_frames > 0u) ? 3u : 2u, 4u);
     z52_live_mux_bclose(&b, mh);
-    z52_live_mux_write_video_trak(&b, &m, width, height, turn, 40u, 0);
+
+    z52_live_mux_write_video_trak(&b, &m, width, height, turn, mdat_data_off, 0);
     if (aac_frames > 0u) {
-        write_android_aac_trak(&b, aac_sizes, aac_frames, 40u + m.video_payload);
+        write_android_aac_trak(&b, aac_sizes, aac_frames, mdat_data_off + m.video_payload);
+    }
+    if (z52_live_nikon_write_udta(&b, width, height, m.sample_count, turn,
+                                  (aac_frames > 0u) ? MUX_NIKON_AUD_AAC : MUX_NIKON_AUD_NONE,
+                                  preview, nikon_scr, io) != 0) {
+        (void)io->close(io->ctx, sfd);
+        return -7;
     }
     z52_live_mux_bclose(&b, mv);
     if (b.n > b.cap) {
@@ -296,10 +344,14 @@ int z52_live_mux_android_jpeg(const z52_live_io_ops_t *io,
         return -7;
     }
 
-    uint32_t mp4_bytes = 40u + m.video_payload + aac_total_bytes + b.n;
+    uint32_t mp4_bytes = mdat_data_off + m.video_payload + aac_total_bytes + b.n;
     uint8_t *xmp_buf = work_buf + work_bytes - 2048u;
     uint32_t xmp_len = build_motion_xmp(xmp_buf, mp4_bytes, m.press_ticks);
 
+    if (io->cancelled && io->cancelled(io->ctx)) {
+        (void)io->close(io->ctx, sfd);
+        return -20;
+    }
     int dfd = -1;
     if (io->create_excl(io->ctx, dst_jpg, &dfd) != 0 || dfd < 0) {
         (void)io->close(io->ctx, sfd);
@@ -327,6 +379,7 @@ int z52_live_mux_android_jpeg(const z52_live_io_ops_t *io,
     int eoi = 0;
     uint32_t pos = scan_off;
     while (o.ok && !eoi) {
+        if (io->cancelled && io->cancelled(io->ctx)) { o.ok = 0; break; }
         if (pos >= got) {
             got = 0u;
             if (io->read(io->ctx, sfd, rbuf, rcap, &got) != 0 || got == 0u) { o.ok = 0; break; }
@@ -341,21 +394,24 @@ int z52_live_mux_android_jpeg(const z52_live_io_ops_t *io,
         z52_live_mux_out_write(&o, rbuf + start, pos - start);
     }
 
-    /* Samsung SEF block header + MP4 + SEFT trailer */
+    /* Samsung SEF block header + 28B-ftyp Nikon MP4 + SEFT trailer */
     uint8_t tail[32];
     mux_put_le(tail + 0, 0x0A300000u, 4u);
     mux_put_le(tail + 4, 16u, 4u);
     z52_mem_copy64(tail + 8, "MotionPhoto_Data", 16u);
     z52_live_mux_out_write(&o, tail, 24u);
 
-    uint8_t mp4h[40];
-    mux_put_be(mp4h + 0, 32u, 4u); mux_put_be(mp4h + 4, MUX_TAG('f', 't', 'y', 'p'), 4u);
-    mux_put_be(mp4h + 8, MUX_TAG('i', 's', 'o', 'm'), 4u); mux_put_be(mp4h + 12, 512u, 4u);
-    mux_put_be(mp4h + 16, MUX_TAG('i', 's', 'o', 'm'), 4u); mux_put_be(mp4h + 20, MUX_TAG('i', 's', 'o', '2'), 4u);
-    mux_put_be(mp4h + 24, MUX_TAG('h', 'v', 'c', '1'), 4u); mux_put_be(mp4h + 28, MUX_TAG('m', 'p', '4', '1'), 4u);
-    mux_put_be(mp4h + 32, 8u + m.video_payload + aac_total_bytes, 4u);
-    mux_put_be(mp4h + 36, MUX_TAG('m', 'd', 'a', 't'), 4u);
-    z52_live_mux_out_write(&o, mp4h, 40u);
+    uint8_t mp4h[36];
+    mux_put_be(mp4h + 0,  ftyp_sz, 4u);
+    mux_put_be(mp4h + 4,  MUX_TAG('f', 't', 'y', 'p'), 4u);
+    mux_put_be(mp4h + 8,  MUX_TAG('m', 'p', '4', '2'), 4u);
+    mux_put_be(mp4h + 12, 0u, 4u);
+    mux_put_be(mp4h + 16, MUX_TAG('m', 'p', '4', '2'), 4u);
+    mux_put_be(mp4h + 20, MUX_TAG('i', 's', 'o', '2'), 4u);
+    mux_put_be(mp4h + 24, MUX_TAG('n', 'i', 'k', 'o'), 4u);
+    mux_put_be(mp4h + 28, 8u + m.video_payload + aac_total_bytes, 4u);
+    mux_put_be(mp4h + 32, MUX_TAG('m', 'd', 'a', 't'), 4u);
+    z52_live_mux_out_write(&o, mp4h, 36u);
 
     z52_live_mux_write_nal_stream(&o, &m);
     if (aac_frames > 0u && aac_total_bytes > 0u && o.ok) {
