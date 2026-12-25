@@ -340,6 +340,27 @@ class TestBuildPlanDeterminismAndParity(unittest.TestCase):
             for gname in ("z52_ram_slots.h", "z52_menu_gen.h", "z52_png_overrides_gen.h", "z52_hooks.c", "z52_dispatch.c"):
                 self.assertTrue((td_p / "a" / "gen" / gname).is_file(), f"Missing generated {gname}")
 
+    def test_eg_only_keyless_build_emits_eg_and_refuses_bin_repack(self) -> None:
+        if self.stock_img is None:
+            self.skipTest("stock eg2270_0120i0.bi required")
+        feats = resolve_features(["gate", "log"])
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            pb = PatchBuilder(
+                stock_path=td_p / "missing_stock.bin",
+                aes_path=td_p / "missing_aes.bin",
+                salt_path=td_p / "missing_salt.bin",
+            )
+            self.assertIsNone(pb.pkg)
+            out_dir = td_p / "eg_out"
+            rep = pb.build_features(feats, out_dir, "eg_test", eg_only=True)
+            self.assertTrue(rep["dry_run"])
+            self.assertIsNone(rep["package_output"])
+            self.assertTrue(Path(rep["eg_output"]).is_file())
+            self.assertTrue((out_dir / "manifest.json").is_file())
+            with self.assertRaisesRegex(RuntimeError, r"--eg-only"):
+                pb.build_and_verify(td_p / "fail_repack", "fail_repack", dry_run=False)
+
 
 class TestProfileAndDebugCapabilityGating(unittest.TestCase):
     """§4.2: release|debug isolation, debug_only rejection, and release-loader debug capability gating."""
