@@ -1,0 +1,2720 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+  <title>FXCore Patcher — Nikon Z5 II C1.20</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      /* Light System Theme — Porcelain Mist & Editorial Mesh */
+      --bg-base: #f2f4f8;
+      --orb-1: rgba(126, 162, 214, 0.34);
+      --orb-2: rgba(176, 164, 214, 0.28);
+      --orb-3: rgba(224, 194, 166, 0.26);
+      --orb-4: rgba(146, 194, 184, 0.22);
+      --glass-bg: rgba(255, 255, 255, 0.70);
+      --glass-bg-elevated: rgba(255, 255, 255, 0.88);
+      --glass-tile: rgba(250, 251, 254, 0.62);
+      --glass-border: rgba(24, 34, 54, 0.085);
+      --glass-border-strong: rgba(24, 34, 54, 0.15);
+      --glass-rim: rgba(255, 255, 255, 0.96);
+      --shadow-main: 0 22px 54px -16px rgba(24, 34, 54, 0.11), 0 1px 0 var(--glass-rim) inset;
+      --shadow-tile: 0 8px 24px -10px rgba(24, 34, 54, 0.08), 0 1px 0 var(--glass-rim) inset;
+      --text: #181e29;
+      --muted: #526075;
+      --subtle: #78869c;
+      --accent: #3d6fb4;
+      --accent-2: #5482b8;
+      --accent-3: #6a7cb5;
+      --accent-soft: rgba(61, 111, 180, 0.09);
+      --accent-glow: rgba(61, 111, 180, 0.22);
+      --star: #9e7334;
+      --star-bg: rgba(186, 144, 78, 0.10);
+      --star-border: rgba(186, 144, 78, 0.30);
+      --star-glow: rgba(186, 144, 78, 0.20);
+      --star-btn-bg: linear-gradient(135deg, #b58946, #996f32);
+      --code-bg: rgba(24, 34, 54, 0.05);
+      --ok: #2f7d5f;
+      --ok-bg: rgba(47, 125, 95, 0.10);
+      --ok-border: rgba(47, 125, 95, 0.28);
+      --ok-text: #1f5c45;
+      --warn: #9e7334;
+      --warn-bg: rgba(186, 144, 78, 0.12);
+      --warn-border: rgba(186, 144, 78, 0.32);
+      --warn-text: #785522;
+      --err: #b24c50;
+      --err-bg: rgba(178, 76, 80, 0.10);
+      --err-border: rgba(178, 76, 80, 0.30);
+      --err-text: #8c3438;
+      --tick: rgba(61, 111, 180, 0.34);
+      --switch-off: rgba(24, 34, 54, 0.18);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        /* Dark System Theme — Obsidian Slate & Polar Dusk Mesh */
+        color-scheme: dark;
+        --bg-base: #0c0f16;
+        --orb-1: rgba(84, 122, 174, 0.28);
+        --orb-2: rgba(108, 102, 164, 0.22);
+        --orb-3: rgba(154, 116, 128, 0.16);
+        --orb-4: rgba(74, 134, 132, 0.16);
+        --glass-bg: rgba(21, 26, 36, 0.68);
+        --glass-bg-elevated: rgba(28, 35, 48, 0.86);
+        --glass-tile: rgba(26, 32, 44, 0.56);
+        --glass-border: rgba(210, 222, 240, 0.10);
+        --glass-border-strong: rgba(210, 222, 240, 0.18);
+        --glass-rim: rgba(255, 255, 255, 0.10);
+        --shadow-main: 0 28px 64px -18px rgba(0, 0, 0, 0.62), 0 1px 0 var(--glass-rim) inset;
+        --shadow-tile: 0 12px 28px -12px rgba(0, 0, 0, 0.44), 0 1px 0 var(--glass-rim) inset;
+        --text: #eaeff7;
+        --muted: #98a6bc;
+        --subtle: #6d7b92;
+        --accent: #7aa6d6;
+        --accent-2: #6c92c2;
+        --accent-3: #8c8fc4;
+        --accent-soft: rgba(122, 166, 214, 0.11);
+        --accent-glow: rgba(122, 166, 214, 0.24);
+        --star: #d4b072;
+        --star-bg: rgba(212, 176, 114, 0.10);
+        --star-border: rgba(212, 176, 114, 0.28);
+        --star-glow: rgba(212, 176, 114, 0.20);
+        --star-btn-bg: linear-gradient(135deg, #c29b58, #9e793c);
+        --code-bg: rgba(7, 10, 16, 0.42);
+        --ok: #6cb899;
+        --ok-bg: rgba(108, 184, 153, 0.12);
+        --ok-border: rgba(108, 184, 153, 0.30);
+        --ok-text: #a9dec7;
+        --warn: #d4b072;
+        --warn-bg: rgba(212, 176, 114, 0.12);
+        --warn-border: rgba(212, 176, 114, 0.32);
+        --warn-text: #ead2a4;
+        --err: #d98287;
+        --err-bg: rgba(217, 130, 135, 0.12);
+        --err-border: rgba(217, 130, 135, 0.32);
+        --err-text: #f0b8bc;
+        --tick: rgba(122, 166, 214, 0.38);
+        --switch-off: rgba(160, 175, 198, 0.24);
+      }
+    }
+
+    :root[data-theme="light"] {
+      color-scheme: light;
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg-base: #0c0f16;
+      --orb-1: rgba(84, 122, 174, 0.28);
+      --orb-2: rgba(108, 102, 164, 0.22);
+      --orb-3: rgba(154, 116, 128, 0.16);
+      --orb-4: rgba(74, 134, 132, 0.16);
+      --glass-bg: rgba(21, 26, 36, 0.68);
+      --glass-bg-elevated: rgba(28, 35, 48, 0.86);
+      --glass-tile: rgba(26, 32, 44, 0.56);
+      --glass-border: rgba(210, 222, 240, 0.10);
+      --glass-border-strong: rgba(210, 222, 240, 0.18);
+      --glass-rim: rgba(255, 255, 255, 0.10);
+      --shadow-main: 0 28px 64px -18px rgba(0, 0, 0, 0.62), 0 1px 0 var(--glass-rim) inset;
+      --shadow-tile: 0 12px 28px -12px rgba(0, 0, 0, 0.44), 0 1px 0 var(--glass-rim) inset;
+      --text: #eaeff7;
+      --muted: #98a6bc;
+      --subtle: #6d7b92;
+      --accent: #7aa6d6;
+      --accent-2: #6c92c2;
+      --accent-3: #8c8fc4;
+      --accent-soft: rgba(122, 166, 214, 0.11);
+      --accent-glow: rgba(122, 166, 214, 0.24);
+      --star: #d4b072;
+      --star-bg: rgba(212, 176, 114, 0.10);
+      --star-border: rgba(212, 176, 114, 0.28);
+      --star-glow: rgba(212, 176, 114, 0.20);
+      --star-btn-bg: linear-gradient(135deg, #c29b58, #9e793c);
+      --code-bg: rgba(7, 10, 16, 0.42);
+      --ok: #6cb899;
+      --ok-bg: rgba(108, 184, 153, 0.12);
+      --ok-border: rgba(108, 184, 153, 0.30);
+      --ok-text: #a9dec7;
+      --warn: #d4b072;
+      --warn-bg: rgba(212, 176, 114, 0.12);
+      --warn-border: rgba(212, 176, 114, 0.32);
+      --warn-text: #ead2a4;
+      --err: #d98287;
+      --err-bg: rgba(217, 130, 135, 0.12);
+      --err-border: rgba(217, 130, 135, 0.32);
+      --err-text: #f0b8bc;
+      --tick: rgba(122, 166, 214, 0.38);
+      --switch-off: rgba(160, 175, 198, 0.24);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 24px 18px 40px;
+      background-color: var(--bg-base);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      position: relative;
+      overflow-x: hidden;
+    }
+
+    /* Smooth optical mesh gradient + multi-layered aurora backdrop */
+    .ambient {
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .ambient-grid {
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(ellipse 85% 58% at 12% 8%, var(--orb-1), transparent 62%),
+        radial-gradient(ellipse 75% 52% at 88% 12%, var(--orb-2), transparent 60%),
+        radial-gradient(ellipse 70% 52% at 82% 92%, var(--orb-3), transparent 64%),
+        radial-gradient(ellipse 68% 48% at 16% 88%, var(--orb-4), transparent 64%);
+      opacity: 0.92;
+    }
+    .orb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(100px);
+      will-change: transform;
+    }
+    .orb-a {
+      width: 600px; height: 600px;
+      top: -210px; left: -140px;
+      background: radial-gradient(circle, var(--orb-1), transparent 68%);
+      animation: floatA 20s ease-in-out infinite alternate;
+    }
+    .orb-b {
+      width: 540px; height: 540px;
+      top: 4%; right: -160px;
+      background: radial-gradient(circle, var(--orb-2), transparent 68%);
+      animation: floatB 24s ease-in-out infinite alternate;
+    }
+    .orb-c {
+      width: 500px; height: 500px;
+      top: 48%; left: -120px;
+      background: radial-gradient(circle, var(--orb-3), transparent 68%);
+      animation: floatA 28s ease-in-out infinite alternate-reverse;
+    }
+    .orb-d {
+      width: 480px; height: 480px;
+      bottom: -180px; right: 14%;
+      background: radial-gradient(circle, var(--orb-4), transparent 68%);
+      animation: floatB 26s ease-in-out infinite alternate-reverse;
+    }
+
+    @keyframes floatA {
+      from { transform: translate3d(0, 0, 0) scale(1); }
+      to { transform: translate3d(54px, 36px, 0) scale(1.10); }
+    }
+    @keyframes floatB {
+      from { transform: translate3d(0, 0, 0) scale(1); }
+      to { transform: translate3d(-48px, 40px, 0) scale(1.08); }
+    }
+    @keyframes slowSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes breathe {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.40; transform: scale(0.78); }
+    }
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .orb, .led, .progress-fill, .aperture-ring { animation: none !important; transition: none !important; }
+    }
+
+    .shell {
+      max-width: min(1220px, 94vw);
+      margin: 0 auto;
+    }
+
+    /* Header */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 24px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 15px;
+    }
+    .aperture {
+      position: relative;
+      width: 48px;
+      height: 48px;
+      border-radius: 15px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2) 55%, var(--accent-3));
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 12px 32px var(--accent-glow), 0 1px 1px rgba(255, 255, 255, 0.42) inset;
+      flex-shrink: 0;
+    }
+    .aperture-ring {
+      display: none;
+    }
+    .brand-title {
+      margin: 0;
+      font-size: 23px;
+      font-weight: 800;
+      letter-spacing: -0.45px;
+      line-height: 1.2;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+    }
+    .brand-accent {
+      background: linear-gradient(120deg, var(--accent), var(--accent-2) 60%, var(--accent-3));
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .chip-tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      border: 1px solid var(--glass-border-strong);
+      color: var(--accent);
+      letter-spacing: 0.3px;
+    }
+    .brand-sub {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 650;
+      border: 1px solid var(--glass-border);
+      background: var(--glass-bg);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      color: var(--muted);
+      white-space: nowrap;
+      text-decoration: none;
+    }
+    .pill.ok { color: var(--ok); border-color: var(--ok-border); background: var(--ok-bg); }
+    .pill.warn { color: var(--warn); border-color: var(--warn-border); background: var(--warn-bg); }
+    .pill.err { color: var(--err); border-color: var(--err-border); background: var(--err-bg); }
+    .pill.gh-star-pill {
+      color: var(--star);
+      border-color: var(--star-border);
+      background: var(--star-bg);
+      transition: transform 0.16s ease, box-shadow 0.18s ease, background 0.18s ease;
+    }
+    .pill.gh-star-pill:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 6px 20px var(--star-glow);
+    }
+    .led {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 50%;
+      background: currentColor;
+      box-shadow: 0 0 9px currentColor;
+      animation: breathe 2.4s ease-in-out infinite;
+    }
+
+    /* Segmented Language Switch */
+    .seg-lang {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 11px;
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: var(--shadow-tile);
+    }
+    .seg-lang button {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 5px 11px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .seg-lang button.active {
+      background: var(--glass-bg-elevated);
+      color: var(--text);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+    }
+
+    /* Optical Frosted Glass Panels */
+    .glass-panel {
+      position: relative;
+      background: var(--glass-bg);
+      backdrop-filter: blur(32px) saturate(190%);
+      -webkit-backdrop-filter: blur(32px) saturate(190%);
+      border: 1px solid var(--glass-border);
+      border-radius: 22px;
+      box-shadow: var(--shadow-main);
+      margin-bottom: 18px;
+      overflow: hidden;
+    }
+    .glass-panel::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 22px; right: 22px;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, var(--glass-rim), transparent);
+      pointer-events: none;
+    }
+    .panel-body {
+      padding: 24px;
+    }
+    .panel-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+      gap: 10px;
+    }
+    .section-heading {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin: 0;
+      font-size: 15px;
+      font-weight: 750;
+      letter-spacing: -0.15px;
+    }
+    .heading-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 3px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      box-shadow: 0 0 12px var(--accent-glow);
+    }
+
+    /* Buttons */
+    .btn-ghost {
+      appearance: none;
+      border: 1px solid var(--glass-border);
+      background: var(--glass-tile);
+      color: var(--muted);
+      padding: 6px 12px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 650;
+      cursor: pointer;
+      transition: color 0.15s, border-color 0.15s, background 0.15s, transform 0.14s;
+    }
+    .btn-ghost:hover {
+      color: var(--text);
+      border-color: var(--glass-border-strong);
+      background: var(--glass-bg-elevated);
+      transform: translateY(-1px);
+    }
+
+    .btn-primary {
+      position: relative;
+      overflow: hidden;
+      appearance: none;
+      border: none;
+      border-radius: 13px;
+      padding: 13px 28px;
+      font-size: 14px;
+      font-weight: 750;
+      letter-spacing: 0.2px;
+      color: #ffffff;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2) 55%, var(--accent-3));
+      box-shadow: 0 12px 32px var(--accent-glow), 0 1px 1px rgba(255, 255, 255, 0.35) inset;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: transform 0.16s ease, box-shadow 0.2s ease, filter 0.18s ease, opacity 0.18s ease;
+    }
+    .btn-primary::after {
+      content: "";
+      position: absolute;
+      top: -20%; left: -120%;
+      width: 65%; height: 140%;
+      background: linear-gradient(110deg, transparent, rgba(255, 255, 255, 0.34), transparent);
+      transform: skewX(-20deg);
+      transition: left 0.55s ease;
+      pointer-events: none;
+    }
+    .btn-primary:hover:not(:disabled)::after { left: 160%; }
+    .btn-primary:hover:not(:disabled) {
+      transform: translateY(-1.5px);
+      filter: brightness(1.06);
+      box-shadow: 0 16px 40px var(--accent-glow), 0 1px 1px rgba(255, 255, 255, 0.40) inset;
+    }
+    .btn-primary:active:not(:disabled) { transform: translateY(0); }
+    .btn-primary:disabled {
+      opacity: 0.36;
+      box-shadow: none;
+      cursor: not-allowed;
+    }
+
+    /* Pipeline Dropzones with Luminous Connector */
+    .pipeline-grid {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: stretch;
+      gap: 12px;
+    }
+    .pipeline-plus {
+      align-self: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--glass-bg-elevated);
+      border: 1px solid var(--glass-border-strong);
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 16px var(--accent-glow);
+      font-weight: 700;
+      font-size: 16px;
+      flex-shrink: 0;
+    }
+    @media (max-width: 720px) {
+      .pipeline-grid { grid-template-columns: 1fr; }
+      .pipeline-plus { margin: -2px auto; }
+    }
+
+    .dropzone {
+      position: relative;
+      border: 1px dashed var(--glass-border-strong);
+      border-radius: 17px;
+      padding: 28px 18px;
+      background: var(--glass-tile);
+      box-shadow: var(--shadow-tile);
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.22s ease, transform 0.16s ease;
+      overflow: hidden;
+    }
+    /* Four-corner viewfinder brackets */
+    .vf-corners::before, .vf-corners::after,
+    .dropzone::before, .dropzone::after {
+      content: "";
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      border-color: var(--tick);
+      border-style: solid;
+      pointer-events: none;
+      transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+    .dropzone::before { top: 10px; left: 10px; border-width: 2px 0 0 2px; border-top-left-radius: 4px; }
+    .dropzone::after { top: 10px; right: 10px; border-width: 2px 2px 0 0; border-top-right-radius: 4px; }
+    .vf-corners::before { bottom: 10px; left: 10px; border-width: 0 0 2px 2px; border-bottom-left-radius: 4px; }
+    .vf-corners::after { bottom: 10px; right: 10px; border-width: 0 2px 2px 0; border-bottom-right-radius: 4px; }
+
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      box-shadow: 0 0 0 3px var(--accent-glow), var(--shadow-tile);
+      transform: translateY(-2px);
+    }
+    .dropzone.loaded-ok {
+      border-style: solid;
+      border-color: var(--ok-border);
+      background: var(--ok-bg);
+    }
+    .dropzone.loaded-ok::before, .dropzone.loaded-ok::after,
+    .dropzone.loaded-ok .vf-corners::before, .dropzone.loaded-ok .vf-corners::after { border-color: var(--ok); }
+    .dropzone.loaded-err {
+      border-style: solid;
+      border-color: var(--err-border);
+      background: var(--err-bg);
+    }
+    .dropzone.loaded-err::before, .dropzone.loaded-err::after,
+    .dropzone.loaded-err .vf-corners::before, .dropzone.loaded-err .vf-corners::after { border-color: var(--err); }
+    .dropzone input[type="file"] { display: none; }
+
+    .dz-badge {
+      width: 44px;
+      height: 44px;
+      margin: 0 auto 12px;
+      border-radius: 13px;
+      background: linear-gradient(145deg, var(--accent-soft), var(--code-bg));
+      border: 1px solid var(--glass-border-strong);
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+    }
+    .dz-title {
+      font-size: 15px;
+      font-weight: 750;
+      letter-spacing: -0.1px;
+    }
+    .dz-ext {
+      margin-top: 4px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .dz-file {
+      margin-top: 11px;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--accent);
+      word-break: break-all;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Telemetry HUD Strip */
+    .telemetry {
+      display: none;
+      margin-top: 18px;
+      padding-top: 18px;
+      border-top: 1px solid var(--glass-border);
+    }
+    .telemetry.show { display: block; }
+    .metric-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    @media (max-width: 700px) {
+      .metric-row { grid-template-columns: repeat(2, 1fr); }
+    }
+    .metric {
+      position: relative;
+      background: var(--glass-tile);
+      border: 1px solid var(--glass-border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      overflow: hidden;
+    }
+    .metric::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      opacity: 0.55;
+    }
+    .metric-k {
+      font-size: 10.5px;
+      color: var(--subtle);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      margin-bottom: 4px;
+      font-weight: 650;
+    }
+    .metric-v {
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .hash-strip {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      font-size: 11.5px;
+    }
+    @media (max-width: 700px) {
+      .hash-strip { grid-template-columns: 1fr; }
+    }
+    .hash-cell {
+      background: var(--code-bg);
+      border: 1px solid var(--glass-border);
+      border-radius: 10px;
+      padding: 8px 11px;
+      font-family: var(--mono);
+      word-break: break-all;
+    }
+    .hash-cell span {
+      display: block;
+      font-family: var(--sans);
+      font-size: 10.5px;
+      color: var(--subtle);
+      margin-bottom: 2px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      font-weight: 650;
+    }
+
+    /* Action Dock */
+    .action-dock {
+      padding: 18px 24px;
+      background: var(--glass-tile);
+      border-top: 1px solid var(--glass-border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .dock-left {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .switch-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      user-select: none;
+      font-size: 13px;
+      color: var(--muted);
+      font-weight: 500;
+    }
+    .switch-wrap input {
+      position: absolute;
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .switch-track {
+      width: 38px;
+      height: 21px;
+      border-radius: 999px;
+      background: var(--switch-off);
+      position: relative;
+      transition: background 0.2s ease, box-shadow 0.2s ease;
+      flex-shrink: 0;
+    }
+    .switch-track::after {
+      content: "";
+      position: absolute;
+      top: 2.5px; left: 2.5px;
+      width: 16px; height: 16px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+      transition: transform 0.2s cubic-bezier(0.34, 1.4, 0.64, 1);
+    }
+    .switch-wrap input:checked + .switch-track {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      box-shadow: 0 0 12px var(--accent-glow);
+    }
+    .switch-wrap input:checked + .switch-track::after { transform: translateX(17px); }
+
+    .out-name {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--subtle);
+    }
+    .out-name code {
+      color: var(--text);
+      background: var(--code-bg);
+      padding: 2px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--glass-border);
+    }
+
+    /* Progress & Status */
+    .progress-wrap {
+      display: none;
+      padding: 0 24px 18px;
+      background: var(--glass-tile);
+    }
+    .progress-wrap.show { display: block; }
+    .progress-track {
+      height: 8px;
+      border-radius: 999px;
+      background: var(--code-bg);
+      border: 1px solid var(--glass-border);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2), var(--accent-3), var(--accent));
+      background-size: 220% 100%;
+      animation: shimmer 1.6s linear infinite;
+      transition: width 0.12s linear;
+      box-shadow: 0 0 14px var(--accent-glow);
+    }
+    .progress-meta {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 7px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .status-box {
+      display: none;
+      margin-top: 14px;
+      padding: 13px 15px;
+      border-radius: 13px;
+      font-size: 13px;
+      border: 1px solid var(--glass-border);
+      background: var(--glass-tile);
+    }
+    .status-box.show { display: block; }
+    .status-box.dock-status { margin: 0 24px 20px; }
+    .status-box.ok { border-color: var(--ok-border); background: var(--ok-bg); color: var(--ok-text); }
+    .status-box.warn { border-color: var(--warn-border); background: var(--warn-bg); color: var(--warn-text); }
+    .status-box.err { border-color: var(--err-border); background: var(--err-bg); color: var(--err-text); }
+    .hash-copy-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 9px;
+    }
+    .hash-pill {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      background: var(--code-bg);
+      padding: 5px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--glass-border);
+      word-break: break-all;
+    }
+    .mini-note {
+      margin-top: 8px;
+      font-size: 12.2px;
+      opacity: 0.92;
+    }
+
+    /* Optional Collapsible WL.PATCH Drawer */
+    details.glass-panel > summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      user-select: none;
+    }
+    details.glass-panel > summary::-webkit-details-marker { display: none; }
+    .sum-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 14px;
+    }
+    .sum-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .chev {
+      width: 17px;
+      height: 17px;
+      color: var(--muted);
+      transition: transform 0.22s ease;
+    }
+    details[open] .chev { transform: rotate(180deg); }
+    .drawer-body {
+      padding: 16px 24px 24px;
+      border-top: 1px solid var(--glass-border);
+    }
+
+    /* Vibrant Color-Coded 8-Feature Showcase Grid */
+    .features-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 26px 2px 14px;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 13px;
+      margin-bottom: 20px;
+    }
+    @media (max-width: 900px) {
+      .features-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 520px) {
+      .features-grid { grid-template-columns: 1fr; }
+    }
+    .ft-card {
+      position: relative;
+      background: var(--glass-bg);
+      backdrop-filter: blur(24px) saturate(175%);
+      -webkit-backdrop-filter: blur(24px) saturate(175%);
+      border: 1px solid var(--glass-border);
+      border-radius: 17px;
+      padding: 18px;
+      box-shadow: var(--shadow-tile);
+      overflow: hidden;
+      transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.22s ease;
+    }
+    .ft-card::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 16px; right: 16px;
+      height: 1.5px;
+      background: linear-gradient(90deg, transparent, var(--ft-color, var(--accent)), transparent);
+      opacity: 0.45;
+    }
+    .ft-card:hover {
+      transform: translateY(-3px);
+      border-color: var(--glass-border-strong);
+      box-shadow: 0 18px 36px -12px rgba(0, 0, 0, 0.22), 0 1px 0 var(--glass-rim) inset;
+    }
+    .ft-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .ft-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--ft-color, var(--accent)) 14%, transparent);
+      border: 1px solid color-mix(in srgb, var(--ft-color, var(--accent)) 28%, transparent);
+      color: var(--ft-color, var(--accent));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .ft-cat {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--code-bg);
+      border: 1px solid var(--glass-border);
+      color: var(--muted);
+      letter-spacing: 0.3px;
+    }
+    .ft-title {
+      font-size: 13.8px;
+      font-weight: 750;
+      margin: 0 0 6px;
+      line-height: 1.3;
+      letter-spacing: -0.1px;
+    }
+    .ft-desc {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.54;
+    }
+
+    /* GitHub Open-Source & Star Invitation Banner */
+    .gh-card {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      flex-wrap: wrap;
+      padding: 20px 24px;
+      border-radius: 20px;
+      background:
+        radial-gradient(circle at 88% 50%, var(--star-bg), transparent 55%),
+        var(--glass-bg);
+      backdrop-filter: blur(28px) saturate(180%);
+      -webkit-backdrop-filter: blur(28px) saturate(180%);
+      border: 1px solid var(--star-border);
+      box-shadow: var(--shadow-tile);
+      margin-bottom: 18px;
+    }
+    .gh-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 240px;
+      flex: 1;
+    }
+    .gh-logo {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: var(--glass-bg-elevated);
+      border: 1px solid var(--glass-border-strong);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .gh-title {
+      font-size: 14.5px;
+      font-weight: 750;
+      margin: 0 0 3px;
+    }
+    .gh-sub {
+      font-size: 12.2px;
+      color: var(--muted);
+      margin: 0;
+    }
+    .gh-repo-link {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--accent);
+      text-decoration: none;
+    }
+    .gh-repo-link:hover { text-decoration: underline; }
+    .btn-star {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 12px;
+      font-size: 13.5px;
+      font-weight: 700;
+      text-decoration: none;
+      color: #ffffff;
+      background: var(--star-btn-bg);
+      box-shadow: 0 6px 18px var(--star-glow), 0 1px 1px rgba(255, 255, 255, 0.24) inset;
+      transition: transform 0.16s ease, box-shadow 0.2s ease, filter 0.16s ease;
+      white-space: nowrap;
+    }
+    .btn-star:hover {
+      transform: translateY(-1.5px);
+      filter: brightness(1.07);
+      box-shadow: 0 12px 30px var(--star-glow);
+    }
+
+    /* Full-window Smart Drop Overlay */
+    .drop-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 999;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(5, 8, 16, 0.56);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      padding: 24px;
+    }
+    .drop-overlay.show { display: flex; }
+    .drop-overlay-card {
+      max-width: 430px;
+      width: 100%;
+      padding: 34px 26px;
+      border-radius: 22px;
+      border: 1.5px dashed var(--accent);
+      background: var(--glass-bg-elevated);
+      box-shadow: 0 28px 72px rgba(0, 0, 0, 0.55);
+      text-align: center;
+    }
+    .drop-overlay-card h3 { margin: 0 0 8px; font-size: 17.5px; }
+    .drop-overlay-card p { margin: 0; color: var(--muted); font-size: 12.5px; font-family: var(--mono); }
+
+    footer {
+      text-align: center;
+      color: var(--subtle);
+      font-size: 11.5px;
+      margin-top: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="ambient" aria-hidden="true">
+    <div class="ambient-grid"></div>
+    <div class="orb orb-a"></div>
+    <div class="orb orb-b"></div>
+    <div class="orb orb-c"></div>
+    <div class="orb orb-d"></div>
+  </div>
+
+  <div class="drop-overlay" id="globalDropOverlay" aria-hidden="true">
+    <div class="drop-overlay-card">
+      <h3 data-i18n="globalDropTitle"></h3>
+      <p>Z5_2_0120.bin · *.fxpatch · WL.PATCH</p>
+    </div>
+  </div>
+
+  <div class="shell">
+    <header>
+      <div class="brand">
+        <div class="aperture" aria-hidden="true">
+          <div class="aperture-ring"></div>
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/>
+            <circle cx="12" cy="12" r="3.2"/>
+            <path d="M12 3v3M21 12h-3M12 21v-3M3 12h3"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">
+            <span class="brand-accent">FXCore</span>
+            <span data-i18n="appTitle"></span>
+            <span class="chip-tag">Z5 II C1.20</span>
+          </h1>
+          <div class="brand-sub" data-i18n="appSub"></div>
+        </div>
+      </div>
+
+      <div class="header-right">
+        <span class="pill ok"><span class="led"></span><span data-i18n="offlineBadge"></span></span>
+        <a class="pill gh-star-pill" href="https://github.com/Wayne-u/z52-fxcore" target="_blank" rel="noopener noreferrer">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+          <span>GitHub Star</span>
+        </a>
+        <div class="seg-lang" role="group" aria-label="Theme">
+          <button type="button" id="themeAutoBtn" style="display:inline-flex;align-items:center;gap:4px;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+            <span data-i18n="themeAuto"></span>
+          </button>
+          <button type="button" id="themeLightBtn" style="display:inline-flex;align-items:center;gap:4px;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+            <span data-i18n="themeLight"></span>
+          </button>
+          <button type="button" id="themeDarkBtn" style="display:inline-flex;align-items:center;gap:4px;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <span data-i18n="themeDark"></span>
+          </button>
+        </div>
+        <div class="seg-lang" role="group" aria-label="Language">
+          <button type="button" id="langZhBtn">中</button>
+          <button type="button" id="langEnBtn">EN</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Primary Frosted Glass Workspace -->
+    <main class="glass-panel">
+      <div class="panel-body">
+        <div class="panel-top">
+          <h2 class="section-heading">
+            <span class="heading-dot"></span>
+            <span data-i18n="workspaceLabel"></span>
+          </h2>
+          <button type="button" class="btn-ghost" id="resetBtn" data-i18n="resetBtn"></button>
+        </div>
+
+        <div class="pipeline-grid">
+          <div class="dropzone" id="origDrop" tabindex="0" role="button">
+            <span class="vf-corners" aria-hidden="true"></span>
+            <input type="file" id="origInput" accept=".bin,.BIN">
+            <div class="dz-badge" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>
+              </svg>
+            </div>
+            <div class="dz-title" data-i18n="origTitle"></div>
+            <div class="dz-ext">Z5_2_0120.bin</div>
+            <div class="dz-file" id="origFileName"></div>
+          </div>
+
+          <div class="pipeline-plus" aria-hidden="true">+</div>
+
+          <div class="dropzone" id="patchDrop" tabindex="0" role="button">
+            <span class="vf-corners" aria-hidden="true"></span>
+            <input type="file" id="patchInput" accept=".fxpatch,.FXPATCH">
+            <div class="dz-badge" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2L3 7l9 5 9-5-9-5z"/><path d="M3 17l9 5 9-5"/><path d="M3 12l9 5 9-5"/>
+              </svg>
+            </div>
+            <div class="dz-title" data-i18n="patchTitle"></div>
+            <div class="dz-ext">*.fxpatch</div>
+            <div class="dz-file" id="patchFileName"></div>
+          </div>
+        </div>
+
+        <div class="telemetry" id="patchMetaContainer">
+          <div class="metric-row" id="patchMetricRow"></div>
+          <div class="hash-strip" id="patchHashStrip"></div>
+        </div>
+
+        <div class="status-box" id="step1Status"></div>
+      </div>
+
+      <!-- Docked Action Bar -->
+      <div class="action-dock">
+        <div class="dock-left">
+          <label class="switch-wrap">
+            <input type="checkbox" id="allowFlashChk">
+            <span class="switch-track"></span>
+            <span data-i18n="allowFlashLabel"></span>
+          </label>
+          <div class="out-name" id="outputPreview"></div>
+        </div>
+        <button type="button" class="btn-primary" id="applyBtn" disabled>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span data-i18n="applyBtn"></span>
+        </button>
+      </div>
+
+      <div class="progress-wrap" id="applyProgressWrap">
+        <div class="progress-track"><div class="progress-fill" id="applyProgressFill"></div></div>
+        <div class="progress-meta">
+          <span id="applyProgressMsg"></span>
+          <span id="applyProgressPct">0%</span>
+        </div>
+      </div>
+
+      <div class="status-box dock-status" id="applyStatus"></div>
+    </main>
+
+    <!-- Optional Collapsible WL.PATCH Pairing Check -->
+    <details class="glass-panel" id="wlDrawer">
+      <summary>
+        <div class="sum-left">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent);" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>
+          </svg>
+          <span data-i18n="wlDrawerTitle"></span>
+        </div>
+        <div class="sum-right">
+          <span class="pill" id="wlSummaryPill" data-i18n="optionalTag"></span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </div>
+      </summary>
+      <div class="drawer-body">
+        <div class="dropzone" id="wlDrop" tabindex="0" role="button" style="padding:20px 16px;">
+          <span class="vf-corners" aria-hidden="true"></span>
+          <input type="file" id="wlInput">
+          <div class="dz-title" data-i18n="wlDropTitle"></div>
+          <div class="dz-ext">SD:/Z52/WL.PATCH</div>
+          <div class="dz-file" id="wlFileName"></div>
+        </div>
+        <div class="telemetry" id="wlMetaContainer">
+          <div class="metric-row" id="wlMetricRow"></div>
+        </div>
+        <div class="status-box" id="wlStatus"></div>
+      </div>
+    </details>
+
+    <!-- Comprehensive User-Perceivable Feature Highlights -->
+    <section aria-label="FXCore Highlights">
+      <div class="features-header">
+        <h2 class="section-heading">
+          <span class="heading-dot"></span>
+          <span data-i18n="featuresTitle"></span>
+        </h2>
+        <span class="pill" data-i18n="featuresBadge"></span>
+      </div>
+      <div class="features-grid" id="featuresGrid"></div>
+    </section>
+
+    <!-- GitHub Repository & Star Invitation Banner -->
+    <section class="gh-card" aria-label="GitHub Repository">
+      <div class="gh-left">
+        <div class="gh-logo" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0.5C5.37 0.5 0 5.87 0 12.5c0 5.3 3.44 9.8 8.2 11.39.6.11.82-.26.82-.58 0-.29-.01-1.05-.02-2.06-3.34.73-4.04-1.61-4.04-1.61-.55-1.38-1.33-1.75-1.33-1.75-1.09-.74.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.49 1 .11-.78.42-1.3.76-1.6-2.66-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6.02 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.62-5.49 5.92.43.37.81 1.1.81 2.22 0 1.61-.01 2.9-.01 3.29 0 .32.22.7.82.58A12.01 12.01 0 0 0 24 12.5C24 5.87 18.63 0.5 12 0.5z"/>
+          </svg>
+        </div>
+        <div>
+          <h3 class="gh-title" data-i18n="ghTitle"></h3>
+          <p class="gh-sub">
+            <span data-i18n="ghSub"></span> ·
+            <a class="gh-repo-link" href="https://github.com/Wayne-u/z52-fxcore" target="_blank" rel="noopener noreferrer">github.com/Wayne-u/z52-fxcore</a>
+          </p>
+        </div>
+      </div>
+      <a class="btn-star" href="https://github.com/Wayne-u/z52-fxcore" target="_blank" rel="noopener noreferrer">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+        <span data-i18n="ghStarBtn"></span>
+      </a>
+    </section>
+
+    <footer>
+      <div data-i18n="footerDisclaimer"></div>
+      <div id="engineFoot"></div>
+    </footer>
+  </div>
+
+<script>
+/* FXCORE_ENGINE_START */
+(function (root) {
+  "use strict";
+
+  const SCHEMA = "z52.ciphertext-patch/v1";
+  const MANIFEST_MEMBER = "manifest.json";
+  const VALID_PROFILES = Object.freeze(["release", "debug"]);
+  const STATIC_LOADER_ID = "static";
+  const DO_NOT_FLASH_SUFFIX = ".DO_NOT_FLASH";
+
+  const MANIFEST_KEYS = Object.freeze([
+    "schema",
+    "target",
+    "profile",
+    "loader_id",
+    "firmware_bytes",
+    "original_sha256",
+    "result_sha256",
+    "ranges",
+  ]);
+  const RANGE_KEYS = Object.freeze([
+    "offset",
+    "length",
+    "before_sha256",
+    "after_sha256",
+    "member",
+  ]);
+
+  const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
+  const MAX_PATCH_ARCHIVE_BYTES = 64 * 1024 * 1024;
+  const MAX_TOTAL_PATCH_BYTES = 64 * 1024 * 1024;
+  const MAX_FIRMWARE_BYTES = 512 * 1024 * 1024;
+  const MAX_RANGES = 65536;
+
+  const WL_HEADER_SIZE = 64;
+  const WL_ABI_VERSION = 3;
+  const WL_MAX_FILE_BYTES = 0x280000;
+  const WL_EFFECTIVE_MAX_BYTES = 0x1C0000;
+
+  const HEX64_RE = /^[0-9a-f]{64}$/;
+  const LOADER_ID_RE = /^0x[0-9a-f]{8}$/;
+  const SAFE_RANGE_MEMBER_RE = /^ranges\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+  const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+
+  // ---------- IEEE CRC32 ----------
+  const CRC32_TABLE = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    CRC32_TABLE[i] = c >>> 0;
+  }
+
+  function ieeeCrc32(bytes) {
+    let crc = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) {
+      crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  // ---------- Pure-JS FIPS 180-4 SHA-256 (works offline under file://) ----------
+  const SHA256_K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+
+  class PureSha256 {
+    constructor() {
+      this.h0 = 0x6a09e667;
+      this.h1 = 0xbb67ae85;
+      this.h2 = 0x3c6ef372;
+      this.h3 = 0xa54ff53a;
+      this.h4 = 0x510e527f;
+      this.h5 = 0x9b05688c;
+      this.h6 = 0x1f83d9ab;
+      this.h7 = 0x5be0cd19;
+      this.buf = new Uint8Array(64);
+      this.bufLen = 0;
+      this.bytesLo = 0;
+      this.bytesHi = 0;
+      this.w = new Uint32Array(64);
+    }
+
+    _compress(block, offset) {
+      const w = this.w;
+      for (let i = 0; i < 16; i++) {
+        const j = offset + (i << 2);
+        w[i] = ((block[j] << 24) | (block[j + 1] << 16) | (block[j + 2] << 8) | block[j + 3]) >>> 0;
+      }
+      for (let i = 16; i < 64; i++) {
+        const w15 = w[i - 15];
+        const s0 = ((w15 >>> 7) | (w15 << 25)) ^ ((w15 >>> 18) | (w15 << 14)) ^ (w15 >>> 3);
+        const w2 = w[i - 2];
+        const s1 = ((w2 >>> 17) | (w2 << 15)) ^ ((w2 >>> 19) | (w2 << 13)) ^ (w2 >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let a = this.h0, b = this.h1, c = this.h2, d = this.h3;
+      let e = this.h4, f = this.h5, g = this.h6, h = this.h7;
+      for (let i = 0; i < 64; i++) {
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        const ch = (e & f) ^ ((~e) & g);
+        const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const temp2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e;
+        e = (d + temp1) >>> 0;
+        d = c; c = b; b = a;
+        a = (temp1 + temp2) >>> 0;
+      }
+      this.h0 = (this.h0 + a) >>> 0;
+      this.h1 = (this.h1 + b) >>> 0;
+      this.h2 = (this.h2 + c) >>> 0;
+      this.h3 = (this.h3 + d) >>> 0;
+      this.h4 = (this.h4 + e) >>> 0;
+      this.h5 = (this.h5 + f) >>> 0;
+      this.h6 = (this.h6 + g) >>> 0;
+      this.h7 = (this.h7 + h) >>> 0;
+    }
+
+    update(data) {
+      const len = data.length;
+      if (len === 0) return;
+      const newLo = (this.bytesLo + len) >>> 0;
+      if (newLo < this.bytesLo) this.bytesHi = (this.bytesHi + 1) >>> 0;
+      this.bytesLo = newLo;
+
+      let pos = 0;
+      if (this.bufLen > 0) {
+        const take = Math.min(64 - this.bufLen, len);
+        this.buf.set(data.subarray(0, take), this.bufLen);
+        this.bufLen += take;
+        pos += take;
+        if (this.bufLen === 64) {
+          this._compress(this.buf, 0);
+          this.bufLen = 0;
+        }
+      }
+      while (pos + 64 <= len) {
+        this._compress(data, pos);
+        pos += 64;
+      }
+      if (pos < len) {
+        this.buf.set(data.subarray(pos), 0);
+        this.bufLen = len - pos;
+      }
+    }
+
+    digestHex() {
+      const bitLo = (this.bytesLo << 3) >>> 0;
+      const bitHi = ((this.bytesHi << 3) | (this.bytesLo >>> 29)) >>> 0;
+      const pad = new Uint8Array(this.bufLen < 56 ? (64 - this.bufLen) : (128 - this.bufLen));
+      pad[0] = 0x80;
+      const pLen = pad.length;
+      pad[pLen - 8] = (bitHi >>> 24) & 0xff;
+      pad[pLen - 7] = (bitHi >>> 16) & 0xff;
+      pad[pLen - 6] = (bitHi >>> 8) & 0xff;
+      pad[pLen - 5] = bitHi & 0xff;
+      pad[pLen - 4] = (bitLo >>> 24) & 0xff;
+      pad[pLen - 3] = (bitLo >>> 16) & 0xff;
+      pad[pLen - 2] = (bitLo >>> 8) & 0xff;
+      pad[pLen - 1] = bitLo & 0xff;
+
+      let pos = 0;
+      if (this.bufLen > 0) {
+        const take = 64 - this.bufLen;
+        this.buf.set(pad.subarray(0, take), this.bufLen);
+        this._compress(this.buf, 0);
+        pos = take;
+      }
+      while (pos < pLen) {
+        this._compress(pad, pos);
+        pos += 64;
+      }
+
+      const words = [this.h0, this.h1, this.h2, this.h3, this.h4, this.h5, this.h6, this.h7];
+      let hex = "";
+      for (let i = 0; i < 8; i++) hex += words[i].toString(16).padStart(8, "0");
+      return hex;
+    }
+  }
+
+  function sha256HexSync(bytes) {
+    const h = new PureSha256();
+    h.update(bytes);
+    return h.digestHex();
+  }
+
+  function canUseWebCrypto() {
+    return Boolean(
+      typeof globalThis !== "undefined" &&
+      globalThis.crypto &&
+      globalThis.crypto.subtle &&
+      (typeof globalThis.isSecureContext === "undefined" || globalThis.isSecureContext)
+    );
+  }
+
+  async function sha256HexAsync(bytes, onProgress) {
+    if (canUseWebCrypto()) {
+      try {
+        if (onProgress) onProgress(0.2);
+        const view = (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength)
+          ? bytes
+          : bytes.slice();
+        const digestBuf = await globalThis.crypto.subtle.digest("SHA-256", view);
+        if (onProgress) onProgress(1.0);
+        const out = new Uint8Array(digestBuf);
+        let hex = "";
+        for (let i = 0; i < out.length; i++) hex += out[i].toString(16).padStart(2, "0");
+        return hex;
+      } catch (_ignored) {
+        // Fallback seamlessly to built-in pure-JS SHA-256
+      }
+    }
+    const h = new PureSha256();
+    const chunkSize = 4 * 1024 * 1024;
+    const total = bytes.length || 1;
+    for (let off = 0; off < bytes.length; off += chunkSize) {
+      const end = Math.min(off + chunkSize, bytes.length);
+      h.update(bytes.subarray(off, end));
+      if (onProgress) onProgress(end / total);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    if (bytes.length === 0 && onProgress) onProgress(1.0);
+    return h.digestHex();
+  }
+
+  // ---------- Strict RFC 8259 JSON parser (rejects duplicate keys & NaN/Infinity) ----------
+  function parseStrictJson(text) {
+    let i = 0;
+    const n = text.length;
+
+    function skipWs() {
+      while (i < n) {
+        const ch = text.charCodeAt(i);
+        if (ch === 0x20 || ch === 0x09 || ch === 0x0a || ch === 0x0d) i++;
+        else break;
+      }
+    }
+
+    function parseString() {
+      if (text.charCodeAt(i) !== 0x22) throw new Error("Invalid manifest.json: expected string");
+      i++;
+      let out = "";
+      while (i < n) {
+        const ch = text.charCodeAt(i++);
+        if (ch === 0x22) return out;
+        if (ch < 0x20) throw new Error("Invalid manifest.json: unescaped control character");
+        if (ch === 0x5c) {
+          if (i >= n) throw new Error("Invalid manifest.json: truncated escape");
+          const esc = text.charAt(i++);
+          switch (esc) {
+            case '"': out += '"'; break;
+            case "\\": out += "\\"; break;
+            case "/": out += "/"; break;
+            case "b": out += "\b"; break;
+            case "f": out += "\f"; break;
+            case "n": out += "\n"; break;
+            case "r": out += "\r"; break;
+            case "t": out += "\t"; break;
+            case "u": {
+              const hex = text.slice(i, i + 4);
+              if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw new Error("Invalid manifest.json: invalid \\u escape");
+              out += String.fromCharCode(parseInt(hex, 16));
+              i += 4;
+              break;
+            }
+            default:
+              throw new Error(`Invalid manifest.json: unknown escape \\${esc}`);
+          }
+        } else {
+          out += String.fromCharCode(ch);
+        }
+      }
+      throw new Error("Invalid manifest.json: unterminated string");
+    }
+
+    function parseNumber() {
+      const start = i;
+      if (text.charCodeAt(i) === 0x2d) i++;
+      if (i >= n) throw new Error("Invalid manifest.json: invalid number");
+      if (text.charCodeAt(i) === 0x30) {
+        i++;
+      } else if (text.charCodeAt(i) >= 0x31 && text.charCodeAt(i) <= 0x39) {
+        while (i < n && text.charCodeAt(i) >= 0x30 && text.charCodeAt(i) <= 0x39) i++;
+      } else {
+        throw new Error("Invalid manifest.json: invalid number");
+      }
+      if (i < n && text.charCodeAt(i) === 0x2e) {
+        i++;
+        if (i >= n || text.charCodeAt(i) < 0x30 || text.charCodeAt(i) > 0x39) {
+          throw new Error("Invalid manifest.json: invalid fractional number");
+        }
+        while (i < n && text.charCodeAt(i) >= 0x30 && text.charCodeAt(i) <= 0x39) i++;
+      }
+      if (i < n && (text.charCodeAt(i) === 0x65 || text.charCodeAt(i) === 0x45)) {
+        i++;
+        if (i < n && (text.charCodeAt(i) === 0x2b || text.charCodeAt(i) === 0x2d)) i++;
+        if (i >= n || text.charCodeAt(i) < 0x30 || text.charCodeAt(i) > 0x39) {
+          throw new Error("Invalid manifest.json: invalid exponent");
+        }
+        while (i < n && text.charCodeAt(i) >= 0x30 && text.charCodeAt(i) <= 0x39) i++;
+      }
+      const num = Number(text.slice(start, i));
+      if (!Number.isFinite(num)) throw new Error("Unsupported JSON constant");
+      return num;
+    }
+
+    function parseArray() {
+      i++;
+      const arr = [];
+      skipWs();
+      if (i < n && text.charCodeAt(i) === 0x5d) { i++; return arr; }
+      while (true) {
+        skipWs();
+        arr.push(parseValue());
+        skipWs();
+        if (i >= n) throw new Error("Invalid manifest.json: unterminated array");
+        const ch = text.charCodeAt(i++);
+        if (ch === 0x5d) return arr;
+        if (ch !== 0x2c) throw new Error("Invalid manifest.json: expected ',' or ']'");
+      }
+    }
+
+    function parseObject() {
+      i++;
+      const obj = Object.create(null);
+      const seen = new Set();
+      skipWs();
+      if (i < n && text.charCodeAt(i) === 0x7d) { i++; return obj; }
+      while (true) {
+        skipWs();
+        if (i >= n || text.charCodeAt(i) !== 0x22) throw new Error("Invalid manifest.json: expected object key");
+        const key = parseString();
+        if (seen.has(key)) throw new Error(`Duplicate JSON key: '${key}'`);
+        seen.add(key);
+        skipWs();
+        if (i >= n || text.charCodeAt(i++) !== 0x3a) throw new Error("Invalid manifest.json: expected ':'");
+        skipWs();
+        obj[key] = parseValue();
+        skipWs();
+        if (i >= n) throw new Error("Invalid manifest.json: unterminated object");
+        const ch = text.charCodeAt(i++);
+        if (ch === 0x7d) return obj;
+        if (ch !== 0x2c) throw new Error("Invalid manifest.json: expected ',' or '}'");
+      }
+    }
+
+    function parseValue() {
+      skipWs();
+      if (i >= n) throw new Error("Invalid manifest.json: unexpected end of input");
+      const ch = text.charCodeAt(i);
+      if (ch === 0x7b) return parseObject();
+      if (ch === 0x5b) return parseArray();
+      if (ch === 0x22) return parseString();
+      if (ch === 0x2d || (ch >= 0x30 && ch <= 0x39)) return parseNumber();
+      if (text.startsWith("true", i)) { i += 4; return true; }
+      if (text.startsWith("false", i)) { i += 5; return false; }
+      if (text.startsWith("null", i)) { i += 4; return null; }
+      throw new Error(`Invalid manifest.json: unexpected token at offset ${i}`);
+    }
+
+    const result = parseValue();
+    skipWs();
+    if (i !== n) throw new Error("Invalid manifest.json: trailing characters");
+    return result;
+  }
+
+  // ---------- Member & Manifest Validation (1:1 parity with z52patch/cipher_patch.py) ----------
+  function validateMemberName(name) {
+    if (typeof name !== "string" || name.length === 0) throw new Error("Empty ZIP member name");
+    if (name.includes("\0") || name.includes("\\") || name.includes(":")) {
+      throw new Error(`Unsafe ZIP member name: '${name}'`);
+    }
+    if (name.startsWith("/") || name.endsWith("/")) {
+      throw new Error(`Unsafe ZIP member path: '${name}'`);
+    }
+    const parts = name.split("/");
+    for (let k = 0; k < parts.length; k++) {
+      if (parts[k] === "" || parts[k] === "." || parts[k] === "..") {
+        throw new Error(`Path traversal in ZIP member name: '${name}'`);
+      }
+    }
+    if (name === MANIFEST_MEMBER) return;
+    if (!SAFE_RANGE_MEMBER_RE.test(name)) {
+      throw new Error(`Disallowed ZIP member name: '${name}'`);
+    }
+  }
+
+  function isPlainObject(v) {
+    return typeof v === "object" && v !== null && !Array.isArray(v);
+  }
+
+  function isStrictInt(v) {
+    return typeof v === "number" && Number.isSafeInteger(v);
+  }
+
+  function checkExactKeys(obj, expectedKeys, label) {
+    const actual = Object.keys(obj);
+    const expectedSet = new Set(expectedKeys);
+    const actualSet = new Set(actual);
+    const missing = expectedKeys.filter((k) => !actualSet.has(k)).sort();
+    const extra = actual.filter((k) => !expectedSet.has(k)).sort();
+    if (missing.length > 0 || extra.length > 0) {
+      throw new Error(`${label} key set mismatch (missing=[${missing}], extra=[${extra}])`);
+    }
+  }
+
+  function validateManifest(manifest) {
+    if (!isPlainObject(manifest)) throw new Error("manifest.json root must be a JSON object");
+    checkExactKeys(manifest, MANIFEST_KEYS, "manifest.json");
+
+    if (manifest.schema !== SCHEMA) {
+      throw new Error(`Unsupported patch schema: '${manifest.schema}' (expected '${SCHEMA}')`);
+    }
+    if (typeof manifest.target !== "string" || manifest.target.trim().length === 0) {
+      throw new Error(`Invalid manifest target: '${manifest.target}'`);
+    }
+    if (typeof manifest.profile !== "string" || !VALID_PROFILES.includes(manifest.profile)) {
+      throw new Error(`Invalid manifest profile: '${manifest.profile}'`);
+    }
+    const lid = manifest.loader_id;
+    if (typeof lid !== "string") throw new Error("Invalid manifest loader_id");
+    if (lid !== STATIC_LOADER_ID) {
+      if (!LOADER_ID_RE.test(lid)) throw new Error(`Invalid manifest loader_id: '${lid}'`);
+      if (parseInt(lid.slice(2), 16) === 0) throw new Error("Manifest loader_id must be non-zero");
+    }
+    const fwBytes = manifest.firmware_bytes;
+    if (!isStrictInt(fwBytes) || fwBytes <= 0 || fwBytes > MAX_FIRMWARE_BYTES) {
+      throw new Error(`Invalid manifest firmware_bytes: ${String(fwBytes)}`);
+    }
+    if (typeof manifest.original_sha256 !== "string" || !HEX64_RE.test(manifest.original_sha256)) {
+      throw new Error("Invalid original_sha256");
+    }
+    if (typeof manifest.result_sha256 !== "string" || !HEX64_RE.test(manifest.result_sha256)) {
+      throw new Error("Invalid result_sha256");
+    }
+    if (!Array.isArray(manifest.ranges)) throw new Error("manifest.json 'ranges' must be a list");
+    if (manifest.ranges.length > MAX_RANGES) {
+      throw new Error(`Too many ranges in manifest: ${manifest.ranges.length} > ${MAX_RANGES}`);
+    }
+
+    let prevEnd = 0;
+    let totalPatchBytes = 0;
+    const seenMembers = new Set();
+    for (let idx = 0; idx < manifest.ranges.length; idx++) {
+      const entry = manifest.ranges[idx];
+      if (!isPlainObject(entry)) throw new Error(`Range[${idx}] must be a JSON object`);
+      checkExactKeys(entry, RANGE_KEYS, `Range[${idx}]`);
+
+      const off = entry.offset;
+      const len = entry.length;
+      if (!isStrictInt(off) || off < 0) throw new Error(`Range[${idx}] invalid offset: ${String(off)}`);
+      if (!isStrictInt(len) || len <= 0) throw new Error(`Range[${idx}] invalid length: ${String(len)}`);
+      if (off + len > fwBytes) {
+        throw new Error(`Range[${idx}] exceeds firmware_bytes (${off} + ${len} > ${fwBytes})`);
+      }
+      if (idx > 0 && off < prevEnd) {
+        throw new Error(`Range[${idx}] is out of order or overlaps previous range (offset=${off} < prev_end=${prevEnd})`);
+      }
+      prevEnd = off + len;
+
+      totalPatchBytes += len;
+      if (totalPatchBytes > MAX_TOTAL_PATCH_BYTES) {
+        throw new Error(`Total patched bytes exceed limit: ${totalPatchBytes} > ${MAX_TOTAL_PATCH_BYTES}`);
+      }
+      if (typeof entry.before_sha256 !== "string" || !HEX64_RE.test(entry.before_sha256)) {
+        throw new Error(`Range[${idx}] invalid before_sha256`);
+      }
+      if (typeof entry.after_sha256 !== "string" || !HEX64_RE.test(entry.after_sha256)) {
+        throw new Error(`Range[${idx}] invalid after_sha256`);
+      }
+      const member = entry.member;
+      if (typeof member !== "string" || member === MANIFEST_MEMBER) {
+        throw new Error(`Range[${idx}] invalid member: '${String(member)}'`);
+      }
+      validateMemberName(member);
+      if (seenMembers.has(member)) throw new Error(`Duplicate range member reference: '${member}'`);
+      seenMembers.add(member);
+    }
+
+    return manifest;
+  }
+
+  // ---------- Strict Stored-ZIP Reader ----------
+  function loadAndVerifyArchiveBytes(archiveBytes) {
+    if (!(archiveBytes instanceof Uint8Array)) throw new Error("Expected Uint8Array for .fxpatch archive");
+    const size = archiveBytes.length;
+    if (size === 0 || size > MAX_PATCH_ARCHIVE_BYTES) {
+      throw new Error(`Patch archive size out of bounds: ${size} bytes (limit ${MAX_PATCH_ARCHIVE_BYTES})`);
+    }
+    if (size < 22) throw new Error("Invalid or truncated .fxpatch ZIP archive");
+
+    const dv = new DataView(archiveBytes.buffer, archiveBytes.byteOffset, archiveBytes.byteLength);
+
+    let eocdOff = -1;
+    const minEocd = Math.max(0, size - 22 - 65535);
+    for (let p = size - 22; p >= minEocd; p--) {
+      if (dv.getUint32(p, true) === 0x06054b50) {
+        const commentLen = dv.getUint16(p + 20, true);
+        if (p + 22 + commentLen === size) { eocdOff = p; break; }
+      }
+    }
+    if (eocdOff < 0) throw new Error("Invalid or truncated .fxpatch ZIP archive: EOCD not found");
+
+    const diskNum = dv.getUint16(eocdOff + 4, true);
+    const cdDisk = dv.getUint16(eocdOff + 6, true);
+    const entriesOnDisk = dv.getUint16(eocdOff + 8, true);
+    const totalEntries = dv.getUint16(eocdOff + 10, true);
+    const cdSize = dv.getUint32(eocdOff + 12, true);
+    const cdOffset = dv.getUint32(eocdOff + 16, true);
+
+    if (diskNum !== 0 || cdDisk !== 0 || entriesOnDisk !== totalEntries) {
+      throw new Error("Invalid or truncated .fxpatch ZIP archive: multi-disk ZIP unsupported");
+    }
+    if (totalEntries === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+      throw new Error("Invalid .fxpatch ZIP archive: ZIP64 unsupported");
+    }
+    if (cdOffset + cdSize > eocdOff) {
+      throw new Error("Invalid or truncated .fxpatch ZIP archive: central directory out of bounds");
+    }
+
+    const seenNames = new Set();
+    const members = new Map();
+    let totalDeclared = 0;
+    let cdPos = cdOffset;
+
+    for (let idx = 0; idx < totalEntries; idx++) {
+      if (cdPos + 46 > cdOffset + cdSize) {
+        throw new Error("Invalid or truncated .fxpatch ZIP archive: truncated central directory");
+      }
+      if (dv.getUint32(cdPos, true) !== 0x02014b50) {
+        throw new Error("Invalid or truncated .fxpatch ZIP archive: bad central directory signature");
+      }
+      const flagBits = dv.getUint16(cdPos + 8, true);
+      const compressType = dv.getUint16(cdPos + 10, true);
+      const expectedCrc = dv.getUint32(cdPos + 16, true);
+      const compSize = dv.getUint32(cdPos + 20, true);
+      const uncompSize = dv.getUint32(cdPos + 24, true);
+      const nameLen = dv.getUint16(cdPos + 28, true);
+      const extraLen = dv.getUint16(cdPos + 30, true);
+      const commentLen = dv.getUint16(cdPos + 32, true);
+      const extAttr = dv.getUint32(cdPos + 38, true);
+      const localOff = dv.getUint32(cdPos + 42, true);
+
+      const nameEnd = cdPos + 46 + nameLen;
+      const nextCdPos = nameEnd + extraLen + commentLen;
+      if (nextCdPos > cdOffset + cdSize) {
+        throw new Error("Invalid or truncated .fxpatch ZIP archive: CD entry out of bounds");
+      }
+
+      let name;
+      try {
+        name = utf8Decoder.decode(archiveBytes.subarray(cdPos + 46, nameEnd));
+      } catch (_e) {
+        throw new Error("Invalid .fxpatch ZIP archive: non-UTF-8 member name");
+      }
+
+      if (seenNames.has(name)) throw new Error(`Duplicate ZIP member: '${name}'`);
+      seenNames.add(name);
+
+      if (name.endsWith("/")) throw new Error(`Directory entry not allowed in patch archive: '${name}'`);
+      validateMemberName(name);
+
+      const unixMode = (extAttr >>> 16) & 0xffff;
+      if (unixMode !== 0) {
+        const fileType = unixMode & 0o170000;
+        if (fileType === 0o120000) throw new Error(`Symlink entry not allowed in patch archive: '${name}'`);
+        if (fileType === 0o040000) throw new Error(`Directory entry not allowed in patch archive: '${name}'`);
+      }
+      if (compressType !== 0) {
+        throw new Error(`Compressed ZIP member not allowed: '${name}' (compress_type=${compressType})`);
+      }
+      if (flagBits & 0x1) throw new Error(`Encrypted ZIP member not allowed: '${name}'`);
+      if (flagBits & 0x40) throw new Error(`Strong-encrypted ZIP member not allowed: '${name}'`);
+      if (uncompSize !== compSize) {
+        throw new Error(`Stored ZIP member size mismatch for '${name}': file_size=${uncompSize} != compress_size=${compSize}`);
+      }
+
+      if (name === MANIFEST_MEMBER) {
+        if (uncompSize > MAX_MANIFEST_BYTES) {
+          throw new Error(`manifest.json exceeds size limit: ${uncompSize} > ${MAX_MANIFEST_BYTES}`);
+        }
+      } else if (uncompSize > MAX_TOTAL_PATCH_BYTES) {
+        throw new Error(`Member '${name}' exceeds size limit: ${uncompSize}`);
+      }
+
+      totalDeclared += uncompSize;
+      if (totalDeclared > MAX_MANIFEST_BYTES + MAX_TOTAL_PATCH_BYTES) {
+        throw new Error(`Total archive uncompressed size exceeds limit: ${totalDeclared}`);
+      }
+
+      if (localOff + 30 > cdOffset) {
+        throw new Error(`Invalid or truncated .fxpatch ZIP archive: local header OOB for '${name}'`);
+      }
+      if (dv.getUint32(localOff, true) !== 0x04034b50) {
+        throw new Error(`Invalid or truncated .fxpatch ZIP archive: bad local header for '${name}'`);
+      }
+      const lfhFlags = dv.getUint16(localOff + 6, true);
+      const lfhCompress = dv.getUint16(localOff + 8, true);
+      const lfhNameLen = dv.getUint16(localOff + 26, true);
+      const lfhExtraLen = dv.getUint16(localOff + 28, true);
+      if (lfhCompress !== 0) throw new Error(`Compressed ZIP member not allowed: '${name}'`);
+      if (lfhFlags & 0x1) throw new Error(`Encrypted ZIP member not allowed: '${name}'`);
+      if (lfhFlags & 0x40) throw new Error(`Strong-encrypted ZIP member not allowed: '${name}'`);
+      if (localOff + 30 + lfhNameLen + lfhExtraLen > cdOffset) {
+        throw new Error(`Invalid or truncated .fxpatch ZIP archive: local entry OOB for '${name}'`);
+      }
+      let lfhName;
+      try {
+        lfhName = utf8Decoder.decode(archiveBytes.subarray(localOff + 30, localOff + 30 + lfhNameLen));
+      } catch (_e) {
+        throw new Error("Invalid .fxpatch ZIP archive: non-UTF-8 local member name");
+      }
+      if (lfhName !== name) throw new Error(`ZIP local/central filename mismatch: '${lfhName}' != '${name}'`);
+
+      const dataStart = localOff + 30 + lfhNameLen + lfhExtraLen;
+      const dataEnd = dataStart + compSize;
+      if (dataEnd > cdOffset) {
+        throw new Error(`Invalid or truncated .fxpatch ZIP archive: payload OOB for '${name}'`);
+      }
+      const payload = archiveBytes.subarray(dataStart, dataEnd);
+      const actualCrc = ieeeCrc32(payload);
+      if (actualCrc !== expectedCrc) {
+        throw new Error(`ZIP CRC32 mismatch for '${name}': got 0x${actualCrc.toString(16)}, expected 0x${expectedCrc.toString(16)}`);
+      }
+
+      members.set(name, payload);
+      cdPos = nextCdPos;
+    }
+
+    if (cdPos !== cdOffset + cdSize) {
+      throw new Error("Invalid or truncated .fxpatch ZIP archive: central directory length mismatch");
+    }
+    if (!members.has(MANIFEST_MEMBER)) throw new Error("Patch archive is missing manifest.json");
+
+    let manifestText;
+    try {
+      manifestText = utf8Decoder.decode(members.get(MANIFEST_MEMBER));
+    } catch (_e) {
+      throw new Error("manifest.json is not valid UTF-8");
+    }
+
+    const manifestObj = parseStrictJson(manifestText);
+    const manifest = validateManifest(manifestObj);
+
+    const expectedMembers = new Set([MANIFEST_MEMBER]);
+    for (let i = 0; i < manifest.ranges.length; i++) expectedMembers.add(manifest.ranges[i].member);
+    const missing = [...expectedMembers].filter((m) => !seenNames.has(m)).sort();
+    const extra = [...seenNames].filter((m) => !expectedMembers.has(m)).sort();
+    if (missing.length > 0 || extra.length > 0) {
+      throw new Error(`ZIP member set does not match manifest (missing=[${missing}], extra=[${extra}])`);
+    }
+
+    const rangeData = new Map();
+    for (let i = 0; i < manifest.ranges.length; i++) {
+      const r = manifest.ranges[i];
+      const payload = members.get(r.member);
+      if (payload.length !== r.length) {
+        throw new Error(`Range[${i}] member '${r.member}' size mismatch: zip=${payload.length} != manifest=${r.length}`);
+      }
+      const actualAfter = sha256HexSync(payload);
+      if (actualAfter !== r.after_sha256) {
+        throw new Error(`Range[${i}] member '${r.member}' after_sha256 mismatch: got ${actualAfter}, expected ${r.after_sha256}`);
+      }
+      rangeData.set(r.member, payload);
+    }
+
+    return { manifest, rangeData, archiveBytes: size };
+  }
+
+  function inspectPatchBytes(archiveBytes) {
+    const { manifest, rangeData, archiveBytes: size } = loadAndVerifyArchiveBytes(archiveBytes);
+    let patchedBytes = 0;
+    for (let i = 0; i < manifest.ranges.length; i++) patchedBytes += manifest.ranges[i].length;
+    return {
+      schema: manifest.schema,
+      target: manifest.target,
+      profile: manifest.profile,
+      loader_id: manifest.loader_id,
+      firmware_bytes: manifest.firmware_bytes,
+      original_sha256: manifest.original_sha256,
+      result_sha256: manifest.result_sha256,
+      range_count: manifest.ranges.length,
+      patched_bytes: patchedBytes,
+      archive_bytes: size,
+      _manifest: manifest,
+      _rangeData: rangeData,
+    };
+  }
+
+  async function applyPatchBytes(originalBytes, archiveBytes, onProgress) {
+    if (!(originalBytes instanceof Uint8Array)) throw new Error("Expected Uint8Array for original firmware");
+    if (onProgress) onProgress(0.05, "parse");
+    const parsed = loadAndVerifyArchiveBytes(archiveBytes);
+    const manifest = parsed.manifest;
+    const rangeData = parsed.rangeData;
+
+    if (originalBytes.length !== manifest.firmware_bytes) {
+      throw new Error(
+        `Original firmware size mismatch: got ${originalBytes.length} bytes, expected ${manifest.firmware_bytes} bytes`
+      );
+    }
+
+    const actualOrigSha = await sha256HexAsync(originalBytes, (p) => {
+      if (onProgress) onProgress(0.05 + p * 0.42, "hash_orig");
+    });
+    if (actualOrigSha !== manifest.original_sha256) {
+      throw new Error(
+        `Original firmware SHA-256 mismatch: got ${actualOrigSha}, expected ${manifest.original_sha256}`
+      );
+    }
+
+    if (onProgress) onProgress(0.50, "apply_ranges");
+    const out = new Uint8Array(originalBytes.length);
+    out.set(originalBytes);
+
+    let patchedBytes = 0;
+    for (let i = 0; i < manifest.ranges.length; i++) {
+      const r = manifest.ranges[i];
+      const beforeSlice = originalBytes.subarray(r.offset, r.offset + r.length);
+      const actualBefore = sha256HexSync(beforeSlice);
+      if (actualBefore !== r.before_sha256) {
+        throw new Error(
+          `Range[${i}] before_sha256 mismatch at offset 0x${r.offset.toString(16)}: got ${actualBefore}, expected ${r.before_sha256}`
+        );
+      }
+      out.set(rangeData.get(r.member), r.offset);
+      patchedBytes += r.length;
+    }
+
+    const actualResultSha = await sha256HexAsync(out, (p) => {
+      if (onProgress) onProgress(0.55 + p * 0.44, "hash_result");
+    });
+    if (actualResultSha !== manifest.result_sha256) {
+      throw new Error(
+        `Final patched firmware SHA-256 mismatch: got ${actualResultSha}, expected ${manifest.result_sha256}`
+      );
+    }
+
+    if (onProgress) onProgress(1.0, "done");
+    return {
+      outputBytes: out,
+      summary: {
+        schema: manifest.schema,
+        target: manifest.target,
+        profile: manifest.profile,
+        loader_id: manifest.loader_id,
+        firmware_bytes: manifest.firmware_bytes,
+        original_sha256: manifest.original_sha256,
+        result_sha256: manifest.result_sha256,
+        range_count: manifest.ranges.length,
+        patched_bytes: patchedBytes,
+        archive_bytes: parsed.archiveBytes,
+      },
+    };
+  }
+
+  function resolveOutputFilename(patchFileName, allowFlash) {
+    const base = (patchFileName || "firmware.fxpatch").replace(/\.fxpatch$/i, "");
+    let name = base.toLowerCase().endsWith(".bin") ? base : `${base}.bin`;
+    if (!allowFlash && !name.endsWith(DO_NOT_FLASH_SUFFIX)) name += DO_NOT_FLASH_SUFFIX;
+    return name;
+  }
+
+  // ---------- Optional WL.PATCH (WL52 / ABI v3) Verifier ----------
+  function inspectWlPatchBytes(bytes) {
+    if (!(bytes instanceof Uint8Array)) throw new Error("Expected Uint8Array for WL.PATCH");
+    if (bytes.length < WL_HEADER_SIZE) {
+      throw new Error(`WL.PATCH too small: ${bytes.length} bytes (minimum ${WL_HEADER_SIZE})`);
+    }
+    if (bytes.length > WL_MAX_FILE_BYTES) {
+      throw new Error(`WL.PATCH exceeds maximum window: ${bytes.length} > ${WL_MAX_FILE_BYTES}`);
+    }
+
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+    if (magic !== "WL52") throw new Error(`Invalid WL.PATCH magic: '${magic}' (expected 'WL52')`);
+
+    const abiVersion = dv.getUint32(4, true);
+    const loaderIdNum = dv.getUint32(8, true);
+    const flags = dv.getUint32(12, true);
+    const loadVa = dv.getUint32(16, true);
+    const entryVa = dv.getUint32(20, true);
+    const dataVaLo = dv.getUint32(24, true);
+    const dataVaHi = dv.getUint32(28, true);
+    const codeSize = dv.getUint32(32, true);
+    const dataSize = dv.getUint32(36, true);
+    const bssSize = dv.getUint32(40, true);
+    const headerCrc = dv.getUint32(44, true);
+    const featureMask = dv.getUint32(48, true);
+
+    let tagEnd = 52;
+    while (tagEnd < 64 && bytes[tagEnd] !== 0) tagEnd++;
+    let buildTag = "";
+    for (let k = 52; k < tagEnd; k++) buildTag += String.fromCharCode(bytes[k]);
+
+    if (abiVersion !== WL_ABI_VERSION) {
+      throw new Error(`Unsupported WL.PATCH ABI version: ${abiVersion} (expected ${WL_ABI_VERSION})`);
+    }
+    if (loaderIdNum === 0) throw new Error("Invalid WL.PATCH loader_id: must be non-zero");
+    if (codeSize === 0) throw new Error("Invalid WL.PATCH: code_size must be non-zero");
+    if (dataSize !== 0 || bssSize !== 0) {
+      throw new Error(`WL.PATCH Pure-RO violation: data_size=${dataSize}, bss_size=${bssSize} (must both be 0)`);
+    }
+    const expectedLen = WL_HEADER_SIZE + codeSize + dataSize;
+    if (bytes.length !== expectedLen) {
+      throw new Error(`WL.PATCH size mismatch: file=${bytes.length}B, header declares ${expectedLen}B`);
+    }
+    if (bytes.length > WL_EFFECTIVE_MAX_BYTES) {
+      throw new Error(`WL.PATCH exceeds effective 1.75 MiB window: ${bytes.length} > ${WL_EFFECTIVE_MAX_BYTES}`);
+    }
+    if (entryVa < loadVa || entryVa >= loadVa + codeSize || (entryVa & 3) !== 0) {
+      throw new Error(`Invalid WL.PATCH entry_va: 0x${entryVa.toString(16)}`);
+    }
+
+    const actualCrc = ieeeCrc32(bytes.subarray(WL_HEADER_SIZE));
+    if (actualCrc !== headerCrc) {
+      throw new Error(
+        `WL.PATCH CRC32 mismatch: got 0x${actualCrc.toString(16).padStart(8, "0")}, expected 0x${headerCrc.toString(16).padStart(8, "0")}`
+      );
+    }
+
+    return {
+      magic,
+      abi_version: abiVersion,
+      loader_id: `0x${loaderIdNum.toString(16).padStart(8, "0")}`,
+      flags,
+      load_va: `0x${loadVa.toString(16).padStart(8, "0")}`,
+      entry_va: `0x${entryVa.toString(16).padStart(8, "0")}`,
+      data_va: `0x${dataVaHi.toString(16).padStart(2, "0")}${dataVaLo.toString(16).padStart(8, "0")}`,
+      code_size: codeSize,
+      data_size: dataSize,
+      bss_size: bssSize,
+      pure_ro: true,
+      crc32: `0x${actualCrc.toString(16).padStart(8, "0")}`,
+      feature_mask: `0x${featureMask.toString(16).padStart(8, "0")}`,
+      build_tag: buildTag,
+      file_bytes: bytes.length,
+    };
+  }
+
+  function classifyDroppedFile(name, headerBytes) {
+    const lower = (name || "").toLowerCase();
+    if (lower.endsWith(".fxpatch")) return "patch";
+    if (lower === "wl.patch" || lower === "wl~1.pat" || lower === "wl.pat" || lower.endsWith(".patch")) return "wl";
+    if (headerBytes && headerBytes.length >= 4) {
+      if (headerBytes[0] === 0x57 && headerBytes[1] === 0x4c && headerBytes[2] === 0x35 && headerBytes[3] === 0x32) {
+        return "wl";
+      }
+      if (headerBytes[0] === 0x50 && headerBytes[1] === 0x4b && headerBytes[2] === 0x03 && headerBytes[3] === 0x04) {
+        return "patch";
+      }
+    }
+    if (lower.endsWith(".bin")) return "orig";
+    return "orig";
+  }
+
+  root.FxPatchEngine = Object.freeze({
+    SCHEMA,
+    DO_NOT_FLASH_SUFFIX,
+    STATIC_LOADER_ID,
+    ieeeCrc32,
+    PureSha256,
+    sha256HexSync,
+    sha256HexAsync,
+    canUseWebCrypto,
+    parseStrictJson,
+    inspectPatchBytes,
+    applyPatchBytes,
+    resolveOutputFilename,
+    inspectWlPatchBytes,
+    classifyDroppedFile,
+  });
+})(typeof window !== "undefined" ? window : globalThis);
+/* FXCORE_ENGINE_END */
+
+(function () {
+  "use strict";
+  if (typeof document === "undefined") return;
+
+  const E = window.FxPatchEngine;
+
+  /* === FEATURE SHOWCASE DATA (easy to update on future releases) === */
+  const FEATURE_THEMES = [
+    { color: "#5d87bd", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 8h20M2 16h20"/></svg>' },
+    { color: "#887ec2", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20C8 19 11 10 21 4"/><circle cx="17" cy="17" r="3"/></svg>' },
+    { color: "#c27f72", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>' },
+    { color: "#b57d9a", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18"/><path d="M12 8l6 4-6 4z"/></svg>' },
+    { color: "#bd985e", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>' },
+    { color: "#589f89", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="4"/></svg>' },
+    { color: "#6f89c2", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>' },
+    { color: "#5998a8", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>' },
+  ];
+
+  const I18N = {
+    zh: {
+      appTitle: "固件还原器",
+      appSub: "提供原厂 C1.20 固件与 .fxpatch 即可本地校验还原",
+      offlineBadge: "离线本地",
+      globalDropTitle: "松开自动识别文件",
+      workspaceLabel: "镜像还原",
+      resetBtn: "重置",
+      origTitle: "原厂固件",
+      patchTitle: "差分补丁",
+      allowFlashLabel: "直接输出 .bin（省略 .DO_NOT_FLASH）",
+      applyBtn: "还原并校验",
+      outPrefix: "输出：",
+      wlDrawerTitle: "WL.PATCH 配对校验",
+      optionalTag: "可选",
+      wlDropTitle: "拖入或选择 WL.PATCH",
+      wlPillOk: "配对一致",
+      wlPillWarn: "静态模式",
+      wlPillErr: "不匹配",
+      featuresTitle: "特色功能一览",
+      featuresBadge: "机内原生体验",
+      features: [
+        { cat: "视频", title: "3:2 OpenGate · 6K N-RAW", desc: "全画幅 3:2 片门全开与 4K/6K N-RAW，支持 4 档自定义码率（Low / Basic / Normal / Fine）与代理片幅比例修正。" },
+        { cat: "调色", title: "Multi-Log 与 16 槽视频 LUT", desc: "内置 N-Log / S-Log3 / Log3G10 色卡校准曲线；支持 Rec.709 硬件低功耗监看，以及 15 槽机内直接导入 .cube 3D LUT 实时监看。" },
+        { cat: "监看", title: "ARRI / SmallHD 实时伪色", desc: "60 FPS 流畅实时曝光伪色（ARRI IRE / SmallHD IRE），曝光分布一目了然，并在取景 HUD 显示当前状态徽标。" },
+        { cat: "照片", title: "16 槽照片 LUT + 柔光 / 颗粒", desc: "机内直导 .cube 拟合 4 档强度硬件调色，叠加白/黑柔光与 Fuji 400 / HP5 胶片颗粒，取景与成片所见即所得（连拍自动旁路）。" },
+        { cat: "连拍", title: "C15 / C30 HE RAW 预拍", desc: "按下快门前提前捕获高效率 RAW 连拍画面，零重压缩直出，原生联动机身画质、释放模式与 d3 预拍设置。" },
+        { cat: "实况", title: "连续实况照片 (Live Photo)", desc: "拍照自动记录前后动态视频与 48 kHz 立体声环境音，支持 Apple / Android 双平台相册直接识别播放，并支持快门静音。" },
+        { cat: "声音", title: "16 槽自定义电子快门音", desc: "内置 3 组经典快门声效，支持机内直接导入 SD 卡里的 .wav 音频自由替换，机身静音模式自动静音不打扰。" },
+        { cat: "架构", title: "FXCore 常驻加载与一键回退", desc: "只需刷一次常驻 Loader，后续功能更新直接替换 SD 卡 Z52/WL.PATCH 即可；放入 WL.SKIP 或拔卡立刻无损还原原厂行为。" },
+      ],
+      ghTitle: "开源项目 · 欢迎去 GitHub 点一颗 ★ Star",
+      ghSub: "如果这个工具和 FXCore 固件对你的拍摄有帮助，欢迎点 Star 支持后续功能持续更新",
+      ghStarBtn: "前往 GitHub 点 Star",
+      footerDisclaimer: "本地差分还原工具，不含任何厂商固件与密钥 · 请从官方渠道获取原厂 C1.20 固件",
+      engineWeb: "SHA-256 · WebCrypto",
+      engineJs: "SHA-256 · Offline Pure-JS",
+      mTarget: "目标 / 档案",
+      mMode: "Loader ID",
+      mSize: "镜像大小",
+      mDiff: "差分统计",
+      mOrigSha: "原厂 SHA-256",
+      mResSha: "成品 SHA-256",
+      diffFmt: "{c} 段 / {b} B",
+      debugWarn: "[DBG] 调试档案：不会加载 release 档 WL.PATCH。",
+      origMismatch: "原厂大小不符：{got} B ≠ 期望 {exp} B",
+      progParse: "校验 .fxpatch...",
+      progHashOrig: "校验原厂 SHA-256...",
+      progApply: "应用密文差分...",
+      progHashRes: "校验成品 SHA-256...",
+      progDone: "校验完成",
+      applyOk: "整文件 SHA-256 校验通过，已保存：",
+      copyBtn: "复制 SHA-256",
+      copied: "已复制",
+      tipStatic: "独立静态固件：确认 SHA-256 后重命名为 Z5_2_0120.bin 放 SD 卡根目录刷写（无需 WL.PATCH）。",
+      tipDynamic: "常驻 Loader：重命名为 Z5_2_0120.bin 刷入，并配套同 profile ({profile}) / loader_id ({lid}) 的 Z52/WL.PATCH。",
+      wlM1: "容器 / ABI",
+      wlM2: "Loader ID",
+      wlM3: "代码 / Pure-RO",
+      wlM4: "CRC32 / 标签",
+      wlOkOnly: "WL.PATCH 完整有效（ABI v3 · Pure-RO · CRC32 通过）。",
+      wlStatic: "当前 .fxpatch 为静态模式，无需 WL.PATCH。",
+      wlMatch: "配对通过：{lid} 精确一致。",
+      wlMismatch: "配对不匹配：WL.PATCH ({wlLid}) ≠ .fxpatch ({fxLid})，请检查档案或版本。",
+      errPrefix: "错误：",
+      themeAuto: "自动",
+      themeLight: "浅色",
+      themeDark: "深色",
+    },
+    en: {
+      appTitle: "Patcher",
+      appSub: "Reconstruct & verify locally from stock C1.20 .bin + .fxpatch",
+      offlineBadge: "Offline",
+      globalDropTitle: "Drop Files to Auto-Assign",
+      workspaceLabel: "Reconstruct",
+      resetBtn: "Reset",
+      origTitle: "Stock Firmware",
+      patchTitle: "Patch Archive",
+      allowFlashLabel: "Save directly as .bin (omit .DO_NOT_FLASH)",
+      applyBtn: "Reconstruct & Verify",
+      outPrefix: "Output: ",
+      wlDrawerTitle: "WL.PATCH Pairing Check",
+      optionalTag: "Optional",
+      wlDropTitle: "Drop or select WL.PATCH",
+      wlPillOk: "Matched",
+      wlPillWarn: "Static",
+      wlPillErr: "Mismatch",
+      featuresTitle: "Feature Highlights",
+      featuresBadge: "Native In-Camera",
+      features: [
+        { cat: "Video", title: "3:2 OpenGate · 6K N-RAW", desc: "Full-sensor 3:2 OpenGate and 4K/6K N-RAW with 4 custom bitrate tiers (Low / Basic / Normal / Fine) and proxy aspect SAR fix." },
+        { cat: "Color", title: "Multi-Log & 16-Slot Video LUT", desc: "Calibrated N-Log / S-Log3 / Log3G10 curves, zero-overhead hardware Rec.709 assist, plus 15 in-camera .cube 3D LUT monitoring slots." },
+        { cat: "Monitor", title: "ARRI / SmallHD False Color", desc: "Smooth 60 FPS live-view exposure false color (ARRI IRE / SmallHD IRE) with clear HUD status badges." },
+        { cat: "Photo", title: "16-Slot Photo LUT + Mist & Grain", desc: "In-camera .cube import with 4-strength hardware grading plus White/Black Mist and Fuji 400 / HP5 grain in live view & JPEG (auto-bypass in HSFC+)." },
+        { cat: "Burst", title: "C15 / C30 HE RAW Pre-Capture", desc: "Capture full-quality High-Efficiency RAW frames before pressing the shutter, seamlessly integrated with native quality, release mode, and d3." },
+        { cat: "Live", title: "Live Photo Recording", desc: "Automatically captures motion video and 48 kHz stereo audio with each shot for native Apple / Android playback, with optional shutter mute." },
+        { cat: "Audio", title: "16-Slot Custom Shutter Sound", desc: "3 built-in presets plus direct in-camera .wav import from SD card, automatically silenced in camera silent mode." },
+        { cat: "Core", title: "FXCore Resident Loader & Bypass", desc: "Flash the resident Loader once and update features via SD:/Z52/WL.PATCH; add WL.SKIP or remove the card anytime for 100% stock pass-through." },
+      ],
+      ghTitle: "Open-Source Project · Star us on GitHub ★",
+      ghSub: "If FXCore helps your photography & filmmaking, a GitHub Star helps keep updates coming",
+      ghStarBtn: "Star on GitHub",
+      footerDisclaimer: "Local binary diff tool only · No stock firmware or keys included · Obtain official C1.20 from manufacturer",
+      engineWeb: "SHA-256 · WebCrypto",
+      engineJs: "SHA-256 · Offline Pure-JS",
+      mTarget: "Target / Profile",
+      mMode: "Loader ID",
+      mSize: "Firmware Size",
+      mDiff: "Diff Ranges",
+      mOrigSha: "Original SHA-256",
+      mResSha: "Result SHA-256",
+      diffFmt: "{c} ranges / {b} B",
+      debugWarn: "[DBG] Debug profile: will not load release WL.PATCH.",
+      origMismatch: "Stock size mismatch: {got} B != expected {exp} B",
+      progParse: "Verifying .fxpatch...",
+      progHashOrig: "Hashing stock SHA-256...",
+      progApply: "Applying ciphertext diff...",
+      progHashRes: "Hashing result SHA-256...",
+      progDone: "Verified",
+      applyOk: "Full SHA-256 verified! Saved: ",
+      copyBtn: "Copy SHA-256",
+      copied: "Copied",
+      tipStatic: "Standalone static build: verify SHA-256, rename to Z5_2_0120.bin on SD root to flash (no WL.PATCH needed).",
+      tipDynamic: "Resident Loader: rename to Z5_2_0120.bin to flash, and pair with matching profile ({profile}) / loader_id ({lid}) Z52/WL.PATCH.",
+      wlM1: "Container / ABI",
+      wlM2: "Loader ID",
+      wlM3: "Code / Pure-RO",
+      wlM4: "CRC32 / Tag",
+      wlOkOnly: "WL.PATCH valid (ABI v3 · Pure-RO · CRC32 OK).",
+      wlStatic: "Current .fxpatch is standalone static mode (no WL.PATCH used).",
+      wlMatch: "Pairing MATCH: {lid} verified.",
+      wlMismatch: "Pairing MISMATCH: WL.PATCH ({wlLid}) != .fxpatch ({fxLid}).",
+      errPrefix: "Error: ",
+      themeAuto: "Auto",
+      themeLight: "Light",
+      themeDark: "Dark",
+    },
+  };
+
+  let lang = (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en";
+  let themeMode = "auto";
+  try {
+    const savedTheme = localStorage.getItem("fxcore_patcher_theme");
+    if (savedTheme === "auto" || savedTheme === "light" || savedTheme === "dark") {
+      themeMode = savedTheme;
+    }
+  } catch (_ignored) {}
+
+  function applyTheme(mode) {
+    themeMode = mode;
+    if (mode === "auto") {
+      document.documentElement.removeAttribute("data-theme");
+    } else {
+      document.documentElement.setAttribute("data-theme", mode);
+    }
+    try { localStorage.setItem("fxcore_patcher_theme", mode); } catch (_ignored) {}
+    $("themeAutoBtn").classList.toggle("active", mode === "auto");
+    $("themeLightBtn").classList.toggle("active", mode === "light");
+    $("themeDarkBtn").classList.toggle("active", mode === "dark");
+  }
+  let state = {
+    origFile: null,
+    patchFile: null,
+    patchBytes: null,
+    patchInfo: null,
+    patchError: null,
+    applyResult: null,
+    applyError: null,
+    wlFile: null,
+    wlInfo: null,
+    wlError: null,
+    busy: false,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function t(key, vars) {
+    let s = I18N[lang][key] ?? I18N.en[key] ?? key;
+    if (vars && typeof s === "string") {
+      for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));
+    }
+    return s;
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  function fmtMiB(n) {
+    return `${(n / (1024 * 1024)).toFixed(2)} MiB`;
+  }
+
+  function setStatus(el, kind, html, isDock) {
+    el.className = isDock ? "status-box dock-status" : "status-box";
+    if (!html) { el.innerHTML = ""; return; }
+    el.classList.add("show", kind);
+    el.innerHTML = html;
+  }
+
+  function renderFeatures() {
+    const items = I18N[lang].features;
+    $("featuresGrid").innerHTML = items.map((item, i) => {
+      const theme = FEATURE_THEMES[i % FEATURE_THEMES.length];
+      return `
+        <article class="ft-card" style="--ft-color:${theme.color};">
+          <div class="ft-top">
+            <div class="ft-icon" aria-hidden="true">${theme.icon}</div>
+            <span class="ft-cat">${esc(item.cat)}</span>
+          </div>
+          <h3 class="ft-title">${esc(item.title)}</h3>
+          <p class="ft-desc">${esc(item.desc)}</p>
+        </article>
+      `;
+    }).join("");
+  }
+
+  function renderI18n() {
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      el.textContent = t(el.getAttribute("data-i18n"));
+    });
+    $("langZhBtn").classList.toggle("active", lang === "zh");
+    $("langEnBtn").classList.toggle("active", lang === "en");
+    $("engineFoot").textContent = `${E.SCHEMA} · ${E.canUseWebCrypto() ? t("engineWeb") : t("engineJs")}`;
+    renderFeatures();
+    renderView();
+  }
+
+  function renderView() {
+    $("origFileName").textContent = state.origFile ? `${state.origFile.name} · ${fmtMiB(state.origFile.size)}` : "";
+    $("patchFileName").textContent = state.patchFile ? `${state.patchFile.name} · ${(state.patchFile.size / 1024).toFixed(1)} KiB` : "";
+
+    const origMismatch = Boolean(state.origFile && state.patchInfo && state.origFile.size !== state.patchInfo.firmware_bytes);
+    $("origDrop").classList.toggle("loaded-ok", Boolean(state.origFile && !origMismatch));
+    $("origDrop").classList.toggle("loaded-err", origMismatch);
+    $("patchDrop").classList.toggle("loaded-ok", Boolean(state.patchInfo));
+    $("patchDrop").classList.toggle("loaded-err", Boolean(state.patchError));
+
+    if (state.patchInfo) {
+      const p = state.patchInfo;
+      const profBadge = p.profile === "debug"
+        ? `<span class="pill warn" style="padding:1px 7px;font-size:10.5px;">DBG</span>`
+        : `<span class="pill ok" style="padding:1px 7px;font-size:10.5px;">REL</span>`;
+      const modeVal = p.loader_id === E.STATIC_LOADER_ID
+        ? `<span class="pill ok" style="padding:1px 7px;font-size:10.5px;">static</span>`
+        : esc(p.loader_id);
+      $("patchMetricRow").innerHTML = `
+        <div class="metric"><div class="metric-k">${esc(t("mTarget"))}</div><div class="metric-v">${esc(p.target)} ${profBadge}</div></div>
+        <div class="metric"><div class="metric-k">${esc(t("mMode"))}</div><div class="metric-v">${modeVal}</div></div>
+        <div class="metric"><div class="metric-k">${esc(t("mSize"))}</div><div class="metric-v">${esc(fmtMiB(p.firmware_bytes))}</div></div>
+        <div class="metric"><div class="metric-k">${esc(t("mDiff"))}</div><div class="metric-v">${esc(t("diffFmt", { c: p.range_count, b: p.patched_bytes.toLocaleString() }))}</div></div>
+      `;
+      $("patchHashStrip").innerHTML = `
+        <div class="hash-cell"><span>${esc(t("mOrigSha"))}</span>${esc(p.original_sha256)}</div>
+        <div class="hash-cell"><span>${esc(t("mResSha"))}</span>${esc(p.result_sha256)}</div>
+      `;
+      $("patchMetaContainer").classList.add("show");
+    } else {
+      $("patchMetaContainer").classList.remove("show");
+    }
+
+    if (state.patchError) {
+      setStatus($("step1Status"), "err", `<strong>${esc(t("errPrefix"))}</strong>${esc(state.patchError)}`, false);
+    } else if (origMismatch) {
+      setStatus($("step1Status"), "err", esc(t("origMismatch", {
+        got: state.origFile.size.toLocaleString(),
+        exp: state.patchInfo.firmware_bytes.toLocaleString(),
+      })), false);
+    } else if (state.patchInfo && state.patchInfo.profile === "debug") {
+      setStatus($("step1Status"), "warn", esc(t("debugWarn")), false);
+    } else {
+      setStatus($("step1Status"), "", "", false);
+    }
+
+    const canApply = !state.busy && Boolean(state.origFile && state.patchInfo && !origMismatch);
+    $("applyBtn").disabled = !canApply;
+    if (state.patchFile) {
+      const outName = E.resolveOutputFilename(state.patchFile.name, $("allowFlashChk").checked);
+      $("outputPreview").innerHTML = `${esc(t("outPrefix"))}<code>${esc(outName)}</code>`;
+    } else {
+      $("outputPreview").innerHTML = "";
+    }
+
+    if (state.applyError) {
+      setStatus($("applyStatus"), "err", `<strong>${esc(t("errPrefix"))}</strong>${esc(state.applyError)}`, true);
+    } else if (state.applyResult) {
+      const r = state.applyResult;
+      const tip = r.summary.loader_id === E.STATIC_LOADER_ID
+        ? t("tipStatic")
+        : t("tipDynamic", { profile: r.summary.profile, lid: r.summary.loader_id });
+      const html = `
+        <div><strong>${esc(t("applyOk"))}</strong><code>${esc(r.filename)}</code></div>
+        <div class="hash-copy-row">
+          <span class="hash-pill">${esc(r.summary.result_sha256)}</span>
+          <button type="button" class="btn-ghost" id="copyShaBtn">${esc(t("copyBtn"))}</button>
+        </div>
+        <div class="mini-note">${esc(tip)}</div>
+      `;
+      setStatus($("applyStatus"), "ok", html, true);
+      const copyBtn = $("copyShaBtn");
+      if (copyBtn) {
+        copyBtn.onclick = () => {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(r.summary.result_sha256).then(() => {
+              copyBtn.textContent = t("copied");
+            }).catch(() => {});
+          }
+        };
+      }
+    } else {
+      setStatus($("applyStatus"), "", "", true);
+    }
+
+    // WL.PATCH view
+    const wlPill = $("wlSummaryPill");
+    wlPill.className = "pill";
+    $("wlFileName").textContent = state.wlFile ? `${state.wlFile.name} · ${(state.wlFile.size / 1024).toFixed(1)} KiB` : "";
+    if (state.wlInfo) {
+      const w = state.wlInfo;
+      $("wlMetricRow").innerHTML = `
+        <div class="metric"><div class="metric-k">${esc(t("wlM1"))}</div><div class="metric-v">${esc(w.magic)} v${w.abi_version}</div></div>
+        <div class="metric"><div class="metric-k">${esc(t("wlM2"))}</div><div class="metric-v">${esc(w.loader_id)}</div></div>
+        <div class="metric"><div class="metric-k">${esc(t("wlM3"))}</div><div class="metric-v">${(w.code_size / 1024).toFixed(1)} KiB · RO</div></div>
+        <div class="metric"><div class="metric-k">${esc(t("wlM4"))}</div><div class="metric-v">${esc(w.build_tag || w.crc32)}</div></div>
+      `;
+      $("wlMetaContainer").classList.add("show");
+      if (!state.patchInfo) {
+        setStatus($("wlStatus"), "ok", esc(t("wlOkOnly")), false);
+        wlPill.classList.add("ok");
+        wlPill.textContent = w.loader_id;
+        $("wlDrop").classList.add("loaded-ok");
+        $("wlDrop").classList.remove("loaded-err");
+      } else if (state.patchInfo.loader_id === E.STATIC_LOADER_ID) {
+        setStatus($("wlStatus"), "warn", esc(t("wlStatic")), false);
+        wlPill.classList.add("warn");
+        wlPill.textContent = t("wlPillWarn");
+        $("wlDrop").classList.add("loaded-ok");
+        $("wlDrop").classList.remove("loaded-err");
+      } else if (w.loader_id === state.patchInfo.loader_id) {
+        setStatus($("wlStatus"), "ok", `<strong>${esc(t("wlMatch", { lid: w.loader_id }))}</strong>`, false);
+        wlPill.classList.add("ok");
+        wlPill.textContent = t("wlPillOk");
+        $("wlDrop").classList.add("loaded-ok");
+        $("wlDrop").classList.remove("loaded-err");
+      } else {
+        setStatus($("wlStatus"), "err", `<strong>${esc(t("wlMismatch", { wlLid: w.loader_id, fxLid: state.patchInfo.loader_id }))}</strong>`, false);
+        wlPill.classList.add("err");
+        wlPill.textContent = t("wlPillErr");
+        $("wlDrop").classList.remove("loaded-ok");
+        $("wlDrop").classList.add("loaded-err");
+      }
+    } else if (state.wlError) {
+      $("wlMetaContainer").classList.remove("show");
+      setStatus($("wlStatus"), "err", `<strong>${esc(t("errPrefix"))}</strong>${esc(state.wlError)}`, false);
+      wlPill.classList.add("err");
+      wlPill.textContent = t("wlPillErr");
+      $("wlDrop").classList.remove("loaded-ok");
+      $("wlDrop").classList.add("loaded-err");
+    } else {
+      $("wlMetaContainer").classList.remove("show");
+      setStatus($("wlStatus"), "", "", false);
+      wlPill.textContent = t("optionalTag");
+      $("wlDrop").classList.remove("loaded-ok", "loaded-err");
+    }
+  }
+
+  function wireDropzone(zoneEl, inputEl, onFile) {
+    zoneEl.addEventListener("click", () => inputEl.click());
+    zoneEl.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); inputEl.click(); }
+    });
+    inputEl.addEventListener("change", () => {
+      if (inputEl.files && inputEl.files[0]) onFile(inputEl.files[0]);
+    });
+    zoneEl.addEventListener("dragover", (ev) => {
+      ev.preventDefault(); ev.stopPropagation(); zoneEl.classList.add("dragover");
+    });
+    zoneEl.addEventListener("dragleave", () => zoneEl.classList.remove("dragover"));
+    zoneEl.addEventListener("drop", (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      zoneEl.classList.remove("dragover");
+      $("globalDropOverlay").classList.remove("show");
+      dragDepth = 0;
+      if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length > 0) {
+        if (ev.dataTransfer.files.length > 1) handleSmartDrop(ev.dataTransfer.files);
+        else onFile(ev.dataTransfer.files[0]);
+      }
+    });
+  }
+
+  function handleOrigFile(file) {
+    state.origFile = file;
+    state.applyResult = null;
+    state.applyError = null;
+    renderView();
+  }
+
+  async function handlePatchFile(file) {
+    state.patchFile = file;
+    state.patchBytes = null;
+    state.patchInfo = null;
+    state.patchError = null;
+    state.applyResult = null;
+    state.applyError = null;
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      state.patchInfo = E.inspectPatchBytes(buf);
+      state.patchBytes = buf;
+    } catch (err) {
+      state.patchError = err && err.message ? err.message : String(err);
+    }
+    renderView();
+  }
+
+  async function handleWlFile(file) {
+    state.wlFile = file;
+    state.wlInfo = null;
+    state.wlError = null;
+    $("wlDrawer").open = true;
+    try {
+      state.wlInfo = E.inspectWlPatchBytes(new Uint8Array(await file.arrayBuffer()));
+    } catch (err) {
+      state.wlError = err && err.message ? err.message : String(err);
+    }
+    renderView();
+  }
+
+  async function handleSmartDrop(fileList) {
+    for (const f of Array.from(fileList)) {
+      const head = new Uint8Array(await f.slice(0, 8).arrayBuffer());
+      const kind = E.classifyDroppedFile(f.name, head);
+      if (kind === "patch") await handlePatchFile(f);
+      else if (kind === "wl") await handleWlFile(f);
+      else handleOrigFile(f);
+    }
+  }
+
+  async function handleApply() {
+    if (state.busy || !state.origFile || !state.patchBytes) return;
+    state.busy = true;
+    state.applyResult = null;
+    state.applyError = null;
+    renderView();
+
+    const pWrap = $("applyProgressWrap");
+    const pFill = $("applyProgressFill");
+    const pMsg = $("applyProgressMsg");
+    const pPct = $("applyProgressPct");
+    pWrap.classList.add("show");
+
+    const stageLabels = {
+      parse: () => t("progParse"),
+      hash_orig: () => t("progHashOrig"),
+      apply_ranges: () => t("progApply"),
+      hash_result: () => t("progHashRes"),
+      done: () => t("progDone"),
+    };
+
+    try {
+      const origBuf = new Uint8Array(await state.origFile.arrayBuffer());
+      const res = await E.applyPatchBytes(origBuf, state.patchBytes, (frac, stage) => {
+        const pct = Math.min(100, Math.max(0, Math.round(frac * 100)));
+        pFill.style.width = `${pct}%`;
+        pPct.textContent = `${pct}%`;
+        pMsg.textContent = stageLabels[stage] ? stageLabels[stage]() : "";
+      });
+
+      const filename = E.resolveOutputFilename(state.patchFile.name, $("allowFlashChk").checked);
+      const blob = new Blob([res.outputBytes], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+
+      state.applyResult = { filename, summary: res.summary };
+    } catch (err) {
+      state.applyError = err && err.message ? err.message : String(err);
+      pWrap.classList.remove("show");
+    } finally {
+      state.busy = false;
+      renderView();
+    }
+  }
+
+  function resetAll() {
+    state = {
+      origFile: null, patchFile: null, patchBytes: null, patchInfo: null, patchError: null,
+      applyResult: null, applyError: null, wlFile: null, wlInfo: null, wlError: null, busy: false,
+    };
+    $("origInput").value = "";
+    $("patchInput").value = "";
+    $("wlInput").value = "";
+    $("allowFlashChk").checked = false;
+    $("applyProgressWrap").classList.remove("show");
+    renderView();
+  }
+
+  let dragDepth = 0;
+  window.addEventListener("dragenter", (ev) => {
+    if (ev.dataTransfer && Array.from(ev.dataTransfer.types || []).includes("Files")) {
+      ev.preventDefault(); dragDepth++; $("globalDropOverlay").classList.add("show");
+    }
+  });
+  window.addEventListener("dragover", (ev) => {
+    if (ev.dataTransfer && Array.from(ev.dataTransfer.types || []).includes("Files")) ev.preventDefault();
+  });
+  window.addEventListener("dragleave", () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) $("globalDropOverlay").classList.remove("show");
+  });
+  window.addEventListener("drop", (ev) => {
+    ev.preventDefault(); dragDepth = 0; $("globalDropOverlay").classList.remove("show");
+    if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length > 0) handleSmartDrop(ev.dataTransfer.files);
+  });
+
+  wireDropzone($("origDrop"), $("origInput"), handleOrigFile);
+  wireDropzone($("patchDrop"), $("patchInput"), handlePatchFile);
+  wireDropzone($("wlDrop"), $("wlInput"), handleWlFile);
+
+  $("applyBtn").addEventListener("click", handleApply);
+  $("allowFlashChk").addEventListener("change", renderView);
+  $("resetBtn").addEventListener("click", resetAll);
+  $("themeAutoBtn").addEventListener("click", () => applyTheme("auto"));
+  $("themeLightBtn").addEventListener("click", () => applyTheme("light"));
+  $("themeDarkBtn").addEventListener("click", () => applyTheme("dark"));
+  $("langZhBtn").addEventListener("click", () => { if (lang !== "zh") { lang = "zh"; renderI18n(); } });
+  $("langEnBtn").addEventListener("click", () => { if (lang !== "en") { lang = "en"; renderI18n(); } });
+
+  applyTheme(themeMode);
+  renderI18n();
+})();
+</script>
+</body>
+</html>
