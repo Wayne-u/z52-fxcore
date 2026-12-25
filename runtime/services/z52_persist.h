@@ -73,11 +73,15 @@
 #define Z52_PERSIST3_SHUTTER_SHIFT   8u
 #define Z52_PERSIST3_SHUTTER_MASK    0x1Fu  /* stored as mode + 1; 0 = never saved */
 
-/* Word 4 (0x0F4B) field slices (16-slot Photo & Video LUT) */
+/* Word 4 (0x0F4B) field slices (16-slot Photo & Video LUT + H.265 OG + PCNNP AF) */
 #define Z52_PERSIST4_PHOTO_LUT_SHIFT 0u
 #define Z52_PERSIST4_PHOTO_LUT_MASK  0x1Fu  /* 0=OFF, 1..16=Slot 1..16 */
 #define Z52_PERSIST4_LOG_LUT_SHIFT   5u
 #define Z52_PERSIST4_LOG_LUT_MASK    0x1Fu  /* 0=OFF, 1=Rec.709, 2..16=Slot 2..16 */
+#define Z52_PERSIST4_H265_OG_SHIFT   10u
+#define Z52_PERSIST4_H265_OG_MASK    0x1u   /* 0=OFF, 1=3840x2560 3:2 */
+#define Z52_PERSIST4_PCNNP_AF_SHIFT  11u
+#define Z52_PERSIST4_PCNNP_AF_MASK   0x3u   /* 0=Stock, 1=High-Sens, 2=Strict, 3=SD+High-Sens */
 
 /* Shared CRC-8 and word encode/decode helpers (inline so Word 2 needs no loader reflash) */
 static inline uint32_t z52_persist_crc8_16(uint32_t payload) {

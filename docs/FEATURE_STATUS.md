@@ -20,6 +20,8 @@
 | `false_color` | ARRI IRE / SmallHD IRE 实时取景伪色（60 FPS） | 通过 | 通过 | 通过 | [ISP](reference/ISP_COLOR.md#伪色与-jpeg) |
 | `shutter_sound` | 16 槽电子快门音（3 内置 + 机内 `.wav` 转 `.ZSM`，静音模式自动旁路） | 通过 | — | 通过（含 500 ms 机内 WAV 导入与静音旁路） | [PITFALLS](PITFALLS.md#p-aud-01-电子快门无声) |
 | `nraw_opengate` | FX 4K/6K 16:9 与 3:2 OpenGate N-RAW、4 档码率、兼容保存与 MP4 代理 SAR | 通过 | 通过 | 通过 | [传感器](reference/SENSOR_VIDEO.md) |
+| `h265_opengate` | FX H.265 8/10-bit `3840×2560` 3:2 片门全开（24/25/30p，含 FX/关电子减震/关高分变焦防呆） | 通过 | 通过（菜单/SNOR） | 待验证 | [传感器](reference/SENSOR_VIDEO.md) |
+| `pcnnp_af` | CEVA-XM6 AI 主体识别阈值热调（4 档）+ SD 卡 `PCNNP v2.01` 模型校验热替换 | 通过 | 通过（菜单/SNOR/XM6 DRAM 实改） | 待验证 | [变更记录](CHANGELOG.md) |
 | `raw_precapture` | C15/C30 零重压缩 HE RAW 预拍，联动原生画质、释放模式与 d3 | 通过 | 通过（无写卡） | 通过 | [静照](reference/STILL_CAPTURE.md) |
 | LiveView HUD | OpenGate 原生图标与槽 43 公共 PNG 服务（曲线名、`(FC)`/`(LUT)`、`[PC] LUT`） | 通过 | 通过 | 通过 | [菜单](reference/UI_MENU.md#liveview-hud-与原生菜单解锁隐藏开发指南可复用接口) |
 | `ptp_debug` (`debug`) | FXP2 USB/PTP 调试、`VBAR_EL1` 兜底/黑匣子、日志流、3 核 HW WP/BP、2×256 KiB 异步 SD I/O、`shell` 与 GDB RSP | 通过 | 通过 | 通过（FXCore 重构后 `--wpd` `shell`/GDB/8 MiB 吞吐实机全通；热拔卡与录像写保护未在实机触发） | [调试工具链](DEBUG_TOOLING.md) |
@@ -35,7 +37,7 @@
 
 | 候选方向 | 域 | 难度 | 已知线索与主要待解问题 | 依据 |
 | --- | --- | --- | --- | --- |
-| H.265 3:2 OpenGate | `video` | 中（高优先） | `3840×2560`/`4800×3200` 24–30p，待解缩放器、帧面步长、HEVC 描述符与回放尺寸 | [传感器](reference/SENSOR_VIDEO.md#h265-32-opengate) |
+| H.265 4.8K 3:2 OpenGate / 3:2 回放 | `video` | 中 | `3840×2560` 录制链路已实现（待实机验证）；`4800×3200` 双核编码与机内 3:2 回放/编辑规则待补 | [传感器](reference/SENSOR_VIDEO.md#h265-32-opengate) |
 | 原生 3:2 方形像素 MP4 代理 | `video` | 中 | 需先比对实机 NEV/MP4 同帧裁剪，再追 ISP 缩放与编码输入 | [代理限制](reference/SENSOR_VIDEO.md#mp4-代理的限制与验证方法) |
 | H.265 自定义码率 | `video` | 低–中 | 码率表 `0x428D03C8`；待解录制预算、分段与回放标记 | [传感器](reference/SENSOR_VIDEO.md#h265-自定义码率) |
 | 变形宽银幕反挤压监看 | `display` | 中 | 1.33×–2.0× DISP Direct Input 窗口投影；待解 LCD/EVF/回放一致性 | [传感器](reference/SENSOR_VIDEO.md#变形宽银幕反挤压与高速视频) |

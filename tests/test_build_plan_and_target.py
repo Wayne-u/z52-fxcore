@@ -212,7 +212,9 @@ class TestBuildPlanDeterminismAndParity(unittest.TestCase):
             "log",
             "shutter_sound",
             "photo_fx",
+            "h265_opengate",
             "gate",
+            "pcnnp_af",
             "raw_precapture",
         ]
         for mode in ("static", "dynamic"):

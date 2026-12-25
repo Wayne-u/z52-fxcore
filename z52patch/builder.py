@@ -515,12 +515,25 @@ class PatchBuilder:
         self.aes_path = aes_path or (ROOT / "local" / "keys_backup" / "z52_aes_48b.bin")
         self.salt_path = salt_path or (ROOT / "local" / "keys_backup" / "z52_sha1_salt_8b.bin")
 
-        self.stock_raw = self.stock_path.read_bytes()
-        self.aes_48b = self.aes_path.read_bytes()
-        self.salt_8b = self.salt_path.read_bytes()
+        self.stock_raw = self.stock_path.read_bytes() if self.stock_path.is_file() else b""
+        if self.aes_path.is_file() and self.salt_path.is_file() and self.stock_raw:
+            self.aes_48b = self.aes_path.read_bytes()
+            self.salt_8b = self.salt_path.read_bytes()
+            self.pkg: Z52Package | None = Z52Package(self.stock_raw, self.aes_48b, self.salt_8b)
+            eg_payload = self.pkg.eg_payload
+        else:
+            unpacked_eg = ROOT / "local" / "unpacked_z52" / target.stock_eg_filename
+            if not unpacked_eg.is_file():
+                raise FileNotFoundError(
+                    f"Missing keys ({self.aes_path}) and unpacked MAIN ({unpacked_eg})"
+                )
+            self.aes_48b = b""
+            self.salt_8b = b""
+            self.pkg = None
+            raw_eg = unpacked_eg.read_bytes()
+            eg_payload = raw_eg[:-2] if len(raw_eg) == target.main_bytes + 2 else raw_eg
 
-        self.pkg = Z52Package(self.stock_raw, self.aes_48b, self.salt_8b)
-        self.img = Image(self.pkg.eg_payload, target=target)
+        self.img = Image(eg_payload, target=target)
         self.cave = CaveAllocator.from_target(target)
         self.ram = RamAllocator.from_target(target, allow_ext=True)
         self.symbols: dict[str, int] = dict(target.fw_funcs)
@@ -635,6 +648,7 @@ class PatchBuilder:
         new_eg_name: str | None = None,
         do_not_flash_suffix: bool = True,
         dry_run: bool = False,
+        eg_only: bool = False,
         profile: str = "release",
         plan: BuildPlan | None = None,
     ) -> dict:
@@ -815,6 +829,7 @@ class PatchBuilder:
             name=name,
             new_eg_name=new_eg_name,
             do_not_flash_suffix=do_not_flash_suffix,
+            dry_run=eg_only,
             extra_manifest={
                 "profile": active_plan.profile,
                 "features": list(ctx.enabled_features),
@@ -853,6 +868,10 @@ class PatchBuilder:
         pkg_sha: str | None = None
         verify_report: dict | None = None
         if not dry_run:
+            if self.pkg is None:
+                raise RuntimeError(
+                    "Encrypted .bin repack requires local/keys_backup/ (use --eg-only or --dry-run for QEMU eg2270 output)"
+                )
             patched_raw = self.pkg.replace_main(patched_main, new_eg_name=new_eg_name)
             pkg_suffix = ".DO_NOT_FLASH" if do_not_flash_suffix else ""
             pkg_out = out_dir / f"{stock_stem}_{name}.bin{pkg_suffix}"

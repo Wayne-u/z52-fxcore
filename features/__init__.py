@@ -11,7 +11,9 @@ from .debug.ptp_debug.feature import PtpDebugFeature
 from .display.false_color.feature import FalseColorFeature
 from .photo.photo_fx.feature import PhotoFxFeature
 from .photo.photo_lut.feature import PhotoLutFeature
+from .photo.pcnnp_af.feature import PcnnpAfFeature
 from .photo.raw_precapture.feature import RawPrecaptureFeature
+from .video.h265_opengate.feature import H265OpengateFeature
 from .video.log.feature import LogFeature
 from .video.log_lut.feature import VideoLogLutFeature
 from .video.nraw_opengate.feature import NrawOpengateFeature
@@ -29,6 +31,8 @@ ALL_FEATURES: tuple[type[Feature], ...] = (
     PhotoLutFeature,
     PhotoFxFeature,
     NrawOpengateFeature,
+    H265OpengateFeature,
+    PcnnpAfFeature,
     RawPrecaptureFeature,
     PtpDebugFeature,
     ObserverFeature,
@@ -41,7 +45,7 @@ PRESETS: dict[str, tuple[str, ...]] = {
     "base":    ("gate",),
     "log":     ("gate", "log"),
     "default": ("gate", "log", "ui_zh"),
-    "full":    ("gate", "log", "false_color", "log_lut", "ui_zh", "shutter_sound", "photo_lut", "photo_fx", "nraw_opengate", "raw_precapture"),
+    "full":    ("gate", "log", "false_color", "log_lut", "ui_zh", "shutter_sound", "photo_lut", "photo_fx", "nraw_opengate", "h265_opengate", "pcnnp_af", "raw_precapture"),
 }
 
 

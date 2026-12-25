@@ -8,6 +8,21 @@
 
 | 项 | 值 |
 | --- | --- |
+| 日期 / 分支 | 2026-12-25（`z52-og-pcnnp` 分支 · 新增 `h265_opengate` 3:2 片门全开 + `pcnnp_af` CEVA-XM6 / PCNNP AI 对焦增强，新增常驻槽 `70..79`） |
+| 常驻 Loader (`release` / `debug`) | FXCore / ABI v3，`release` `loader_id = 0xa7efc62c`（63 / 128 逻辑槽单入口，124+9 点，cave `32,730 / 180,224 B`，API `192 B`；相较原冻结 `0x45d3ec03` 新增槽 `70..79`，实机使用须重刷匹配的 `eg2270_loader.bi` 并同步替换 `WL.PATCH`） |
+| 动态补丁 (`release full`) | `release full`（12 模块）：`372,668 B`（`code = 372,604 B, data = 0 B, bss = 0 B`，Pure-RO），10 个周期任务，98 个单入口槽-阶段（120 个功能回调），14 项声明式双语菜单，13 项类型化 SNOR 设置，25 处运行时 `.data` 表修正 |
+| 验证 | 宿主 `tools/selftest.py`（27 模块 213 项全通过，含 `test_h265_opengate`、`test_pcnnp_af`、Pure-RO、分层审计与 `check_docs` 0 问题）；QEMU 实测通过双菜单渲染、SNOR Word 4 持久化与真实 CEVA-XM6 DRAM 阈值表实时热改写/原厂逐比特还原；**实机待验**（H.265 3:2 真实编解码/MOV 封装、PCNNP 实机主体对焦手感及 SD 模型热替换尚未上真机验证） |
+
+### 新增功能（`z52-og-pcnnp`）
+
+- **`h265_opengate`（视频菜单 `0x105` · H.265 3:2 片门全开 `3840×2560` 8/10-bit 24/25/30p）**：新增常驻槽 `70..77`（Pool `0x50` `0xBB5600×4` 预留锁存、`hv_pair`、`hv_reg`/`hv_bld`、`hv_stop` `b_cond_skip`、Z5 II 读出叶 index 2、`hv_rate`）+ NCTG `0x101` 投影包装器，附 Zf 同款防呆（仅 FX 全幅、电子减震与高分辨率变焦关闭及运行时 `cfg +0x08 == FX` 时生效，否则安全透传原厂 16:9）。
+- **`pcnnp_af`（照片菜单 `0x01A` · AI 识别增强 PCNNP）**：新增常驻槽 `78..79`（`0x40C9B680` PCNNP DMA 载入器与 `0x40C92E64` CEVA-XM6 AI ELF 载入器），支持 4 档（标准原厂还原 / 高灵敏度 / 防误检 / SD 卡 `Z52/PCNNP/SLOT00..09.PCN` 严格头与张量校验热替换）；菜单按 OK 实时写入 CEVA-XM6 DRAM 并做 D-cache clean。
+- **`tools/z52_ctl.py`**：新增 `h265-og-status` 与 `pcnnp-status` 只读状态查询命令。
+
+## 上一基线版本（冻结 `0x45d3ec03`）
+
+| 项 | 值 |
+| --- | --- |
 | 日期 / 分支 | 2026-12-24（`fxcore` 分支 · FXCore 全仓重构 + 冻结 ABI v3 + `debug` USB/PTP 工具链） |
 | 常驻 Loader (`release` / `debug`) | FXCore / ABI v3（冻结逐字节零漂移、无需重刷），`release` `loader_id = 0x45d3ec03`（53 / 128 逻辑槽单入口，98+9 点，cave `32,260 / 180,224 B`，状态页 `2,480 / 4,096 B`，API `192 B`）；`debug` `loader_id = 0x71c6fe73`（59 / 128 槽，110+9 点，cave `32,868 / 180,224 B`）亦全程逐字节零漂移 |
 | 动态补丁 (`release full` / `debug full`) | `release full`（10 模块）：`349,440 B`（`code = 349,376 B, data = 0 B, bss = 0 B`，`crc32 = 0x1be6ad34`），8 个周期任务，81 个单入口槽-阶段（85 个功能回调，含槽 43 公共 `z52_png_service`），12 项声明式双语菜单，11 项类型化 SNOR 设置，7 项声明式 LiveView 管线仲裁条目，25 处运行时 `.data` 表修正；`debug full`（+ `ptp_debug`, `observer`）：`405,992 B`（`code = 405,928 B, data = 0 B, bss = 0 B`，`crc32 = 0xeb93e103`），90 个单入口槽-阶段（96 个回调） |

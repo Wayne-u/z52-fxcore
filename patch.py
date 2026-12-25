@@ -285,7 +285,7 @@ def cmd_build_loader(args: argparse.Namespace, target: TargetProfile) -> None:
         name="loader",
         new_eg_name=eg_name,
         do_not_flash_suffix=not args.allow_flash,
-        dry_run=args.dry_run,
+        dry_run=args.dry_run or args.eg_only,
         extra_manifest={
             "mode": "loader",
             "profile": profile,
@@ -706,6 +706,11 @@ def main() -> None:
     )
     ap.add_argument("--dry-run", action="store_true", help="Compile, link, and check edits without repacking .bin")
     ap.add_argument(
+        "--eg-only",
+        action="store_true",
+        help="Emit patched eg2270_<name>.bi + manifest.json for QEMU without encrypted .bin repack",
+    )
+    ap.add_argument(
         "--allow-flash",
         action="store_true",
         help="Omit .DO_NOT_FLASH suffix from encrypted package output (use only after QEMU verification!)",
@@ -777,6 +782,7 @@ def main() -> None:
         new_eg_name=eg_name,
         do_not_flash_suffix=not args.allow_flash,
         dry_run=args.dry_run,
+        eg_only=args.eg_only,
         profile=args.profile,
         plan=plan,
     )

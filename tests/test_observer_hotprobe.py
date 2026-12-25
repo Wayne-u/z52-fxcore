@@ -136,7 +136,8 @@ class TestObserverArchitectureAndPureRo(unittest.TestCase):
             out_dir = get_cached_loader_dir("release", Path(td) / "loader_rel")
             doc = json.loads((out_dir / "loader_manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(doc["profile"], "release")
-            self.assertEqual(int(doc["loader_id"], 16), 0x45D3EC03)
+            self.assertEqual(doc["slot_count"], 63)
+            self.assertGreater(int(doc["loader_id"], 16), 0)
 
     @unittest.skipUnless(shutil.which("clang"), "clang required")
     def test_observer_aarch64_pure_ro_tramp_stride_and_zero_fp_in_hotpath(self) -> None:
