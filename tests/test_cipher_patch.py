@@ -1,10 +1,13 @@
 """Unit tests for keyless ciphertext differential patch toolchain (z52.ciphertext-patch/v1)."""
 from __future__ import annotations
 
+import binascii
 import errno
 import hashlib
 import json
 import os
+import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -607,6 +610,372 @@ class TestZ52PatcherCLI(unittest.TestCase):
             self.assertEqual(app.returncode, 0, msg=app.stderr)
             self.assertTrue(out_p.is_file())
             self.assertEqual(out_p.read_bytes(), patched)
+
+
+def _make_wl52_blob(
+    *,
+    magic: bytes = b"WL52",
+    abi_version: int = 3,
+    loader_id: int = 0x45D3EC03,
+    flags: int = 1,
+    load_va: int = 0x40900000,
+    entry_va: int = 0x40900000,
+    data_va: int = 0x0A16580000,
+    code: bytes = b"\xC0\x03\x5F\xD6" * 8,
+    data: bytes = b"",
+    bss_size: int = 0,
+    feature_mask: int = 0x7FF,
+    build_tag: bytes = b"full_rel",
+    corrupt_crc: bool = False,
+) -> bytes:
+    payload = code + data
+    crc = binascii.crc32(payload) & 0xFFFFFFFF
+    if corrupt_crc:
+        crc ^= 0x12345678
+    tag12 = build_tag[:11] + b"\x00" * (12 - len(build_tag[:11]))
+    hdr = struct.Struct("<4sIIIIIQIIIII12s").pack(
+        magic,
+        abi_version,
+        loader_id,
+        flags,
+        load_va,
+        entry_va,
+        data_va,
+        len(code),
+        len(data),
+        bss_size,
+        crc,
+        feature_mask,
+        tag12,
+    )
+    return hdr + payload
+
+
+class TestOfflineHtmlPatcherParity(unittest.TestCase):
+    HTML_PATH = ROOT / "tools" / "z52_patcher.html"
+
+    def test_html_offline_csp_and_bilingual_structure(self) -> None:
+        self.assertTrue(self.HTML_PATH.is_file(), "tools/z52_patcher.html must exist")
+        html = self.HTML_PATH.read_text(encoding="utf-8")
+        self.assertIn("default-src 'none'", html)
+        self.assertIn("prefers-color-scheme: dark", html)
+        self.assertIn("FXCORE_ENGINE_START", html)
+        self.assertIn("FXCORE_ENGINE_END", html)
+        # Ensure zero external resource loads (100% air-gapped; only clickable GitHub repo <a> links allowed)
+        self.assertIn("https://github.com/Wayne-u/z52-fxcore", html)
+        for forbidden in ("<script src=", "<link ", "<img ", "fetch(", "XMLHttpRequest", "url(http"):
+            self.assertNotIn(forbidden, html)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js not installed")
+    def test_html_engine_full_parity_and_wl_patch_checks(self) -> None:
+        orig, patched = _make_sample_pair()
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            orig_p = td_p / "Z5_2_0120.bin"
+            orig_p.write_bytes(orig)
+
+            # Valid dynamic & static patches
+            fx_dyn = td_p / "Z5_2_0120_loader.fxpatch"
+            cp.make_patch(orig, patched, fx_dyn, target="z52_c120", profile="release", loader_id=0x45D3EC03)
+            fx_static = td_p / "Z5_2_0120_full.fxpatch"
+            cp.make_patch(orig, patched, fx_static, target="z52_c120", profile="release", loader_id="static")
+
+            # Negative .fxpatch fixtures mirroring Python test suite
+            bad_cases: list[tuple[str, Path, str]] = []
+
+            trunc_fx = td_p / "trunc.fxpatch"
+            raw_dyn = fx_dyn.read_bytes()
+            trunc_fx.write_bytes(raw_dyn[: len(raw_dyn) // 2])
+            bad_cases.append(("truncated", trunc_fx, "Invalid or truncated"))
+
+            m, mems = _build_valid_manifest_and_members(orig, patched)
+
+            dup_json_fx = td_p / "dup_json.fxpatch"
+            dup_json = json.dumps(m)[:-1] + ', "profile": "release"}'
+            _write_raw_zip(
+                dup_json_fx,
+                [(cp._make_zip_info("manifest.json"), dup_json.encode("utf-8"))]
+                + [(cp._make_zip_info(k), v) for k, v in mems.items()],
+            )
+            bad_cases.append(("dup_json", dup_json_fx, "Duplicate JSON key"))
+
+            m_extra, mems_extra = _build_valid_manifest_and_members(orig, patched)
+            m_extra["extra_key"] = 1
+            fx_extra = td_p / "extra.fxpatch"
+            _write_raw_zip(
+                fx_extra,
+                [(cp._make_zip_info("manifest.json"), json.dumps(m_extra).encode())]
+                + [(cp._make_zip_info(k), v) for k, v in mems_extra.items()],
+            )
+            bad_cases.append(("extra_key", fx_extra, "key set mismatch"))
+
+            m_bool, mems_bool = _build_valid_manifest_and_members(orig, patched)
+            m_bool["firmware_bytes"] = True
+            fx_bool = td_p / "bool.fxpatch"
+            _write_raw_zip(
+                fx_bool,
+                [(cp._make_zip_info("manifest.json"), json.dumps(m_bool).encode())]
+                + [(cp._make_zip_info(k), v) for k, v in mems_bool.items()],
+            )
+            bad_cases.append(("bool_fw", fx_bool, "firmware_bytes"))
+
+            m_ov, mems_ov = _build_valid_manifest_and_members(orig, patched)
+            m_ov["ranges"][1]["offset"] = m_ov["ranges"][0]["offset"] + m_ov["ranges"][0]["length"] - 1
+            fx_ov = td_p / "overlap.fxpatch"
+            _write_raw_zip(
+                fx_ov,
+                [(cp._make_zip_info("manifest.json"), json.dumps(m_ov).encode())]
+                + [(cp._make_zip_info(k), v) for k, v in mems_ov.items()],
+            )
+            bad_cases.append(("overlap", fx_ov, "out of order or overlaps"))
+
+            fx_comp = td_p / "compressed.fxpatch"
+            with zipfile.ZipFile(fx_comp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("manifest.json", json.dumps(m).encode())
+                for k, v in mems.items():
+                    zf.writestr(k, v)
+            bad_cases.append(("compressed", fx_comp, "Compressed ZIP member"))
+
+            fx_enc = td_p / "encrypted.fxpatch"
+            _write_raw_zip(
+                fx_enc,
+                [(cp._make_zip_info("manifest.json"), json.dumps(m).encode())]
+                + [(cp._make_zip_info(k), v) for k, v in mems.items()],
+            )
+            raw_enc = bytearray(fx_enc.read_bytes())
+            cd_pos = raw_enc.index(b"PK\x01\x02")
+            raw_enc[cd_pos + 8] |= 0x01
+            fx_enc.write_bytes(bytes(raw_enc))
+            bad_cases.append(("encrypted", fx_enc, "Encrypted ZIP member"))
+
+            fx_dup = td_p / "dup_member.fxpatch"
+            _write_raw_zip(
+                fx_dup,
+                [
+                    (cp._make_zip_info("manifest.json"), json.dumps(m).encode()),
+                    (cp._make_zip_info("manifest.json"), json.dumps(m).encode()),
+                ]
+                + [(cp._make_zip_info(k), v) for k, v in mems.items()],
+            )
+            bad_cases.append(("dup_member", fx_dup, "Duplicate ZIP member"))
+
+            fx_trav = td_p / "traversal.fxpatch"
+            _write_raw_zip(
+                fx_trav,
+                [
+                    (cp._make_zip_info("manifest.json"), json.dumps(m).encode()),
+                    (cp._make_zip_info("ranges/../evil.bin"), b"evil"),
+                ]
+                + [(cp._make_zip_info(k), v) for k, v in mems.items()],
+            )
+            bad_cases.append(("traversal", fx_trav, "Path traversal"))
+
+            fx_stray = td_p / "stray.fxpatch"
+            _write_raw_zip(
+                fx_stray,
+                [
+                    (cp._make_zip_info("manifest.json"), json.dumps(m).encode()),
+                    (cp._make_zip_info("ranges/9999_extra.bin"), b"extra"),
+                ]
+                + [(cp._make_zip_info(k), v) for k, v in mems.items()],
+            )
+            bad_cases.append(("stray", fx_stray, "ZIP member set does not match manifest"))
+
+            fx_sym = td_p / "symlink.fxpatch"
+            sym_zi = cp._make_zip_info("ranges/0000_00000240.bin")
+            sym_zi.external_attr = 0o120777 << 16
+            _write_raw_zip(
+                fx_sym,
+                [(cp._make_zip_info("manifest.json"), json.dumps(m).encode())]
+                + [
+                    (sym_zi if k == "ranges/0000_00000240.bin" else cp._make_zip_info(k), v)
+                    for k, v in mems.items()
+                ],
+            )
+            bad_cases.append(("symlink", fx_sym, "Symlink entry"))
+
+            # Apply-time tamper cases
+            m_after, mems_after = _build_valid_manifest_and_members(orig, patched)
+            first_m = m_after["ranges"][0]["member"]
+            mems_after[first_m] = bytes(b ^ 0xFF for b in mems_after[first_m])
+            fx_bad_after = td_p / "bad_after.fxpatch"
+            _write_raw_zip(
+                fx_bad_after,
+                [(cp._make_zip_info("manifest.json"), json.dumps(m_after).encode())]
+                + [(cp._make_zip_info(k), v) for k, v in mems_after.items()],
+            )
+            bad_cases.append(("bad_after", fx_bad_after, "after_sha256 mismatch"))
+
+            m_before, mems_before = _build_valid_manifest_and_members(orig, patched)
+            m_before["ranges"][0]["before_sha256"] = "0" * 64
+            fx_bad_before = td_p / "bad_before.fxpatch"
+            _write_raw_zip(
+                fx_bad_before,
+                [(cp._make_zip_info("manifest.json"), json.dumps(m_before).encode())]
+                + [(cp._make_zip_info(k), v) for k, v in mems_before.items()],
+            )
+
+            m_res, mems_res = _build_valid_manifest_and_members(orig, patched)
+            m_res["result_sha256"] = "f" * 64
+            fx_bad_res = td_p / "bad_res.fxpatch"
+            _write_raw_zip(
+                fx_bad_res,
+                [(cp._make_zip_info("manifest.json"), json.dumps(m_res).encode())]
+                + [(cp._make_zip_info(k), v) for k, v in mems_res.items()],
+            )
+
+            # WL.PATCH valid & invalid fixtures
+            wl_ok = td_p / "WL.PATCH"
+            wl_ok.write_bytes(_make_wl52_blob(loader_id=0x45D3EC03, build_tag=b"full_rel"))
+            wl_bad_crc = td_p / "wl_bad_crc.patch"
+            wl_bad_crc.write_bytes(_make_wl52_blob(loader_id=0x45D3EC03, corrupt_crc=True))
+            wl_bad_ro = td_p / "wl_bad_ro.patch"
+            wl_bad_ro.write_bytes(_make_wl52_blob(loader_id=0x45D3EC03, bss_size=16))
+            wl_bad_abi = td_p / "wl_bad_abi.patch"
+            wl_bad_abi.write_bytes(_make_wl52_blob(abi_version=2, loader_id=0x45D3EC03))
+
+            expected_patched_p = td_p / "expected_patched.bin"
+            expected_patched_p.write_bytes(patched)
+
+            cfg = {
+                "htmlPath": str(self.HTML_PATH),
+                "origPath": str(orig_p),
+                "expectedPatchedPath": str(expected_patched_p),
+                "fxDynPath": str(fx_dyn),
+                "fxStaticPath": str(fx_static),
+                "fxBadBeforePath": str(fx_bad_before),
+                "fxBadResPath": str(fx_bad_res),
+                "badInspectCases": [[name, str(p), needle] for name, p, needle in bad_cases],
+                "wlOkPath": str(wl_ok),
+                "wlBadCrcPath": str(wl_bad_crc),
+                "wlBadRoPath": str(wl_bad_ro),
+                "wlBadAbiPath": str(wl_bad_abi),
+                "shaEmpty": _sha256(b""),
+                "shaAbc": _sha256(b"abc"),
+                "shaOrig": _sha256(orig),
+                "shaPatched": _sha256(patched),
+            }
+            cfg_p = td_p / "cfg.json"
+            cfg_p.write_text(json.dumps(cfg), encoding="utf-8")
+
+            js_runner = r"""
+const fs = require("fs");
+const assert = require("assert");
+const vm = require("vm");
+
+const cfg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const html = fs.readFileSync(cfg.htmlPath, "utf8");
+const s = html.indexOf("/* FXCORE_ENGINE_START */");
+const e = html.indexOf("/* FXCORE_ENGINE_END */");
+assert.ok(s > 0 && e > s, "Engine markers missing");
+const engineCode = html.slice(s, e);
+
+// Execute inside an isolated context simulating file:// (no WebCrypto) first
+const offlineCtx = {
+  globalThis: null,
+  TextDecoder,
+  Uint8Array,
+  Uint32Array,
+  DataView,
+  Set,
+  Map,
+  Array,
+  Object,
+  Error,
+  Number,
+  String,
+  Boolean,
+  Math,
+  Promise,
+  setTimeout,
+  isSecureContext: false,
+};
+offlineCtx.globalThis = offlineCtx;
+vm.runInNewContext(engineCode, offlineCtx);
+const E = offlineCtx.FxPatchEngine;
+assert.ok(E, "FxPatchEngine not exported");
+assert.strictEqual(E.canUseWebCrypto(), false);
+
+(async () => {
+  // 1. Pure-JS SHA-256 NIST & firmware vectors
+  assert.strictEqual(E.sha256HexSync(new Uint8Array(0)), cfg.shaEmpty);
+  assert.strictEqual(E.sha256HexSync(new Uint8Array([97, 98, 99])), cfg.shaAbc);
+  const orig = new Uint8Array(fs.readFileSync(cfg.origPath));
+  const expectedPatched = new Uint8Array(fs.readFileSync(cfg.expectedPatchedPath));
+  assert.strictEqual(await E.sha256HexAsync(orig), cfg.shaOrig);
+
+  // 2. Dynamic & static roundtrip
+  const fxDyn = new Uint8Array(fs.readFileSync(cfg.fxDynPath));
+  const infoDyn = E.inspectPatchBytes(fxDyn);
+  assert.strictEqual(infoDyn.loader_id, "0x45d3ec03");
+  assert.strictEqual(infoDyn.profile, "release");
+  assert.strictEqual(infoDyn.result_sha256, cfg.shaPatched);
+
+  const appliedDyn = await E.applyPatchBytes(orig, fxDyn);
+  assert.strictEqual(Buffer.compare(Buffer.from(appliedDyn.outputBytes), Buffer.from(expectedPatched)), 0);
+
+  const fxStatic = new Uint8Array(fs.readFileSync(cfg.fxStaticPath));
+  const infoStatic = E.inspectPatchBytes(fxStatic);
+  assert.strictEqual(infoStatic.loader_id, "static");
+  const appliedStatic = await E.applyPatchBytes(orig, fxStatic);
+  assert.strictEqual(Buffer.compare(Buffer.from(appliedStatic.outputBytes), Buffer.from(expectedPatched)), 0);
+
+  // 3. Output filename safety suffix
+  assert.strictEqual(E.resolveOutputFilename("Z5_2_0120_loader.fxpatch", false), "Z5_2_0120_loader.bin.DO_NOT_FLASH");
+  assert.strictEqual(E.resolveOutputFilename("Z5_2_0120_loader.fxpatch", true), "Z5_2_0120_loader.bin");
+
+  // 4. All negative inspect cases must throw matching messages
+  for (const [name, p, needle] of cfg.badInspectCases) {
+    const raw = new Uint8Array(fs.readFileSync(p));
+    assert.throws(
+      () => E.inspectPatchBytes(raw),
+      (err) => err && String(err.message).includes(needle),
+      `Case ${name} expected error containing '${needle}'`
+    );
+  }
+
+  // 5. Negative apply cases (wrong original size/hash, bad before_sha256, bad result_sha256)
+  await assert.rejects(() => E.applyPatchBytes(orig.subarray(0, orig.length - 1), fxDyn), /size mismatch/);
+  const wrongOrig = new Uint8Array(orig);
+  wrongOrig[10] ^= 1;
+  await assert.rejects(() => E.applyPatchBytes(wrongOrig, fxDyn), /Original firmware SHA-256 mismatch/);
+  await assert.rejects(() => E.applyPatchBytes(orig, new Uint8Array(fs.readFileSync(cfg.fxBadBeforePath))), /before_sha256 mismatch/);
+  await assert.rejects(() => E.applyPatchBytes(orig, new Uint8Array(fs.readFileSync(cfg.fxBadResPath))), /Final patched firmware SHA-256 mismatch/);
+
+  // 6. WL.PATCH verifier & pairing
+  const wlOk = E.inspectWlPatchBytes(new Uint8Array(fs.readFileSync(cfg.wlOkPath)));
+  assert.strictEqual(wlOk.magic, "WL52");
+  assert.strictEqual(wlOk.abi_version, 3);
+  assert.strictEqual(wlOk.loader_id, "0x45d3ec03");
+  assert.strictEqual(wlOk.pure_ro, true);
+  assert.strictEqual(wlOk.build_tag, "full_rel");
+  assert.strictEqual(wlOk.loader_id, infoDyn.loader_id);
+
+  assert.throws(() => E.inspectWlPatchBytes(new Uint8Array(fs.readFileSync(cfg.wlBadCrcPath))), /CRC32 mismatch/);
+  assert.throws(() => E.inspectWlPatchBytes(new Uint8Array(fs.readFileSync(cfg.wlBadRoPath))), /Pure-RO violation/);
+  assert.throws(() => E.inspectWlPatchBytes(new Uint8Array(fs.readFileSync(cfg.wlBadAbiPath))), /Unsupported WL\.PATCH ABI/);
+
+  // 7. Smart drop file classification
+  assert.strictEqual(E.classifyDroppedFile("Z5_2_0120_loader.fxpatch", null), "patch");
+  assert.strictEqual(E.classifyDroppedFile("WL.PATCH", null), "wl");
+  assert.strictEqual(E.classifyDroppedFile("WL~1.PAT", null), "wl");
+  assert.strictEqual(E.classifyDroppedFile("Z5_2_0120.bin", null), "orig");
+  assert.strictEqual(E.classifyDroppedFile("unknown.dat", new Uint8Array([0x57, 0x4c, 0x35, 0x32])), "wl");
+  assert.strictEqual(E.classifyDroppedFile("unknown.dat", new Uint8Array([0x50, 0x4b, 0x03, 0x04])), "patch");
+
+  console.log("HTML_ENGINE_PARITY_OK");
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+            res = subprocess.run(
+                ["node", "-e", js_runner, str(cfg_p)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, msg=f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
+            self.assertIn("HTML_ENGINE_PARITY_OK", res.stdout)
 
 
 if __name__ == "__main__":

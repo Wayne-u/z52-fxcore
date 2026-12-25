@@ -98,7 +98,10 @@ python3 patch.py --build-patch --preset full \
   --loader-manifest build/loader/loader_manifest.json --out-dir build/sd_card
 ```
 
-**3. 终端用户无密钥还原（`.fxpatch` / `z52.ciphertext-patch/v1`）**：开发者侧 `--emit-fxpatch` 仅在 `verify_package_pair` 通过后生成无密钥密文差分归档（不含密钥、盐或未改动原厂明文）。终端用户无需密钥、LLVM 或任何第三方 Python 库，仅凭官方原厂 `Z5_2_0120.bin` 与 `.fxpatch` 即可逐字节还原出校验后的固件包（默认保留 `.DO_NOT_FLASH`、绝不覆盖已有文件、写后强制 `fsync` 与整文件回读校验）：
+**3. 终端用户无密钥还原（`.fxpatch` / `z52.ciphertext-patch/v1`）**：开发者侧 `--emit-fxpatch` 仅在 `verify_package_pair` 通过后生成无密钥密文差分归档（不含密钥、盐或未改动原厂明文）。终端用户无需密钥、LLVM 或任何第三方库，仅凭官方原厂 `Z5_2_0120.bin` 与 `.fxpatch` 即可逐字节还原出校验后的固件包：
+
+- **图形界面（跨平台离线单文件）**：直接用 Windows / macOS / Linux 现代浏览器离线双击打开 [tools/z52_patcher.html](tools/z52_patcher.html)（零外链零上传、跟随系统深浅色、支持中/英文切换、内置纯 JS SHA-256 离线引擎、默认保留 `.DO_NOT_FLASH` 安全后缀，并附带可选 `WL.PATCH` ABI v3 / `loader_id` 配对核验与特色功能一览）。
+- **命令行（纯标准库 CLI，带 `fsync` + 落盘整文件回读校验）**：
 
 ```bash
 # 查看 .fxpatch 元数据（profile、loader_id 或 static 模式提示）
@@ -215,7 +218,7 @@ Z52_CUSTOM_FIRMWARE/
 │   ├── audio/                     shutter_sound
 │   └── debug/                     ptp_debug（任务/访存/USB）、observer（EventTrace/采样/热探针；仅 debug 档）
 ├── tests/                         宿主单测（tests/helpers.py 统一底座）、Unicorn 切片与 C 故障注入回归
-├── tools/                         selftest、check_docs、z52_patcher、z52_ptp + tools/ptp/*、qemu_harness + z52_ctl
+├── tools/                         selftest、check_docs、z52_patcher（CLI + 离线 HTML）、z52_ptp + tools/ptp/*、qemu_harness + z52_ctl
 ├── qemu/                          仿真器补丁、合成 SNOR、NAND 初始化与启动脚本
 ├── docs/                          文档，入口见 docs/README.md
 └── build/                         本地生成的镜像、补丁、manifest 与中间文件
