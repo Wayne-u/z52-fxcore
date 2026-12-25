@@ -98,7 +98,10 @@ python3 patch.py --build-patch --preset full \
   --loader-manifest build/loader/loader_manifest.json --out-dir build/sd_card
 ```
 
-**3. Keyless end-user reconstruction (`.fxpatch` / `z52.ciphertext-patch/v1`)** — `--emit-fxpatch` emits a deterministic ciphertext differential archive only after `verify_package_pair` passes (zero keys, zero salts, zero unmodified stock plaintext). End users need only Python's standard library, the official stock `Z5_2_0120.bin`, and the `.fxpatch` file (outputs keep `.DO_NOT_FLASH` by default, never overwrite existing files, and run `fsync` + full-file readback SHA-256 verification):
+**3. Keyless end-user reconstruction (`.fxpatch` / `z52.ciphertext-patch/v1`)** — `--emit-fxpatch` emits a deterministic ciphertext differential archive only after `verify_package_pair` passes (zero keys, zero salts, zero unmodified stock plaintext). End users need only the official stock `Z5_2_0120.bin` and the `.fxpatch` file to reconstruct a byte-verified firmware package locally:
+
+- **GUI (cross-platform offline single-file HTML)**: Open [tools/z52_patcher.html](tools/z52_patcher.html) directly in any modern browser on Windows, macOS, or Linux (zero external requests or uploads, system light/dark theme, Chinese/English toggle, built-in pure-JS SHA-256 fallback for `file://`, `.DO_NOT_FLASH` safety suffix by default, optional `WL.PATCH` ABI v3 / `loader_id` pairing check, and feature highlights).
+- **CLI (stdlib-only Python, with `fsync` + full-file readback verification)**:
 
 ```bash
 python3 tools/z52_patcher.py inspect Z5_2_0120_loader.fxpatch
@@ -212,7 +215,7 @@ Z52_CUSTOM_FIRMWARE/
 │   ├── audio/                      shutter_sound
 │   └── debug/                      ptp_debug (core/mem/usb), observer (trace/sample/hotprobe; debug profile only)
 ├── tests/                          Host unit tests (tests/helpers.py), Unicorn code slices and C fault injection tests
-├── tools/                          selftest, check_docs, z52_patcher, z52_ptp + tools/ptp/*, qemu_harness + z52_ctl
+├── tools/                          selftest, check_docs, z52_patcher (CLI + offline HTML), z52_ptp + tools/ptp/*, qemu_harness + z52_ctl
 ├── qemu/                           Emulator patches, synthetic SNOR, NAND setup and launch scripts
 ├── docs/                           Documentation index in docs/README.md
 └── build/                          Local images, patches, manifests and intermediate files

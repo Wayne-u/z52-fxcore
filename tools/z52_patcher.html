@@ -2207,7 +2207,7 @@
         { cat: "监看", title: "ARRI / SmallHD 实时伪色", desc: "60 FPS 流畅实时曝光伪色（ARRI IRE / SmallHD IRE），曝光分布一目了然，并在取景 HUD 显示当前状态徽标。" },
         { cat: "照片", title: "16 槽照片 LUT + 柔光 / 颗粒", desc: "机内直导 .cube 拟合 4 档强度硬件调色，叠加白/黑柔光与 Fuji 400 / HP5 胶片颗粒，取景与成片所见即所得（连拍自动旁路）。" },
         { cat: "连拍", title: "C15 / C30 HE RAW 预拍", desc: "按下快门前提前捕获高效率 RAW 连拍画面，零重压缩直出，原生联动机身画质、释放模式与 d3 预拍设置。" },
-        { cat: "实况", title: "连续实况照片 (Live Photo)", desc: "拍照自动记录前后动态视频与 48 kHz 立体声环境音，支持 Apple / Android 双平台相册直接识别播放，并支持快门静音。" },
+        { cat: "实况", title: "连续实况照片 (Live Photo)", desc: "拍照自动记录前后动态视频与 48 kHz 立体声环境音，支持 Apple / Android 双平台相册直接识别、机内 ◎ LIVE 徽标按 REC 键有声回放及快门静音。" },
         { cat: "声音", title: "16 槽自定义电子快门音", desc: "内置 3 组经典快门声效，支持机内直接导入 SD 卡里的 .wav 音频自由替换，机身静音模式自动静音不打扰。" },
         { cat: "架构", title: "FXCore 常驻加载与一键回退", desc: "只需刷一次常驻 Loader，后续功能更新直接替换 SD 卡 Z52/WL.PATCH 即可；放入 WL.SKIP 或拔卡立刻无损还原原厂行为。" },
       ],
@@ -2275,7 +2275,7 @@
         { cat: "Monitor", title: "ARRI / SmallHD False Color", desc: "Smooth 60 FPS live-view exposure false color (ARRI IRE / SmallHD IRE) with clear HUD status badges." },
         { cat: "Photo", title: "16-Slot Photo LUT + Mist & Grain", desc: "In-camera .cube import with 4-strength hardware grading plus White/Black Mist and Fuji 400 / HP5 grain in live view & JPEG (auto-bypass in HSFC+)." },
         { cat: "Burst", title: "C15 / C30 HE RAW Pre-Capture", desc: "Capture full-quality High-Efficiency RAW frames before pressing the shutter, seamlessly integrated with native quality, release mode, and d3." },
-        { cat: "Live", title: "Live Photo Recording", desc: "Automatically captures motion video and 48 kHz stereo audio with each shot for native Apple / Android playback, with optional shutter mute." },
+        { cat: "Live", title: "Live Photo Recording", desc: "Automatically captures motion video and 48 kHz stereo audio for native Apple / Android playback, with in-camera ◎ LIVE badge playback via REC and optional shutter mute." },
         { cat: "Audio", title: "16-Slot Custom Shutter Sound", desc: "3 built-in presets plus direct in-camera .wav import from SD card, automatically silenced in camera silent mode." },
         { cat: "Core", title: "FXCore Resident Loader & Bypass", desc: "Flash the resident Loader once and update features via SD:/Z52/WL.PATCH; add WL.SKIP or remove the card anytime for 100% stock pass-through." },
       ],
@@ -2456,6 +2456,7 @@
 
     const canApply = !state.busy && Boolean(state.origFile && state.patchInfo && !origMismatch);
     $("applyBtn").disabled = !canApply;
+    $("resetBtn").disabled = state.busy;
     if (state.patchFile) {
       const outName = E.resolveOutputFilename(state.patchFile.name, $("allowFlashChk").checked);
       $("outputPreview").innerHTML = `${esc(t("outPrefix"))}<code>${esc(outName)}</code>`;
@@ -2482,10 +2483,25 @@
       const copyBtn = $("copyShaBtn");
       if (copyBtn) {
         copyBtn.onclick = () => {
+          const text = r.summary.result_sha256;
+          const onCopied = () => { copyBtn.textContent = t("copied"); };
+          const fallbackCopy = () => {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "");
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+              if (document.execCommand && document.execCommand("copy")) onCopied();
+            } catch (_ignored) {}
+            ta.remove();
+          };
           if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(r.summary.result_sha256).then(() => {
-              copyBtn.textContent = t("copied");
-            }).catch(() => {});
+            navigator.clipboard.writeText(text).then(onCopied).catch(fallbackCopy);
+          } else {
+            fallbackCopy();
           }
         };
       }
@@ -2547,12 +2563,14 @@
   }
 
   function wireDropzone(zoneEl, inputEl, onFile) {
-    zoneEl.addEventListener("click", () => inputEl.click());
+    zoneEl.addEventListener("click", () => { if (!state.busy) inputEl.click(); });
     zoneEl.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); inputEl.click(); }
+      if ((ev.key === "Enter" || ev.key === " ") && !state.busy) { ev.preventDefault(); inputEl.click(); }
     });
     inputEl.addEventListener("change", () => {
-      if (inputEl.files && inputEl.files[0]) onFile(inputEl.files[0]);
+      const f = inputEl.files && inputEl.files[0];
+      inputEl.value = "";
+      if (f && !state.busy) onFile(f);
     });
     zoneEl.addEventListener("dragover", (ev) => {
       ev.preventDefault(); ev.stopPropagation(); zoneEl.classList.add("dragover");
@@ -2563,6 +2581,7 @@
       zoneEl.classList.remove("dragover");
       $("globalDropOverlay").classList.remove("show");
       dragDepth = 0;
+      if (state.busy) return;
       if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length > 0) {
         if (ev.dataTransfer.files.length > 1) handleSmartDrop(ev.dataTransfer.files);
         else onFile(ev.dataTransfer.files[0]);
@@ -2571,6 +2590,7 @@
   }
 
   function handleOrigFile(file) {
+    if (state.busy) return;
     state.origFile = file;
     state.applyResult = null;
     state.applyError = null;
@@ -2578,6 +2598,7 @@
   }
 
   async function handlePatchFile(file) {
+    if (state.busy) return;
     state.patchFile = file;
     state.patchBytes = null;
     state.patchInfo = null;
@@ -2595,6 +2616,7 @@
   }
 
   async function handleWlFile(file) {
+    if (state.busy) return;
     state.wlFile = file;
     state.wlInfo = null;
     state.wlError = null;
@@ -2608,6 +2630,7 @@
   }
 
   async function handleSmartDrop(fileList) {
+    if (state.busy) return;
     for (const f of Array.from(fileList)) {
       const head = new Uint8Array(await f.slice(0, 8).arrayBuffer());
       const kind = E.classifyDroppedFile(f.name, head);
@@ -2669,6 +2692,7 @@
   }
 
   function resetAll() {
+    if (state.busy) return;
     state = {
       origFile: null, patchFile: null, patchBytes: null, patchInfo: null, patchError: null,
       applyResult: null, applyError: null, wlFile: null, wlInfo: null, wlError: null, busy: false,
