@@ -643,29 +643,137 @@ def _cmd_lut_set(ctx: _CtlCtx) -> None:
 
 def _cmd_pcnnp_status(ctx: _CtlCtx) -> None:
     pc_va = resolve_feature_ram_va(ctx.manifest, "pcnnp_af")
+
     with ctx.qmp() as qmp:
-        w = qmp.read_words(pc_va, 22)
+        # State ABI v2 occupies 0x100 bytes, or 64 little-endian words.
+        w = qmp.read_words(pc_va, 64)
         pw2 = qmp.read_words(PERSIST_WORD2_VA, 1)[0]
-        a_va = w[18] | (w[19] << 32)
-        v_va = w[20] | (w[21] << 32)
-        a_eff = qmp.read_i16s(a_va, 10) if a_va else []
-        a_th = qmp.read_words(a_va + 0x28, 3) if a_va else []
-        v_eff = qmp.read_i16s(v_va, 8) if v_va else []
-        v_th = qmp.read_words(v_va + 0x20, 3) if v_va else []
+
+        magic_ok = w[0] == 0x5A353250
+        version = w[1]
+        abi_v2 = magic_ok and version == 2
+
+        # Original ABI offsets remain unchanged.
+        a_va = w[18] | (w[19] << 32)  # +0x048
+        v_va = w[20] | (w[21] << 32)  # +0x050
+
+        win_lo = 0x0A01800000
+        win_hi = 0x0A02800000
+
+        a_valid = (
+            magic_ok
+            and version in (1, 2)
+            and bool(w[6])
+            and not bool(w[8])
+            and a_va % 4 == 0
+            and win_lo <= a_va
+            and a_va + 52 <= win_hi
+        )
+        v_valid = (
+            magic_ok
+            and version in (1, 2)
+            and bool(w[6])
+            and not bool(w[8])
+            and v_va % 4 == 0
+            and win_lo <= v_va
+            and v_va + 44 <= win_hi
+        )
+
+        a_eff = qmp.read_i16s(a_va, 10) if a_valid else []
+        a_ref = qmp.read_i16s(a_va + 0x14, 10) if a_valid else []
+        a_th = qmp.read_words(a_va + 0x28, 3) if a_valid else []
+
+        v_eff = qmp.read_i16s(v_va, 8) if v_valid else []
+        v_ref = qmp.read_i16s(v_va + 0x10, 8) if v_valid else []
+        v_th = qmp.read_words(v_va + 0x20, 3) if v_valid else []
+
     d2 = decode_persist_word(pw2)
-    mode_names = {0: "STOCK", 1: "HIGH_SENS", 2: "STRICT", 3: "SD_HIGH_SENS"}
+
+    mode_names = {
+        0: "STOCK",
+        1: "HIGH_SENS",
+        2: "STRICT",
+        3: "SD_STOCK" if abi_v2 else "SD_HIGH_SENS_LEGACY",
+    }
+
+    error_names = {
+        0: "OK",
+        1: "BAD_SIZE",
+        2: "BAD_MAGIC",
+        3: "BAD_VER",
+        4: "WORK_OVERFLOW",
+        5: "SHAPE_MISMATCH",
+        6: "IO_FAIL",
+        7: "NO_NPU_POOL",
+        8: "BAD_CRC",
+        9: "NOT_QUIESCED",
+        10: "NO_DMA_CH",
+        11: "BAD_PADDING",
+        12: "ROLLBACK_FAIL",
+    }
+
+    # +0x0BC..+0x0E3, words 47..56.
+    slot_bytes = list(w[47:57])
+
+    # +0x0F4..+0x0FD, ten packed little-endian uint8_t values.
+    slot_err = (
+        [
+            (w[61 + i // 4] >> (8 * (i % 4))) & 0xFF
+            for i in range(10)
+        ]
+        if abi_v2
+        else []
+    )
+
     _dump_json({
-        "ram_va": hex(pc_va), "magic": hex(w[0]), "magic_ok": w[0] == 0x5A353250, "version": w[1],
+        "ram_va": hex(pc_va),
+        "magic": hex(w[0]),
+        "magic_ok": magic_ok,
+        "version": version,
+        "state_abi_v2": abi_v2,
+        "state_bytes": 256 if abi_v2 else None,
         "mode": mode_names.get(w[2], f"UNKNOWN({w[2]})"),
         "applied_mode": mode_names.get(w[3], f"UNKNOWN({w[3]})"),
-        "persist_loaded": bool(w[4]), "xm6_elf_loaded": bool(w[5]), "xm6_backup_ready": bool(w[6]),
-        "xm6_patch_count": w[7], "xm6_foreign": bool(w[8]), "pcnnp_load_calls": w[9],
-        "sd_scan_done": bool(w[10]), "sd_loaded_mask": hex(w[13]), "sd_reject_mask": hex(w[14]),
-        "last_error": w[15], "force_apply": bool(w[16]), "sd_restore_pending": bool(w[17]),
-        "xm6_animal_eff_va": hex(a_va), "xm6_vehicle_eff_va": hex(v_va),
-        "live_xm6_animal_eff_th": a_eff, "live_xm6_animal_thresh_hex": [hex(x) for x in a_th],
-        "live_xm6_vehicle_eff_th": v_eff, "live_xm6_vehicle_thresh_hex": [hex(x) for x in v_th],
-        "snor_word2_bits3_4": ((d2["payload_int"] >> 3) & 0x3) if d2["valid"] else 0,
+        "persist_loaded": bool(w[4]),
+        "xm6_elf_loaded": bool(w[5]),
+        "xm6_backup_ready": bool(w[6]),
+        "xm6_patch_count": w[7],
+        "xm6_foreign": bool(w[8]),
+        "pcnnp_load_calls": w[9],
+        "sd_scan_done": bool(w[10]),
+        "sd_rescan_req": bool(w[11]),
+        "sd_last_mount_gen": hex(w[12]),
+        "sd_loaded_mask": hex(w[13]),
+        "sd_reject_mask": hex(w[14]),
+        "last_error": w[15],
+        "last_error_name": error_names.get(w[15], f"UNKNOWN({w[15]})"),
+        "force_apply": bool(w[16]),
+        "sd_restore_pending": bool(w[17]),
+        "xm6_animal_eff_va": hex(a_va),
+        "xm6_vehicle_eff_va": hex(v_va),
+        "live_xm6_animal_eff_th": a_eff,
+        "live_xm6_animal_ref_th": a_ref,
+        "live_xm6_animal_thresh_hex": [hex(x) for x in a_th],
+        "live_xm6_vehicle_eff_th": v_eff,
+        "live_xm6_vehicle_ref_th": v_ref,
+        "live_xm6_vehicle_thresh_hex": [hex(x) for x in v_th],
+        "sd_slot_bytes": slot_bytes,
+        "allow_npu_write": bool(w[57]) if abi_v2 else None,
+        "sd_verified_mask": hex(w[58]) if abi_v2 else None,
+        "sd_corrupt_mask": hex(w[59]) if abi_v2 else None,
+        "xm6_busy": bool(w[60]) if abi_v2 else None,
+        "sd_slot_err": slot_err,
+        "sd_slot_err_names": [
+            error_names.get(code, f"UNKNOWN({code})")
+            for code in slot_err
+        ],
+        "xm6_reload_pending": (
+            bool((w[63] >> 16) & 0xFF) if abi_v2 else None
+        ),
+        "sd_busy": bool((w[63] >> 24) & 0xFF) if abi_v2 else None,
+        "snor_word2_bits3_4": (
+            ((d2["payload_int"] >> 3) & 0x3) if d2["valid"] else 0
+        ),
     })
 
 

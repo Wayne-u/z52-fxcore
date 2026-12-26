@@ -1,4 +1,5 @@
-"""PCNNP AI Subject Detection AF optimization & SD-card PCNNP v2.01 model loader."""
+"""Debug-only XM6 threshold tuning and PCNNP/Z8M1 model verification."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,7 +14,10 @@ FEAT_DIR = Path(__file__).resolve().parent
 class PcnnpAfFeature(Feature):
     name = "pcnnp_af"
     domain = "photo"
-    description = "CEVA-XM6 AI subject-detection threshold tuning & SD PCNNP v2.01 model hot-swap (--profile debug)"
+    description = (
+        "CEVA-XM6 AI subject-detection threshold tuning and SD PCNNP/Z8M1 "
+        "model verification with guarded loading (--profile debug)"
+    )
     debug_only = True
     supported_targets = ("z52_c120",)
     required_capabilities = ("native_menu", "c120_pcnnp_af", "snor_settings")
@@ -22,7 +26,7 @@ class PcnnpAfFeature(Feature):
     include_dirs = (FEAT_DIR,)
     init_fn = "z52_pcnnp_init"
     tick_fn = "z52_pcnnp_tick"
-    ram_bytes = 512  # z52_pcnnp_af_state_t (checked by _Static_assert)
+    ram_bytes = 512
 
     def settings(self) -> tuple[SettingSpec, ...]:
         return (
@@ -48,13 +52,13 @@ class PcnnpAfFeature(Feature):
                         Text("标准默认", "Stock"),
                         Text("高灵敏度 (弱光/小目标)", "High-Sens (Far/LowLight)"),
                         Text("减少误识别 (防误检)", "Strict (Anti-FalseLock)"),
-                        Text("SD 模型 + 高灵敏度", "SD Custom + High-Sens"),
+                        Text("SD 自定义模型 (标准阈值)", "SD Custom (Stock Th)"),
                     ),
                     short_options=(
                         Text("标准", "STD"),
                         Text("高敏", "HIGH"),
                         Text("防误", "STRC"),
-                        Text("SD+", "SD+"),
+                        Text("SD", "SD"),
                     ),
                     get_fn="z52_pcnnp_menu_get",
                     pick_fn="z52_pcnnp_menu_pick",
@@ -69,12 +73,41 @@ class PcnnpAfFeature(Feature):
     def hooks(self, target: TargetProfile | None = None) -> list[HookSpec]:
         t = target or load_target()
         specs: list[HookSpec] = []
-        # Slot 78: PCNNP model DMA loader (2 sites -> 0x40C9B680)
-        for key in ("pcnnp_load_0", "pcnnp_load_1"):
-            specs.append(t.make_hook(key, "z52_pcnnp_load_before", stage="before", feature=self.name))
-            specs.append(t.make_hook(key, "z52_pcnnp_load_after", stage="after", feature=self.name))
 
-        # Slot 79: CEVA-XM6 AI ELF loader (1 site -> 0x40C92E64)
-        specs.append(t.make_hook("xm6_elf_load", "z52_pcnnp_xm6_elf_before", stage="before", feature=self.name))
-        specs.append(t.make_hook("xm6_elf_load", "z52_pcnnp_xm6_elf_after", stage="after", feature=self.name))
+        # Slot 78: PCNNP model DMA loader, two physical sites.
+        for key in ("pcnnp_load_0", "pcnnp_load_1"):
+            specs.append(
+                t.make_hook(
+                    key,
+                    "z52_pcnnp_load_before",
+                    stage="before",
+                    feature=self.name,
+                )
+            )
+            specs.append(
+                t.make_hook(
+                    key,
+                    "z52_pcnnp_load_after",
+                    stage="after",
+                    feature=self.name,
+                )
+            )
+
+        # Slot 79: CEVA-XM6 AI ELF loader, one physical site.
+        specs.append(
+            t.make_hook(
+                "xm6_elf_load",
+                "z52_pcnnp_xm6_elf_before",
+                stage="before",
+                feature=self.name,
+            )
+        )
+        specs.append(
+            t.make_hook(
+                "xm6_elf_load",
+                "z52_pcnnp_xm6_elf_after",
+                stage="after",
+                feature=self.name,
+            )
+        )
         return specs
