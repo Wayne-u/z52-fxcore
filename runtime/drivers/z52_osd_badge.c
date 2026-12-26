@@ -17,25 +17,19 @@ static void badge_record_plane(volatile uintptr_t ring[3], uintptr_t plane) {
     ring[0] = plane;
 }
 
-static void badge_sync_locked(
-    volatile z52_osd_badge_state_t *state,
-    const z52_osd_badge_spec_t     *spec,
-    const z52_osd_badge_draw_t     *draw) {
+static void badge_sync_surface(
+    volatile uintptr_t             ring[Z52_OSD_BADGE_PLANES_PER_DISP],
+    const z52_osd_surface_t       *s_in,
+    const z52_osd_badge_spec_t    *spec,
+    const z52_osd_badge_draw_t    *draw) {
     uint32_t tag_id = (draw->tag_id <= Z52_OSD_BADGE_TAG_MAX) ? (uint32_t)draw->tag_id : 0u;
-    if (tag_id == 0u && !state->planes[0] && !state->planes[1] && !state->planes[2]) {
-        return;
-    }
-
     uint32_t x = spec->x ? (uint32_t)spec->x : Z52_OSD_BADGE_DEFAULT_X;
     uint32_t y = spec->y ? (uint32_t)spec->y : Z52_OSD_BADGE_SLOT_Y(spec->slot);
     uint32_t w = spec->w ? (uint32_t)spec->w : Z52_OSD_BADGE_DEFAULT_W;
     uint32_t h = spec->h ? (uint32_t)spec->h : Z52_OSD_BADGE_DEFAULT_H;
     uint32_t alpha_base = Z52_OSD_BADGE_SLOT_ALPHA(spec->slot);
 
-    z52_osd_surface_t s;
-    if (!z52_osd_acquire(&s, x + w, y + h)) {
-        return;
-    }
+    z52_osd_surface_t s = *s_in;
     s.alpha = (volatile uint8_t *)(uintptr_t)z52_mem_to_cacheable(
         (uintptr_t)s.alpha, (size_t)s.astride * (size_t)(y + h));
     s.color = (volatile uint8_t *)(uintptr_t)z52_mem_to_cacheable(
@@ -47,10 +41,10 @@ static void badge_sync_locked(
     /* Retire a plane only when it is current. Never follow a stale DMA pointer. */
     uintptr_t plane = (uintptr_t)s.alpha;
     uint32_t pslot = 0u;
-    while (pslot < 3u && state->planes[pslot] != plane) {
+    while (pslot < Z52_OSD_BADGE_PLANES_PER_DISP && ring[pslot] != plane) {
         pslot++;
     }
-    if (tag_id == 0u && pslot == 3u) {
+    if (tag_id == 0u && pslot == Z52_OSD_BADGE_PLANES_PER_DISP) {
         return;
     }
 
@@ -72,9 +66,11 @@ static void badge_sync_locked(
     }
 
     /* Never draw over native UI/overlays; only claim transparent rect or our own alpha tag. */
-    if (occupied || (first && (pslot == 3u || first <= alpha_base || first > alpha_base + Z52_OSD_BADGE_TAG_MAX))) {
-        if (pslot < 3u) {
-            state->planes[pslot] = (uintptr_t)0;
+    if (occupied || (first && (pslot == Z52_OSD_BADGE_PLANES_PER_DISP ||
+                               first <= alpha_base ||
+                               first > alpha_base + Z52_OSD_BADGE_TAG_MAX))) {
+        if (pslot < Z52_OSD_BADGE_PLANES_PER_DISP) {
+            ring[pslot] = (uintptr_t)0;
         }
         return;
     }
@@ -83,7 +79,7 @@ static void badge_sync_locked(
         if (first) {
             z52_osd_clear_rect(&s, x, y, w, h);
         }
-        state->planes[pslot] = (uintptr_t)0;
+        ring[pslot] = (uintptr_t)0;
         return;
     }
 
@@ -92,7 +88,7 @@ static void badge_sync_locked(
         return;
     }
 
-    badge_record_plane(state->planes, plane);
+    badge_record_plane(ring, plane);
     for (uint32_t row = y; row < y + h; row++) {
         z52_mem_dcache_inv_nodsb((const void *)(s.color + (size_t)row * s.stride + x * 2u), w * 2u);
     }
@@ -111,6 +107,44 @@ static void badge_sync_locked(
     if (draw->extra_draw) {
         draw->extra_draw(&s, x, y, w, h, fg, bg, draw->extra_user);
     }
+}
+
+static void badge_sync_locked(
+    volatile z52_osd_badge_state_t *state,
+    const z52_osd_badge_spec_t     *spec,
+    const z52_osd_badge_draw_t     *draw) {
+    uint32_t tag_id = (draw->tag_id <= Z52_OSD_BADGE_TAG_MAX) ? (uint32_t)draw->tag_id : 0u;
+    uint32_t x = spec->x ? (uint32_t)spec->x : Z52_OSD_BADGE_DEFAULT_X;
+    uint32_t y = spec->y ? (uint32_t)spec->y : Z52_OSD_BADGE_SLOT_Y(spec->slot);
+    uint32_t w = spec->w ? (uint32_t)spec->w : Z52_OSD_BADGE_DEFAULT_W;
+    uint32_t h = spec->h ? (uint32_t)spec->h : Z52_OSD_BADGE_DEFAULT_H;
+
+#ifdef __aarch64__
+    /* Track LCD (DISP1 -> planes[0..2]) and EVF (DISP0 -> planes[3..5]) independently
+     * so simultaneous/rapid EVF<->LCD transitions never leak stale badges. */
+    static const uint64_t k_disp_units[2] = { FW_DISP1_BASE, FW_DISP0_BASE };
+    for (uint32_t u = 0u; u < 2u; u++) {
+        volatile uintptr_t *ring = &state->planes[u * Z52_OSD_BADGE_PLANES_PER_DISP];
+        if (tag_id == 0u && !ring[0] && !ring[1] && !ring[2]) {
+            continue;
+        }
+        z52_osd_surface_t s;
+        if (!z52_osd_acquire_unit(k_disp_units[u], &s, x + w, y + h)) {
+            continue;
+        }
+        badge_sync_surface(ring, &s, spec, draw);
+    }
+#else
+    volatile uintptr_t *ring = &state->planes[0];
+    if (tag_id == 0u && !ring[0] && !ring[1] && !ring[2]) {
+        return;
+    }
+    z52_osd_surface_t s;
+    if (!z52_osd_acquire(&s, x + w, y + h)) {
+        return;
+    }
+    badge_sync_surface(ring, &s, spec, draw);
+#endif
 }
 
 void z52_osd_badge_sync(

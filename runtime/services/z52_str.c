@@ -112,9 +112,16 @@ void z52_format_display_name(
     /* Decode into BMP codepoints so truncation/ellipsis NEVER splits a UTF-8 sequence. */
     uint16_t cps[64];
     uint32_t len = 0u;
+    int truncated = 0;
     const char *p = raw;
     while (*p == ' ' || *p == '\t' || *p == '"' || *p == '\'') p++;
-    while (*p != '\0' && len < 64u) {
+    while (*p != '\0') {
+        if (len >= 64u) {
+            if (*p != '\r' && *p != '\n' && *p != '"' && *p != '\'') {
+                truncated = 1;
+            }
+            break;
+        }
         uint32_t cp = z52_str_utf8_next(&p);
         if (cp == '\r' || cp == '\n') break;
         if (cp == '"' || cp == '\'') continue;
@@ -130,8 +137,8 @@ void z52_format_display_name(
         len--;
     }
 
-    /* Optionally strip trailing file extension (last '.' within last 6 codepoints) */
-    if (strip_ext && len > 1u) {
+    /* Optionally strip trailing file extension (only when input was not truncated past 64 cps) */
+    if (strip_ext && !truncated && len > 1u) {
         int32_t dot = -1;
         for (int32_t i = (int32_t)len - 1; i > 0 && (int32_t)len - i <= 6; i--) {
             if (cps[i] == (uint16_t)'.') {

@@ -115,17 +115,25 @@ void z52_live_mux_bmatrix(mux_box_t *o, uint32_t turn) {
 /* ---- Annex-B NAL parser ---- */
 static int next_nal(const uint8_t *b, uint32_t n, uint32_t *at_io, mux_nal_t *out) {
     uint32_t at = *at_io;
-    while (at + 3u <= n && !(b[at] == 0u && b[at + 1u] == 0u && b[at + 2u] == 1u)) at++;
-    if (at + 3u >= n) return 0;
-    uint32_t from = at + 3u;
-    uint32_t to = from;
-    while (to + 3u <= n && !(b[to] == 0u && b[to + 1u] == 0u && b[to + 2u] <= 1u)) to++;
-    uint32_t end = (to + 3u <= n) ? to : n;
-    *at_io = end;
-    while (end > from && b[end - 1u] == 0u) end--;
-    out->ptr = b + from;
-    out->len = end - from;
-    return out->len > 0u;
+    for (;;) {
+        while (at + 3u <= n && !(b[at] == 0u && b[at + 1u] == 0u && b[at + 2u] == 1u)) at++;
+        if (at + 3u >= n) {
+            *at_io = n;
+            return 0;
+        }
+        uint32_t from = at + 3u;
+        uint32_t to = from;
+        while (to + 3u <= n && !(b[to] == 0u && b[to + 1u] == 0u && b[to + 2u] <= 1u)) to++;
+        uint32_t end = (to + 3u <= n) ? to : n;
+        *at_io = end;
+        at = end;
+        while (end > from && b[end - 1u] == 0u) end--;
+        if (end > from) {
+            out->ptr = b + from;
+            out->len = end - from;
+            return 1;
+        }
+    }
 }
 
 int z52_live_mux_parse_hevc_aus(const z52_live_au_t *aus, uint32_t count,

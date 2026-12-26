@@ -367,11 +367,11 @@ static int patch_exif_apple_uuid(uint8_t *seg, uint32_t seg_len, const char *uui
     uint32_t orient = 1u;
 
     for (uint32_t pass = 0u; pass < 2u; pass++) {
-        if (ifd + 2u > n) break;
+        if (n < 2u || ifd > n - 2u) break;
         uint32_t cnt = mux_get_u(t + ifd, 2u, big);
         for (uint32_t i = 0u; i < cnt && i < 128u; i++) {
             uint32_t e = ifd + 2u + i * 12u;
-            if (e + 12u > n) break;
+            if (n < 12u || e > n - 12u) break;
             uint32_t tag = mux_get_u(t + e, 2u, big);
             if (pass == 0u && tag == 0x0112u) {
                 orient = mux_get_u(t + e + 8u, 2u, big);
@@ -382,7 +382,7 @@ static int patch_exif_apple_uuid(uint8_t *seg, uint32_t seg_len, const char *uui
                 uint32_t mn_len = mux_get_u(t + e + 4u, 4u, big);
                 uint32_t mn_off = mux_get_u(t + e + 8u, 4u, big);
                 /* Need: "Apple iOS\0\0\1MM" (14) + count(2) + entry(12) + next(4) + uuid(37) = 69 B */
-                if (mn_len < 72u || mn_off + mn_len > n) return -3;
+                if (mn_len < 72u || mn_off > n || mn_len > n - mn_off) return -3;
                 uint8_t *mn = t + mn_off;
                 z52_mem_zero(mn, mn_len);
                 static const uint8_t apple_hdr[14] = {
@@ -438,14 +438,22 @@ int z52_live_mux_apple_jpeg_copy(const z52_live_io_ops_t *io,
 
     uint32_t off = 2u;
     int patched = 0;
-    while (off + 4u <= got && io_buf[off] == 0xFFu) {
+    while (off + 2u <= got && io_buf[off] == 0xFFu) {
+        while (off + 1u < got && io_buf[off + 1u] == 0xFFu) off++;
+        if (off + 2u > got) break;
         uint8_t marker = io_buf[off + 1u];
-        if (marker == 0xDAu) break; /* SOS */
+        if (marker == 0xDAu || marker == 0xD9u) break; /* SOS / EOI */
+        if (marker == 0x01u || (marker >= 0xD0u && marker <= 0xD8u)) {
+            off += 2u;
+            continue;
+        }
+        if (off + 4u > got) break;
         uint32_t seglen = 2u + mux_get_u(io_buf + off + 2u, 2u, 1);
-        if (off + seglen > got) break;
+        if (seglen < 4u || seglen > got - off) break;
         if (marker == 0xE1u && seglen >= 32u &&
             io_buf[off + 4u] == 'E' && io_buf[off + 5u] == 'x' &&
-            io_buf[off + 6u] == 'i' && io_buf[off + 7u] == 'f') {
+            io_buf[off + 6u] == 'i' && io_buf[off + 7u] == 'f' &&
+            io_buf[off + 8u] == 0u && io_buf[off + 9u] == 0u) {
             if (patch_exif_apple_uuid(io_buf + off, seglen, uuid_36, out_orientation) == 0) {
                 patched = 1;
             }

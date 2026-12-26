@@ -264,8 +264,9 @@ fail_free:
 static void w5_copy_row_fast(uint8_t *dst, const uint8_t *src, uint32_t len) {
     uint32_t i = 0u;
     if ((((uintptr_t)dst | (uintptr_t)src) & 7u) == 0u) {
-        uint64_t *d64 = (uint64_t *)(void *)dst;
-        const uint64_t *s64 = (const uint64_t *)(const void *)src;
+        typedef uint64_t __attribute__((__may_alias__)) w5_u64_a_t;
+        w5_u64_a_t *d64 = (w5_u64_a_t *)(void *)dst;
+        const w5_u64_a_t *s64 = (const w5_u64_a_t *)(const void *)src;
         uint32_t n64 = len >> 3;
         for (uint32_t k = 0u; k < n64; k++) d64[k] = s64[k];
         i = n64 << 3;
@@ -502,8 +503,9 @@ static void w5_move_down_fast(uint8_t *dst, const uint8_t *src, uint32_t len) {
     /* dst < src always; forward 64-bit copy is safe when (src - dst) >= 8 */
     uint32_t i = 0u;
     if ((uintptr_t)(src - dst) >= 8u && ((((uintptr_t)dst | (uintptr_t)src) & 7u) == 0u)) {
-        uint64_t *d64 = (uint64_t *)(void *)dst;
-        const uint64_t *s64 = (const uint64_t *)(const void *)src;
+        typedef uint64_t __attribute__((__may_alias__)) w5_u64_a_t;
+        w5_u64_a_t *d64 = (w5_u64_a_t *)(void *)dst;
+        const w5_u64_a_t *s64 = (const w5_u64_a_t *)(const void *)src;
         uint32_t n64 = len >> 3;
         for (uint32_t k = 0u; k < n64; k++) d64[k] = s64[k];
         i = n64 << 3;
@@ -525,13 +527,19 @@ int z52_w5_encode_nv(z52_w5_ctx_t *w,
                      uint32_t *out_bytes,
                      int *out_is_idr) {
     if (!w || !src_y || !src_uv || !dst_au || !out_bytes ||
-        src_w < 2u || src_w > 2048u || src_h < 2u) return -1;
+        src_w < 2u || src_w > 2048u || src_h < 2u ||
+        y_stride < src_w || uv_stride < src_w) return -1;
     if (!z52_w5_is_alive(w)) return -2;
     if (__atomic_load_n(&w->release_req, __ATOMIC_ACQUIRE)) return -3;
 
     uint32_t expected = 0u;
     if (!__atomic_compare_exchange_n(&w->busy, &expected, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         return -4;
+    }
+    /* Re-verify alive & release_req AFTER acquiring busy=1 (closes close/preempt TOCTOU) */
+    if (!z52_w5_is_alive(w) || __atomic_load_n(&w->release_req, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&w->busy, 0u, __ATOMIC_RELEASE);
+        return -3;
     }
 
     int rc = 0;
@@ -575,7 +583,10 @@ int z52_w5_encode_nv(z52_w5_ctx_t *w,
 
     uint64_t bs0 = w->region[Z52_W5_R_BS0];
     uint64_t bs_end = w->region[Z52_W5_R_BS1] + 0x200000u;
-    if (bs_addr < bs0 || bs_addr >= bs_end || bs_bytes + w->hdr_bytes > dst_cap) {
+    int wrapped = (*(volatile uint32_t *)(info + 0x0Cu) != 0u) ? 1 : 0;
+    if (bs_addr < bs0 || bs_addr >= bs_end ||
+        w->hdr_bytes > dst_cap || bs_bytes > dst_cap - w->hdr_bytes ||
+        (!wrapped && bs_bytes > bs_end - bs_addr)) {
         *(volatile uint32_t *)(info + 0x08u) = 0u;
         w->hw_index++;
         w->frames++;
@@ -586,12 +597,14 @@ int z52_w5_encode_nv(z52_w5_ctx_t *w,
     /* Copy bitstream (handling 4 MiB ring wrap when info+0x0c != 0) into dst_au */
     uint32_t hdr_room = w->hdr_bytes;
     uint8_t *raw_dst = dst_au + hdr_room;
-    if (*(volatile uint32_t *)(info + 0x0Cu) != 0u) {
+    if (wrapped) {
         uint64_t a1 = *(volatile uint64_t *)(info + 0x10u);
         uint32_t n1 = *(volatile uint32_t *)(info + 0x18u);
         uint64_t a2 = *(volatile uint64_t *)(info + 0x20u);
         uint32_t n2 = *(volatile uint32_t *)(info + 0x28u);
-        if (a1 < bs0 || a1 + n1 > bs_end || a2 < bs0 || a2 + n2 > bs_end || n1 + n2 != bs_bytes) {
+        if (a1 < bs0 || a1 >= bs_end || n1 > bs_end - a1 ||
+            a2 < bs0 || a2 >= bs_end || n2 > bs_end - a2 ||
+            n1 > bs_bytes || bs_bytes - n1 != n2) {
             *(volatile uint32_t *)(info + 0x08u) = 0u;
             w->hw_index++;
             w->frames++;
@@ -686,10 +699,16 @@ void z52_w5_close(z52_w5_ctx_t *w) {
 
 void z52_w5_preempt(z52_w5_ctx_t *w) {
     if (!w) return;
-    if (!w->magic && !w->arena_buf.desc && !w->block_buf.desc) return;
     __atomic_store_n(&w->release_req, 1u, __ATOMIC_RELEASE);
+    if (!w->magic && !w->arena_buf.desc && !w->block_buf.desc &&
+        !__atomic_load_n(&w->busy, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&w->release_req, 0u, __ATOMIC_RELEASE);
+        return;
+    }
     w->preempts++;
     Z52_RTOS_WAIT_UNTIL_US(
         __atomic_load_n(&w->busy, __ATOMIC_ACQUIRE) == 0u, W5_PREEMPT_WAIT_US, 1u);
-    z52_w5_close(w);
+    if (__atomic_load_n(&w->busy, __ATOMIC_ACQUIRE) == 0u) {
+        z52_w5_close(w);
+    }
 }

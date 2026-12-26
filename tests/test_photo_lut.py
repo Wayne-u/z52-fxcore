@@ -91,7 +91,7 @@ class TestPhotoLutFeature(unittest.TestCase):
         self.assertTrue(report["dry_run"])
         self.assertIn("photo_lut", report["ram_slots"])
         self.assertEqual(report["ram_slots"]["photo_lut"]["size"], 1024)
-        self.assertEqual(len(report["menu_items"]), 3)
+        self.assertEqual(len(report["menu_items"]), 4)
         self.assertEqual(report["menu_items"][0]["capacity"], 17)
         self.assertEqual(len(report["hook_chains"]), 15)
         self.assertEqual(

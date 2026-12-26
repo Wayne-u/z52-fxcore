@@ -147,6 +147,8 @@ void        z52_shutter_sound_sync_from_persist(void);
 uint32_t    z52_shutter_sound_menu_get(void);
 void        z52_shutter_sound_menu_open(void);
 void        z52_shutter_sound_menu_pick(uint32_t row);
+uint32_t    z52_shutter_vol_menu_get(void);
+void        z52_shutter_vol_menu_pick(uint32_t idx);
 const char *z52_shutter_sound_menu_option_label(uint32_t row);
 const char *z52_shutter_sound_menu_short_label(uint32_t idx);
 uint32_t    z52_shutter_mgr_menu_get(void);

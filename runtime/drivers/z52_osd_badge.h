@@ -35,11 +35,14 @@ typedef enum z52_osd_badge_slot {
     Z52_OSD_BADGE_SLOT_COUNT
 } z52_osd_badge_slot_t;
 
+#define Z52_OSD_BADGE_PLANES_PER_DISP  3u
+#define Z52_OSD_BADGE_MAX_PLANES       6u /* 3 LCD (DISP1) + 3 EVF (DISP0) */
+
 /* Per-feature badge tracking state (stored in each feature's own RamAllocator slot). */
 typedef struct z52_osd_badge_state {
     uint32_t  busy;       /* Non-blocking atomic exclusion lock */
     uint32_t  _pad0;
-    uintptr_t planes[3];  /* 3-plane MRU ring of OSD alpha plane VAs */
+    uintptr_t planes[Z52_OSD_BADGE_MAX_PLANES]; /* [0..2]=LCD/DISP1, [3..5]=EVF/DISP0 */
 } z52_osd_badge_state_t;
 
 /* Optional custom overlay callback invoked after fill_box and draw_text_2x. */
