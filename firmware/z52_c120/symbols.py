@@ -269,6 +269,13 @@ FW_FUNCS: dict[str, int] = {
     "fw_key_decode":                  0x40F068E0,  # MCU key packet decoder (body[9] = REC button)
     "fw_dcf_ref_to_record":           0x406C4B84,  # void *(void *dcf_ref) -> DCF record ptr inside MovieInfo lookup
     "fw_fs_rpc":                      0x402E3CD4,  # Underlying FS request dispatcher inside fw_fs_open / fw_fs_stat
+
+    # PCNNP AI Subject Detection & CEVA-XM6 ELF loader verified ROM callees (--profile debug; Slots 78..79)
+    "fw_pcnnp_load":                  0x40C9B680,  # PCNNP model DMA loader (steps 0..14)
+    "fw_pcnnp_dma":                   0x40CABFB8,  # NPU/DSP DMA copy (ch, dst, src, len)
+    "fw_pcnnp_dcache_clean":          0x40D30C4C,  # D-cache clean (va, len)
+    "fw_xm6_elf_load":                0x40C92E64,  # CEVA-XM6 ELF loader (elf_rom, int_dst, ext_dst)
+    "fw_xm6_va_to_dram":              0x40CB8EE4,  # CEVA-XM6 VA -> A53 DRAM VA lookup (slot=0x60)
 }
 for _vbar_off in range(0, 0x800, 0x80):
     FW_FUNCS[f"fw_vbar_slot_{_vbar_off:03x}"] = STOCK_VBAR_VA + _vbar_off
@@ -422,6 +429,10 @@ FW_HOOKS: dict[
     "og_budget_1":      (0x40E54DE8, FW_FUNCS["fw_og_nraw_budget"], "bl"),
     "og_nraw_hdr_0":    (0x40E66FD8, FW_FUNCS["fw_og_nraw_header"], "bl"),
     "og_nraw_hdr_1":    (0x40E67040, FW_FUNCS["fw_og_nraw_header"], "bl"),
+    # Verified PCNNP AI Subject Detection & CEVA-XM6 ELF loader hook sites (--profile debug; Slots 78..79; 3 sites)
+    "pcnnp_load_0":     (0x40C9ADB8, FW_FUNCS["fw_pcnnp_load"], "bl"),
+    "pcnnp_load_1":     (0x40C9B580, FW_FUNCS["fw_pcnnp_load"], "bl"),
+    "xm6_elf_load":     (0x40C92CC4, FW_FUNCS["fw_xm6_elf_load"], "bl"),
 }
 
 OG_PLAN_EXTRA_SITES: tuple[tuple[int, str], ...] = ((FW_HOOKS["og_plan_1"][0], "b_call"),)

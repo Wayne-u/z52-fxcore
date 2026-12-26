@@ -54,8 +54,8 @@ class TestPtpDebugArchitectureAndReleaseZeroDrift(unittest.TestCase):
         rel_slots = slots_for_profile("release")
         dbg_slots = slots_for_profile("debug")
         self.assertEqual(len(rel_slots), 62)
-        self.assertEqual(len(dbg_slots), 68)
-        self.assertEqual([s.id for s in dbg_slots if s.id >= 64], [64, 65, 66, 67, 68, 69])
+        self.assertEqual(len(dbg_slots), 70)
+        self.assertEqual([s.id for s in dbg_slots if s.id >= 64], [64, 65, 66, 67, 68, 69, 78, 79])
         for s in rel_slots:
             self.assertNotIn("ptp", s.name)
             self.assertNotIn("rtos_printf", s.name)

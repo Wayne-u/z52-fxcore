@@ -39,10 +39,10 @@
 #define Z52_FEAT_LOG_LUT        (1u << 11)
 #define Z52_FEAT_PHOTO_FX       (1u << 12)
 #define Z52_FEAT_LIVE_PHOTO     (1u << 13)
-/* Reserved for PR #3 (unassigned until merged):
+/* Reserved for PR #5 (unassigned until merged):
  *   (1u << 14) : Z52_FEAT_OPENGATE_H265
- *   (1u << 15) : Z52_FEAT_PCNNP_AF
  */
+#define Z52_FEAT_PCNNP_AF       (1u << 15)
 
 static inline volatile z52_gate_state_t *z52_gate_state(void) {
     return &z52_core_ram()->gate;

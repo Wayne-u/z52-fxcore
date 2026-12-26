@@ -10,6 +10,7 @@ from .debug.observer.feature import ObserverFeature
 from .debug.ptp_debug.feature import PtpDebugFeature
 from .display.false_color.feature import FalseColorFeature
 from .photo.live_photo.feature import LivePhotoFeature
+from .photo.pcnnp_af.feature import PcnnpAfFeature
 from .photo.photo_fx.feature import PhotoFxFeature
 from .photo.photo_lut.feature import PhotoLutFeature
 from .photo.raw_precapture.feature import RawPrecaptureFeature
@@ -32,6 +33,7 @@ ALL_FEATURES: tuple[type[Feature], ...] = (
     NrawOpengateFeature,
     RawPrecaptureFeature,
     LivePhotoFeature,
+    PcnnpAfFeature,
     PtpDebugFeature,
     ObserverFeature,
 )

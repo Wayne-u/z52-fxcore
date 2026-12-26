@@ -632,7 +632,25 @@ LOADER_SLOT_DEFS: tuple[dict[str, object], ...] = (
         "hooks": ("rtos_mod_log",),
         "profiles": ("debug",),
     },
-    # ---- Reserved slot IDs (not yet instantiated in frozen release/debug loaders; PR #3) ----
+    # ---- Reserved slot IDs (not yet instantiated in frozen release/debug loaders; PR #5) ----
     #   70..77 : h265_opengate (hv_resv, hv_pair, hv_reg, hv_bld, hv_stop, hv_ead0, hv_eb14, hv_rate)
-    #   78..79 : pcnnp_af (pcnnp_load, xm6_elf_load)
+    # ---- Debug-only PCNNP AI Subject Detection & CEVA-XM6 ELF loader (IDs 78..79; 3 physical sites, excluded from release) ----
+    {
+        "id": 78,
+        "name": "pcnnp_load",
+        "mode": "shared",
+        "tramp_kind": "call",
+        "orig_sym": "fw_pcnnp_load",
+        "hooks": ("pcnnp_load_0", "pcnnp_load_1"),
+        "profiles": ("debug",),
+    },
+    {
+        "id": 79,
+        "name": "xm6_elf_load",
+        "mode": "single",
+        "tramp_kind": "call",
+        "orig_sym": "fw_xm6_elf_load",
+        "hooks": ("xm6_elf_load",),
+        "profiles": ("debug",),
+    },
 )
