@@ -54,7 +54,7 @@
 
 ## 快速开始
 
-从仓库根目录运行。需要 Python 3、`cryptography`、支持 `aarch64-none-elf` 的 `clang` / `llvm-objdump-21` / `llvm-readelf-21`，以及本地只读原厂材料 `local/origin_bin/Z5_2_0120.bin`、`local/unpacked_z52/`、`local/keys_backup/`（`local/` 已加入 `.gitignore`，切勿提交或分享密钥、原厂镜像与私人转储）。
+从仓库根目录运行。需要 Python 3、`cryptography`、支持 `aarch64-none-elf` 的 `clang` / `llvm-objdump-21` / `llvm-readelf-21`，以及本地只读原厂材料 `local/origin_bin/Z5_2_0120.bin`、`local/unpacked_z52/`、`local/keys_backup/`（`local/` 已加入 `.gitignore`，切勿提交或分享密钥、原厂镜像与私人转储）。仅做宿主测试或 QEMU 仿真且无 `local/keys_backup/` 时，只要有 `local/unpacked_z52/eg2270_0120i0.bi`，可加 `--eg-only` 产出 `eg2270_*.bi` 与 `loader_manifest.json`（跳过加密 `.bin` 重打包）并继续 `--build-patch`。
 
 ```bash
 python3 patch.py --list
@@ -94,6 +94,8 @@ python3 patch.py --preset full --out-dir build/full --emit-fxpatch
 
 ```bash
 python3 patch.py --build-loader --out-dir build/loader --emit-fxpatch
+# 无密钥仅构建 QEMU 用 eg2270_loader.bi + loader_manifest.json（跳过加密 .bin，与 --emit-fxpatch 互斥）：
+# python3 patch.py --build-loader --out-dir build/loader --eg-only
 python3 patch.py --build-patch --preset full \
   --loader-manifest build/loader/loader_manifest.json --out-dir build/sd_card
 ```

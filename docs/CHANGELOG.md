@@ -8,12 +8,15 @@
 
 | 项 | 值 |
 | --- | --- |
-| 日期 / 分支 | 2026-12-25（`main` 分支 · Continuous Live Photo Stage 3A/3B/3C 全流程：Nikon 兼容双格式混流 + Apple/纯 Android 机内有声回放 + 独立审查加固） |
+| 日期 / 分支 | 2026-12-26（`main` 分支 · `--eg-only` 无密钥 QEMU 构建模式 + PR 槽位/SNOR 预留 + 离线 HTML `.fxpatch` 还原器 + Continuous Live Photo Stage 3A/3B/3C） |
 | 常驻 Loader (`release` / `debug`) | FXCore / ABI v3（冻结，免重刷 `.bi`），`release` `loader_id = 0xa0ec6e4a`（62 / 128 逻辑槽单入口，109+9 点，cave `33,124 / 180,224 B`，状态页 `2,480 / 4,096 B`，API `192 B`）；`debug` `loader_id = 0xf95f840f`（68 / 128 槽，121+9 点，cave `33,732 / 180,224 B`） |
 | 动态补丁 (`release full` / `debug full`) | `release full`（9 动态模块，不含 `static_only` `ui_zh`）：`479,672 B`（`code = 479,608 B, data = 0 B, bss = 0 B`，`crc32 = 0x594f2267`），9 个周期任务，89 个单入口槽-阶段（96 个功能回调），13 项声明式双语菜单，14 项类型化 SNOR 设置，25 处运行时 `.data` 表修正；`debug full`（+ `ptp_debug`, `observer`）：`540,440 B`（`code = 540,376 B, data = 0 B, bss = 0 B`，`crc32 = 0x5edd6842`），98 个单入口槽-阶段（107 个回调） |
-| 验证 | **宿主**：`tools/selftest.py`（26 模块 / 213 项全通过，含 `z52_patcher.html` 离线引擎对齐与篡改回归、`z52_live_mux_nikon.c` + `live_photo_pb.c` AArch64 Pure-RO、Apple/Android Nikon 容器与 `SEFT`/Tail-View/SWAR `moov` 裁剪/原子 LRU 缓存、原厂 4 态 RGBA 开关资源 `0x1259..0x125C`、面板禁用行事件路由与 `short_options` 宽度单测，`check_docs` 0 问题）；**QEMU**：无头 `tools/qemu_ptp_e2e.py`、`tools/qemu_observer_e2e.py` 与实况菜单原厂 4 态开关、灰显行跳过/拦截不退出/恢复启用循环切行与 `OK` 退回父菜单验证通过；**实机**：Nikon Z5 II C1.20（`debug` `0xf95f840f`，免重刷 `.bi`）已实机确认冷启首张与双模式回放/退播稳定；双格式抢占快取消（`256 KiB` 突发 + `4.0 s` 排空）、原厂 4 态 RGBA 开关运行期查表与面板禁用行跳过/防误触退出（`debug` `0x5edd6842`）待推上实机复验 |
+| 验证 | **宿主**：`tools/selftest.py`（26 模块 / 214 项全通过，含 `--eg-only` 无密钥构建与失败零落盘回归、`z52_patcher.html` 离线引擎对齐与篡改回归、`z52_live_mux_nikon.c` + `live_photo_pb.c` AArch64 Pure-RO、Apple/Android Nikon 容器与 `SEFT`/Tail-View/SWAR `moov` 裁剪/原子 LRU 缓存、原厂 4 态 RGBA 开关资源 `0x1259..0x125C`、面板禁用行事件路由与 `short_options` 宽度单测，`check_docs` 0 问题）；**QEMU**：无头 `tools/qemu_ptp_e2e.py`、`tools/qemu_observer_e2e.py` 与实况菜单原厂 4 态开关、灰显行跳过/拦截不退出/恢复启用循环切行与 `OK` 退回父菜单验证通过；**实机**：Nikon Z5 II C1.20（`debug` `0xf95f840f`，免重刷 `.bi`）已实机确认冷启首张与双模式回放/退播稳定；双格式抢占快取消（`256 KiB` 突发 + `4.0 s` 排空）、原厂 4 态 RGBA 开关运行期查表与面板禁用行跳过/防误触退出（`debug` `0x5edd6842`）待推上实机复验 |
 
 ### FXCore（冻结 ABI v3）
+
+- **无密钥 `--eg-only` QEMU 构建模式（PR #4，[patch.py](../patch.py) / [builder.py](../z52patch/builder.py)；纯构建工具，常驻与动态补丁逐字节零漂移）**：
+  - `PatchBuilder` 在缺少 `local/keys_backup/` 或 `local/origin_bin/` 时自动回退读取 `local/unpacked_z52/<stock_eg_filename>`（仍由 `Image` 强校验原厂 `MAIN` 长度与 SHA-256）；新增 `--eg-only` 支持 `--build-loader` 与静态构建输出 `eg2270_*.bi` + `manifest.json`（及 `loader_manifest.json`）并跳过加密 `.bin` 重打包，与 `--emit-fxpatch`/`--build-patch` 互斥；无密钥未传 `--eg-only`/`--dry-run` 时在创建输出目录与写盘前即时拒绝。
 
 - **跨平台离线 HTML `.fxpatch` 还原器（[z52_patcher.html](../tools/z52_patcher.html)；纯宿主工具，常驻与动态补丁逐字节零漂移）**：
   - 新增零外链、严格 CSP（`default-src 'none'`）的离线单文件图形界面工具，与 [cipher_patch.py](../z52patch/cipher_patch.py) 1:1 校验对齐（严格 Stored-ZIP / RFC 8259 JSON / 纯 JS SHA-256 兼容 `file://` / 默认 `.DO_NOT_FLASH` 安全后缀），附带中英文切换、系统深浅色与可选 `WL.PATCH`（`WL52` / ABI v3 / Pure-RO / CRC32 / `loader_id`）配对核验；同步在 [test_cipher_patch.py](../tests/test_cipher_patch.py) 补齐 Node.js 离线引擎对齐与篡改回归测试，并更新中英文 README。

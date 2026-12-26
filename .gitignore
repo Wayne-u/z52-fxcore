@@ -4,7 +4,6 @@ origin_bin/
 keys_backup/
 unpacked_z52/
 dumps/
-.agents/
 qemu/snor_user_z52.bin
 tools/archive/
 

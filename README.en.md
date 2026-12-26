@@ -54,7 +54,7 @@ The `full` preset includes all eleven modules below. See [feature status](docs/F
 
 ## Quick start
 
-Run commands from the repository root. Install Python 3, `cryptography`, `clang` with `aarch64-none-elf` support, `llvm-objdump-21` and `llvm-readelf-21`. Keep the original materials locally as read-only inputs in `local/origin_bin/Z5_2_0120.bin`, `local/unpacked_z52/` and `local/keys_backup/` (`local/` is gitignored; never commit or share keys, original images or private dumps).
+Run commands from the repository root. Install Python 3, `cryptography`, `clang` with `aarch64-none-elf` support, `llvm-objdump-21` and `llvm-readelf-21`. Keep the original materials locally as read-only inputs in `local/origin_bin/Z5_2_0120.bin`, `local/unpacked_z52/` and `local/keys_backup/` (`local/` is gitignored; never commit or share keys, original images or private dumps). For host tests or QEMU development without `local/keys_backup/`, `local/unpacked_z52/eg2270_0120i0.bi` alone suffices with `--eg-only` to emit `eg2270_*.bi` and `loader_manifest.json` (skipping encrypted `.bin` repack) and continue with `--build-patch`.
 
 ```bash
 python3 patch.py --list
@@ -94,6 +94,8 @@ python3 patch.py --preset full --out-dir build/full --emit-fxpatch
 
 ```bash
 python3 patch.py --build-loader --out-dir build/loader --emit-fxpatch
+# Keyless QEMU build of eg2270_loader.bi + loader_manifest.json (skips encrypted .bin; mutually exclusive with --emit-fxpatch):
+# python3 patch.py --build-loader --out-dir build/loader --eg-only
 python3 patch.py --build-patch --preset full \
   --loader-manifest build/loader/loader_manifest.json --out-dir build/sd_card
 ```

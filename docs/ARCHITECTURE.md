@@ -55,11 +55,11 @@
 
 1. `patch.py` 调用 `plan_build(..., mode="static")` 冻结只读 `BuildPlan`；`PatchBuilder.build_features()` 直接按计划写出 `z52_ram_slots.h`、菜单表、PNG 覆盖表、周期分发函数和静态挂点跳板（`z52_hooks.c`）。
 2. [linker.py](../z52patch/linker.py) 处理 AArch64 目标文件和重定位。构建器将代码放入代码洞，调整冷启动拷贝范围，并在核对原始指令或表值后写入工作镜像。
-3. 正式构建由 `build_and_verify()` 输出镜像、重打包结果与完整 `verify_package_pair` 校验（`--dry-run` 跳过重打包）。启动后生成的 `z52_modules_tick()` 直接调用所选模块的周期函数。
+3. 正式构建由 `build_and_verify()` 输出镜像、重打包结果与完整 `verify_package_pair` 校验（`--dry-run` 仅检查不落盘镜像，`--eg-only` 输出 `eg2270_*.bi` 与 `manifest.json` 但跳过加密 `.bin` 重打包；缺 `local/keys_backup/` 时 `PatchBuilder` 自动回退读取 `local/unpacked_z52/` 经 `Image` 强校验 SHA-256，并在未指定 `--eg-only`/`--dry-run` 时拒绝落盘重打包）。启动后生成的 `z52_modules_tick()` 直接调用所选模块的周期函数。
 
 ### 动态构建（FXCore / ABI v3）
 
-1. `cmd_build_loader()` 按 `--profile release|debug`（默认 `release`）校验目标可刷性与第一层规范槽表 [loader_slots.py](../firmware/z52_c120/loader_slots.py)，经 [slots.py](../z52patch/slots.py) 逐点校验原厂指令并生成 `gen/z52_loader_slots_gen.h` 与 `gen/z52_loader_tramps_gen.c`，显式按完整路径链接 `RESIDENT_LOADER_SOURCES`（`runtime/core/`、`runtime/services/`、`runtime/drivers/z52_osd.c`）与 9 个核心服务点（含 `sd_mount_state_0..5`），并经 `assert_resident_symbols_clean()` 禁止策略符号泄漏。回填非零 `loader_id` 后写出 `eg2270_loader.bi`、构建 `manifest.json`（默认含 108 MB 加密包与 `verify_package_pair`，`--dry-run` 仅跳过加密包重打包）及结构化 ABI v3 `loader_manifest.json`（含 `schema_version=3`、`abi_version=3`、`profile`、`capabilities`、`api_size=192`、`pre_backfill_sha256`、逻辑槽与物理点映射、128 位 `slot_valid_mask`/`before_only_mask` 及导出符号表）。
+1. `cmd_build_loader()` 按 `--profile release|debug`（默认 `release`）校验目标可刷性与第一层规范槽表 [loader_slots.py](../firmware/z52_c120/loader_slots.py)，经 [slots.py](../z52patch/slots.py) 逐点校验原厂指令并生成 `gen/z52_loader_slots_gen.h` 与 `gen/z52_loader_tramps_gen.c`，显式按完整路径链接 `RESIDENT_LOADER_SOURCES`（`runtime/core/`、`runtime/services/`、`runtime/drivers/z52_osd.c`）与 9 个核心服务点（含 `sd_mount_state_0..5`），并经 `assert_resident_symbols_clean()` 禁止策略符号泄漏。回填非零 `loader_id` 后写出 `eg2270_loader.bi`、构建 `manifest.json`（默认含 108 MB 加密包与 `verify_package_pair`，`--dry-run` / `--eg-only` 仅跳过加密包重打包）及结构化 ABI v3 `loader_manifest.json`（含 `schema_version=3`、`abi_version=3`、`profile`、`capabilities`、`api_size=192`、`pre_backfill_sha256`、逻辑槽与物理点映射、128 位 `slot_valid_mask`/`before_only_mask` 及导出符号表）。
 2. `cmd_build_patch()` **在构建前**强制执行 [manifest.py](../z52patch/manifest.py) 的 `verify_loader_manifest()`（严格拒收缺失清单、ABI≠3、`schema_version≠3`、`release` 混用 `debug` 清单、零 ID、槽表或符号漂移），随后调用 `plan_build(..., mode="dynamic")` 核对 Loader 能力与槽表并冻结资源分配（`gate` 核心源码标记为常驻提供，其取景管线与 1,600 B 缓存保留在补丁中；`ui_zh` 标记为 `static_only` 并记录原因）。在临时目录完成 Pure-RO 编译链接（`data=0 B, bss=0 B`，经 [wl_patch.py](../z52patch/wl_patch.py) 与 [linker.py](../z52patch/linker.py) 共享重定位器）与 `verify_wl_patch_against_manifest()` 校验后，再原子发布 `Z52/WL.PATCH` 与含 `build_plan` 的 `patch_manifest.json`（`debug` 默认输出至 `build/sd_card_debug`）。
 3. `RuntimeDataPatcher` 记录经校验的原厂可写数据修改。所需菜单框架、静照接口和硬件驱动随补丁链接。`z52_wl_entry.c` 中的 `wl_patch_init()` 检查 `abi_version == 3`、`struct_size == 192` 与 `loader_id`，再注册周期函数与每槽每阶段单入口回调（多订阅由补丁生成的静态 `z52_wl_dispatch_s<id>_<stage>` 按确定性顺序分发）。任一注册失败时原子回滚并清 `loaded = 0`。全部注册成功后，在菜单指针和回调公开之前执行可选的 `patch_init_fn`，仅初始化模块私有 RAM，最后应用数据表修改。菜单文字由 UI 入口准备。
 4. 启动后被动服务 `z52_loader_sd_mount_trampoline` 在原厂存储管理任务中维护每卡奇偶 `mount_gen[2]`。`z52_loader_tick()` 等待任意卷在线后按 `Q → A → B` 单卷锁定探测（每卷先查 `WL.SKIP`/`WL~1.SKI`/`WL.SKI`，再查 `WL.PATCH`/`WL~1.PAT`/`WL.PAT`，读取经 `z52_fs_read_file_gen` 复核挂载代次）。Loader 核验跳过标记、文件头、`abi_version == 3`、非零 `loader_id` 精确匹配、Pure-RO（`data=0, bss=0`）与 IEEE CRC32，加载成功后通过释放屏障发布 `loaded = 1` 并分发周期函数；任意校验失败均完全透传原厂行为。新奇数挂载代次出现时自动复探。
@@ -134,7 +134,7 @@ flowchart LR
 
 **槽号规则**
 
-- 槽 ID 保持稳定，不随列表顺序重排；新增槽优先填空洞。
+- 槽 ID 保持稳定，不随列表顺序重排；新增槽优先填空洞。当前 `70..77` 预留给 PR #3 `h265_opengate`、`78..79` 预留给 PR #3 `pcnnp_af`（暂未写入冻结常驻 Loader）。
 - 槽 19 仍为 `0x4103BB48 → 0x4103E540` 原厂选择器，槽 62 仍为 `0x40FE6AB8 → 0x40D6F958` 通用设置保存。常驻 Loader 不含业务策略。
 - 区分上限 128、活跃数和最大 ID。`z52_loader_api_t`（`struct_size = 192 B`）通过只读双 64 位位图 `slot_valid_mask[2]` 与 `before_only_mask[2]` 校验注册，先判 `< 128` 再查位。
 - 常驻每槽每阶段采用单入口函数指针（`hooks[128][2]`，拒绝重复注册）；多订阅由补丁侧静态分发函数按确定顺序调用。Loader 最多 16 个周期函数。新增逻辑槽或修改跳板/构建档案（`--profile`）会改变 `loader_id`，需要重刷匹配的 `eg2270_loader.bi`。
@@ -226,7 +226,9 @@ LUT 池 `0x0A165A0000..0x0A165DFFFF`：照片槽 `01–16` 位于 `0x0A165A0000.
 | --- | --- | --- | --- |
 | `0` | `live_photo.audio_off` | `live_photo` | `0=实况录音开（默认）, 1=关` |
 | `1` | `live_photo.shutter_mute_off` | `live_photo` | `0=快门静音开（默认）, 1=关` |
-| `2..7` | *（预留）* | — | 空闲 6 bit |
+| `2` | *（预留，PR #3）* | `h265_opengate` | 预留 1 bit（`h265_opengate.mode`） |
+| `3..4` | *（预留，PR #3）* | `pcnnp_af` | 预留 2 bit（`pcnnp_af.mode`） |
+| `5..7` | *（空闲）* | — | 空闲 3 bit |
 | `8..12` | `Z52_PERSIST2_NRAW_*` | `nraw_opengate` | 写盘副本中 8–9 为画幅，10–11 为 30/25/24p 索引 0/1/2，12 为有效位 |
 
 ### Word 3：设置项 `0x0F2C`（`FW_PERSIST_WORD3_VA = 0x0A03EA23F8`）

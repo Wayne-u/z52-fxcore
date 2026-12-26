@@ -31,7 +31,11 @@
  *   bit  12     : Reserved (1 bit free)
  *
  * Word 2 (0x0F20) 13-bit payload allocation:
- *   bits  0.. 7 : Reserved (8 bits free)
+ *   bit   0     : Live Photo audio_off       (0=ON default, 1=OFF)
+ *   bit   1     : Live Photo shutter_mute_off(0=ON default, 1=OFF)
+ *   bit   2     : Reserved (PR #3: h265_opengate.mode)
+ *   bits  3.. 4 : Reserved (PR #3: pcnnp_af.mode)
+ *   bits  5.. 7 : Free (3 bits)
  *   bits  8..12 : N-RAW restore (format, rate index, valid)
  *
  * Word 3 (0x0F2C) 13-bit payload allocation:
@@ -43,7 +47,7 @@
  * Word 4 (0x0F4B) 13-bit payload allocation:
  *   bits  0.. 4 : Photo LUT slot       (0=OFF, 1..16)
  *   bits  5.. 9 : Video Log LUT slot   (0=OFF, 1=Rec.709, 2..16)
- *   bits 10..12 : Reserved
+ *   bits 10..12 : Live Photo mode      (0=OFF, 1=Apple, 2=Android, 3=Both)
  */
 
 #define Z52_PERSIST_MAGIC_MASK  0xE000u

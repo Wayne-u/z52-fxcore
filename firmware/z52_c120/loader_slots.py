@@ -632,4 +632,7 @@ LOADER_SLOT_DEFS: tuple[dict[str, object], ...] = (
         "hooks": ("rtos_mod_log",),
         "profiles": ("debug",),
     },
+    # ---- Reserved slot IDs (not yet instantiated in frozen release/debug loaders; PR #3) ----
+    #   70..77 : h265_opengate (hv_resv, hv_pair, hv_reg, hv_bld, hv_stop, hv_ead0, hv_eb14, hv_rate)
+    #   78..79 : pcnnp_af (pcnnp_load, xm6_elf_load)
 )
