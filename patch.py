@@ -118,9 +118,9 @@ def cmd_build_loader(args: argparse.Namespace, target: TargetProfile) -> None:
     profile = args.profile
     if profile not in VALID_PROFILES:
         raise SystemExit(f"ERROR: Unsupported --profile {profile!r} (expected {VALID_PROFILES})")
-    if args.emit_fxpatch and args.dry_run:
+    if args.emit_fxpatch and (args.dry_run or args.eg_only):
         raise SystemExit(
-            "ERROR: --emit-fxpatch cannot be used with --dry-run "
+            "ERROR: --emit-fxpatch cannot be used with --dry-run or --eg-only "
             "(verify_package_pair must succeed before emitting .fxpatch)"
         )
     out_dir = args.out_dir or (DEFAULT_LOADER_DIR if profile == "release" else DEFAULT_LOADER_DEBUG_DIR)
@@ -285,7 +285,7 @@ def cmd_build_loader(args: argparse.Namespace, target: TargetProfile) -> None:
         name="loader",
         new_eg_name=eg_name,
         do_not_flash_suffix=not args.allow_flash,
-        dry_run=args.dry_run,
+        dry_run=args.dry_run or args.eg_only,
         extra_manifest={
             "mode": "loader",
             "profile": profile,
@@ -706,6 +706,11 @@ def main() -> None:
     )
     ap.add_argument("--dry-run", action="store_true", help="Compile, link, and check edits without repacking .bin")
     ap.add_argument(
+        "--eg-only",
+        action="store_true",
+        help="Emit patched eg2270_<name>.bi + manifest.json for QEMU without encrypted .bin repack",
+    )
+    ap.add_argument(
         "--allow-flash",
         action="store_true",
         help="Omit .DO_NOT_FLASH suffix from encrypted package output (use only after QEMU verification!)",
@@ -719,9 +724,9 @@ def main() -> None:
 
     if args.emit_fxpatch and args.build_patch:
         raise SystemExit("ERROR: --emit-fxpatch is not applicable to --build-patch (WL.PATCH only)")
-    if args.emit_fxpatch and args.dry_run:
+    if args.emit_fxpatch and (args.dry_run or args.eg_only):
         raise SystemExit(
-            "ERROR: --emit-fxpatch cannot be used with --dry-run "
+            "ERROR: --emit-fxpatch cannot be used with --dry-run or --eg-only "
             "(verify_package_pair must succeed before emitting .fxpatch)"
         )
 
@@ -777,6 +782,7 @@ def main() -> None:
         new_eg_name=eg_name,
         do_not_flash_suffix=not args.allow_flash,
         dry_run=args.dry_run,
+        eg_only=args.eg_only,
         profile=args.profile,
         plan=plan,
     )
@@ -784,6 +790,12 @@ def main() -> None:
     if args.dry_run:
         print(json.dumps(result, indent=2))
         print("\n[+] Dry-run PASSED!")
+        return
+
+    if args.eg_only:
+        print(f"\n[+] Built eg2270 (--eg-only; .bin repack skipped): {result['eg_output']}")
+        print(f"    Package:          (skipped --eg-only)")
+        print(f"    Cave used:        {result['cave_used_bytes']} bytes")
         return
 
     fxpatch_info: dict | None = None
