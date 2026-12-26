@@ -354,12 +354,19 @@ class TestBuildPlanDeterminismAndParity(unittest.TestCase):
             self.assertIsNone(pb.pkg)
             out_dir = td_p / "eg_out"
             rep = pb.build_features(feats, out_dir, "eg_test", eg_only=True)
-            self.assertTrue(rep["dry_run"])
+            self.assertFalse(rep["dry_run"])
+            self.assertTrue(rep["eg_only"])
             self.assertIsNone(rep["package_output"])
             self.assertTrue(Path(rep["eg_output"]).is_file())
             self.assertTrue((out_dir / "manifest.json").is_file())
+            fail_dir = td_p / "fail_repack"
             with self.assertRaisesRegex(RuntimeError, r"--eg-only"):
-                pb.build_and_verify(td_p / "fail_repack", "fail_repack", dry_run=False)
+                pb.build_and_verify(fail_dir, "fail_repack", dry_run=False)
+            self.assertFalse(fail_dir.exists())
+            fail_static = td_p / "fail_static"
+            with self.assertRaisesRegex(RuntimeError, r"--eg-only"):
+                pb.build_features(feats, fail_static, "fail_static", dry_run=False, eg_only=False)
+            self.assertFalse(fail_static.exists())
 
 
 class TestProfileAndDebugCapabilityGating(unittest.TestCase):

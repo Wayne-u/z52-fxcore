@@ -124,6 +124,12 @@ def cmd_build_loader(args: argparse.Namespace, target: TargetProfile) -> None:
             "(verify_package_pair must succeed before emitting .fxpatch)"
         )
     out_dir = args.out_dir or (DEFAULT_LOADER_DIR if profile == "release" else DEFAULT_LOADER_DEBUG_DIR)
+    builder = PatchBuilder(target=target)
+    if builder.pkg is None and not (args.dry_run or args.eg_only):
+        raise SystemExit(
+            "ERROR: Encrypted .bin repack requires local/keys_backup/ and stock .bin "
+            "(use --eg-only or --dry-run for QEMU eg2270 output)"
+        )
     gen_dir = out_dir / "gen"
     gen_dir.mkdir(parents=True, exist_ok=True)
     eg_prefix = target.eg_prefix or "eg2270"
@@ -173,7 +179,6 @@ def cmd_build_loader(args: argparse.Namespace, target: TargetProfile) -> None:
         dispatch_c,
     ]
 
-    builder = PatchBuilder(target=target)
     builder.cave = CaveAllocator(start_va=cave_start, limit_va=wl_load_va)
     verify_loader_slots_against_image(builder.img, active_slots)
 
@@ -285,7 +290,8 @@ def cmd_build_loader(args: argparse.Namespace, target: TargetProfile) -> None:
         name="loader",
         new_eg_name=eg_name,
         do_not_flash_suffix=not args.allow_flash,
-        dry_run=args.dry_run or args.eg_only,
+        dry_run=args.dry_run,
+        eg_only=args.eg_only,
         extra_manifest={
             "mode": "loader",
             "profile": profile,
@@ -346,9 +352,12 @@ def cmd_build_loader(args: argparse.Namespace, target: TargetProfile) -> None:
     if result["verification"] is not None:
         print(json.dumps(result["verification"], indent=2))
         print(f"\n[+] Built & verified loader: {result['eg_output']}")
+        print(f"    Package:                 {result['package_output']}")
     else:
-        print(f"\n[+] Built loader (dry-run; .bin repack & verify_package_pair skipped): {result['eg_output']}")
-    print(f"    Package:                 {result['package_output'] or '(skipped --dry-run)'}")
+        skip_flag = "--eg-only" if args.eg_only and not args.dry_run else "--dry-run"
+        skip_lbl = "eg-only" if args.eg_only and not args.dry_run else "dry-run"
+        print(f"\n[+] Built loader ({skip_lbl}; .bin repack & verify_package_pair skipped): {result['eg_output']}")
+        print(f"    Package:                 (skipped {skip_flag})")
     if fxpatch_info is not None:
         print(
             f"    Ciphertext patch:        {fxpatch_info['output_path']} "
@@ -724,6 +733,8 @@ def main() -> None:
 
     if args.emit_fxpatch and args.build_patch:
         raise SystemExit("ERROR: --emit-fxpatch is not applicable to --build-patch (WL.PATCH only)")
+    if args.eg_only and args.build_patch:
+        raise SystemExit("ERROR: --eg-only is not applicable to --build-patch (WL.PATCH only)")
     if args.emit_fxpatch and (args.dry_run or args.eg_only):
         raise SystemExit(
             "ERROR: --emit-fxpatch cannot be used with --dry-run or --eg-only "

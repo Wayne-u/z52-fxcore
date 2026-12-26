@@ -659,6 +659,11 @@ class PatchBuilder:
 
         if not dry_run:
             self.target.assert_flashable("build a flashable static firmware package")
+        if not (dry_run or eg_only) and self.pkg is None:
+            raise RuntimeError(
+                "Encrypted .bin repack requires local/keys_backup/ and stock .bin "
+                "(use --eg-only or --dry-run for QEMU eg2270 output)"
+            )
 
         # 1. Freeze BuildPlan ONCE before creating any output directories or files
         active_plan = (
@@ -831,7 +836,7 @@ class PatchBuilder:
             name=name,
             new_eg_name=new_eg_name,
             do_not_flash_suffix=do_not_flash_suffix,
-            dry_run=eg_only,
+            eg_only=eg_only,
             extra_manifest={
                 "profile": active_plan.profile,
                 "features": list(ctx.enabled_features),
@@ -855,9 +860,16 @@ class PatchBuilder:
         do_not_flash_suffix: bool = True,
         extra_manifest: dict | None = None,
         dry_run: bool = False,
+        eg_only: bool = False,
     ) -> dict:
         """Finalize MAIN image, optionally repack/verify encrypted firmware, and write manifest."""
         self.target.assert_flashable("emit a verified flashable firmware package")
+        skip_repack = dry_run or eg_only
+        if not skip_repack and self.pkg is None:
+            raise RuntimeError(
+                "Encrypted .bin repack requires local/keys_backup/ and stock .bin "
+                "(use --eg-only or --dry-run for QEMU eg2270 output)"
+            )
         out_dir.mkdir(parents=True, exist_ok=True)
         patched_main = self.img.finalize()
 
@@ -869,12 +881,8 @@ class PatchBuilder:
         pkg_out: Path | None = None
         pkg_sha: str | None = None
         verify_report: dict | None = None
-        if not dry_run:
-            if self.pkg is None:
-                raise RuntimeError(
-                    "Encrypted .bin repack requires local/keys_backup/ "
-                    "(use --eg-only or --dry-run for QEMU eg2270 output)"
-                )
+        if not skip_repack:
+            assert self.pkg is not None
             patched_raw = self.pkg.replace_main(patched_main, new_eg_name=new_eg_name)
             pkg_suffix = ".DO_NOT_FLASH" if do_not_flash_suffix else ""
             pkg_out = out_dir / f"{stock_stem}_{name}.bin{pkg_suffix}"
@@ -896,6 +904,7 @@ class PatchBuilder:
             "target": self.target.name,
             "target_id": self.target.id,
             "dry_run": dry_run,
+            "eg_only": eg_only,
             "eg_output": str(eg_out),
             "eg_sha256": sha(patched_main),
             "package_output": str(pkg_out) if pkg_out is not None else None,
