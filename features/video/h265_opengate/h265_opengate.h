@@ -9,6 +9,8 @@
 #include "z52_og_addrs.h"
 #include "z52_h265_og_addrs.h"
 #include "z52_mem.h"
+#include "z52_rtos.h"
+#include "z52_cam_state.h"
 
 #define Z52_H265_OG_MAGIC           0x5A353248u
 #define Z52_H265_OG_VERSION         1u
@@ -154,28 +156,6 @@ void z52_hv_view_mask_before(uint64_t *regs);
 
 /* Shared internal helpers. */
 
-static inline void hv_dmb_st(void) {
-#ifdef __aarch64__
-    __asm__ volatile("dmb ishst" ::: "memory");
-#else
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-#endif
-}
-
-static inline uint32_t hv_cpu_slot(void) {
-#ifdef __aarch64__
-    uint64_t mpidr = 0ULL;
-    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
-    return (uint32_t)(mpidr & 3ULL);
-#else
-#ifdef Z52_HV_HOST_CPU_SLOT_FN
-    return (uint32_t)Z52_HV_HOST_CPU_SLOT_FN() & 3u;
-#else
-    return 0u;
-#endif
-#endif
-}
-
 static inline uint32_t hv_dram_ok(uint64_t va, uint64_t len) {
     return z52_mem_to_pa(va, len) != 0ULL ? 1u : 0u;
 }
@@ -213,6 +193,28 @@ static inline uint32_t hv_is_h265_vft(uint32_t vft) {
             vft == FW_HV_VFT_H265_10BIT) ? 1u : 0u;
 }
 
+/*
+ * The resolved configuration includes automatic DX lens cropping.
+ * Preserve the last observation until another valid configuration
+ * supplies the effective image area or the H.265 session is released.
+ */
+static inline void hv_refresh_dx_blocked(
+    volatile z52_h265_og_state_t *st,
+    uint64_t cfg) {
+    if (st->force_apply == 0u && hv_dram_ok(cfg, 0x390ULL)) {
+        st->dx_blocked =
+            (hv_rd32(cfg + 0x008ULL) != FW_HV_CFG_AREA_FX)
+                ? 1u
+                : 0u;
+    }
+}
+
+static inline void hv_request_replan(
+    volatile z52_h265_og_state_t *st) {
+    st->replan_needed = 1u;
+    st->replan_mark = 0u;
+}
+
 static inline void hv_guard_skip(volatile z52_h265_og_state_t *st) {
     (void)__atomic_add_fetch(&st->guard_skips, 1u, __ATOMIC_RELAXED);
 }
@@ -223,6 +225,7 @@ static inline void hv_resv_unlock(volatile z52_h265_og_state_t *st) {
 
 uint32_t z52_hv_is_eligible(volatile const z52_h265_og_state_t *st);
 uint32_t z52_hv_session_active(volatile const z52_h265_og_state_t *st);
+uint32_t z52_hv_frontend_active(volatile const z52_h265_og_state_t *st);
 void z52_hv_sync_rec6(volatile z52_h265_og_state_t *st, uint32_t enable);
 
 #endif /* Z52_FEAT_H265_OPENGATE_H */

@@ -13,9 +13,6 @@
 /* ---- Movie settings and Video File Type RAM words ---- */
 
 #define FW_HV_VIDEO_FILE_TYPE_VA    0x0A03EA2360ULL
-#ifndef FW_OG_SHOOT_MODE_VA
-#define FW_OG_SHOOT_MODE_VA         0x0A03EB4A24ULL
-#endif
 #define FW_HV_SIZE8_VA              0x0A03EA2444ULL
 #define FW_HV_RATE8_VA              0x0A03EA2448ULL
 #define FW_HV_SIZE10_VA             0x0A03EA244CULL

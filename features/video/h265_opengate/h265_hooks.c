@@ -99,7 +99,14 @@ void z52_hv_resv_before(uint64_t *regs) {
         return;
     }
 
-    uint32_t cpu = hv_cpu_slot();
+    uint32_t cpu = (z52_rtos_cpu_id() & 3u);
+    uint64_t cfg = regs[0];
+
+    /*
+     * Observe the resolved crop even when stock already holds the pool.
+     * A valid FX configuration can clear an earlier DX block.
+     */
+    hv_refresh_dx_blocked(st, cfg);
 
     /*
      * A previously flagged pool makes the stock reservation a no-op.
@@ -113,22 +120,10 @@ void z52_hv_resv_before(uint64_t *regs) {
     st->latch = 0u;
     st->token = 0u;
     st->active_stop_latch = 0u;
-    hv_dmb_st();
+    z52_mem_wmb();
 
-    uint64_t cfg = regs[0];
     uint32_t count = (uint32_t)regs[1];
     uint32_t cfg_ok = hv_dram_ok(cfg, 0x390ULL);
-
-    /*
-     * Refresh the resolved runtime image area before checking eligibility.
-     * A valid FX reservation must be able to clear an earlier DX block.
-     */
-    if (st->force_apply == 0u && cfg_ok != 0u) {
-        st->dx_blocked =
-            (hv_rd32(cfg + 0x008ULL) != FW_HV_CFG_AREA_FX)
-                ? 1u
-                : 0u;
-    }
 
     if (!z52_hv_is_eligible(st)) {
         if (st->mode == Z52_H265_OG_3840_2560 &&
@@ -194,10 +189,10 @@ void z52_hv_resv_before(uint64_t *regs) {
     st->resv_saved_slot = FW_HV_SLOT_STOCK;
     st->resv_tx_owner = cpu;
     st->resv_armed[cpu] = 1u;
-    hv_dmb_st();
+    z52_mem_wmb();
 
     hv_wr32(FW_HV_SLOT_WORD_VA, FW_HV_SLOT_OPEN);
-    hv_dmb_st();
+    z52_mem_wmb();
 
     regs[1] = FW_HV_COUNT_OPEN;
     return;
@@ -224,7 +219,7 @@ void z52_hv_resv_after(uint64_t *regs) {
      * The stock reservation may return after task migration.
      */
     uint32_t owner = st->resv_tx_owner & 3u;
-    uint32_t cpu = hv_cpu_slot();
+    uint32_t cpu = (z52_rtos_cpu_id() & 3u);
     uint32_t saved = st->resv_saved_slot;
 
     /*
@@ -237,7 +232,7 @@ void z52_hv_resv_after(uint64_t *regs) {
 
     hv_wr32(FW_HV_SLOT_WORD_VA,
             saved != 0u ? saved : FW_HV_SLOT_STOCK);
-    hv_dmb_st();
+    z52_mem_wmb();
 
     st->resv_armed[owner] = 0u;
     st->resv_armed[cpu] = 0u;
@@ -250,11 +245,19 @@ void z52_hv_resv_after(uint64_t *regs) {
         h != 0u &&
         hv_node_ok(h)) {
         st->token = h;
-        hv_dmb_st();
+        z52_mem_wmb();
 
         st->latch = 1u;
         st->active_stop_latch = 1u;
         st->resv_fixes++;
+
+        /*
+         * The preceding LiveView apply may have retained stock geometry.
+         * Synchronize REC6, NCTG and the monitor window with the new pool.
+         */
+        if (st->applied_og == 0u || st->rec6_swapped == 0u) {
+            hv_request_replan(st);
+        }
     }
 
     hv_resv_unlock(st);
@@ -269,7 +272,7 @@ void z52_hv_pair_before(uint64_t *regs) {
         return;
     }
 
-    st->pair_cls[hv_cpu_slot()] =
+    st->pair_cls[z52_rtos_cpu_id() & 3u] =
         (uint8_t)((uint32_t)regs[0] & 0xFFu);
 }
 
@@ -280,7 +283,7 @@ void z52_hv_pair_after(uint64_t *regs) {
         return;
     }
 
-    uint32_t cpu = hv_cpu_slot();
+    uint32_t cpu = (z52_rtos_cpu_id() & 3u);
     uint32_t cls = st->pair_cls[cpu];
 
     st->pair_cls[cpu] = 0xFFu;
@@ -421,7 +424,7 @@ void z52_hv_ead0_before(uint64_t *regs) {
         return;
     }
 
-    uint32_t cpu = hv_cpu_slot();
+    uint32_t cpu = (z52_rtos_cpu_id() & 3u);
     uint64_t in = regs[0];
     uint64_t out = regs[1];
 
@@ -445,7 +448,7 @@ void z52_hv_ead0_after(uint64_t *regs) {
         return;
     }
 
-    uint32_t cpu = hv_cpu_slot();
+    uint32_t cpu = (z52_rtos_cpu_id() & 3u);
     uint32_t ok = st->ead0_match[cpu];
     uint64_t out = st->saved_ead0_out[cpu];
 
@@ -471,7 +474,7 @@ void z52_hv_eb14_before(uint64_t *regs) {
         return;
     }
 
-    uint32_t cpu = hv_cpu_slot();
+    uint32_t cpu = (z52_rtos_cpu_id() & 3u);
     uint64_t in = regs[0];
     uint64_t out = regs[1];
 
@@ -494,7 +497,7 @@ void z52_hv_eb14_after(uint64_t *regs) {
         return;
     }
 
-    uint32_t cpu = hv_cpu_slot();
+    uint32_t cpu = (z52_rtos_cpu_id() & 3u);
     uint32_t ok = st->eb14_match[cpu];
     uint64_t out = st->saved_eb14_out[cpu];
 
@@ -520,7 +523,7 @@ void z52_hv_rate_before(uint64_t *regs) {
         return;
     }
 
-    uint32_t cpu = hv_cpu_slot();
+    uint32_t cpu = (z52_rtos_cpu_id() & 3u);
     uint64_t key = regs[0];
     uint64_t dst = regs[1];
     uint32_t ok = 0u;
@@ -554,7 +557,7 @@ void z52_hv_rate_after(uint64_t *regs) {
         return;
     }
 
-    uint32_t cpu = hv_cpu_slot();
+    uint32_t cpu = (z52_rtos_cpu_id() & 3u);
     uint32_t ok = st->rate_match[cpu];
     uint64_t dst = st->saved_rate_dst[cpu];
 
@@ -592,8 +595,8 @@ void z52_hv_plan_before(uint64_t *regs) {
         return;
     }
 
-    st->saved_plan_spec[hv_cpu_slot()] =
-        z52_hv_is_eligible(st) ? regs[2] : 0ULL;
+    st->saved_plan_spec[z52_rtos_cpu_id() & 3u] =
+        z52_hv_frontend_active(st) ? regs[2] : 0ULL;
 }
 
 void z52_hv_plan_after(uint64_t *regs) {
@@ -603,7 +606,7 @@ void z52_hv_plan_after(uint64_t *regs) {
         return;
     }
 
-    uint32_t cpu = hv_cpu_slot();
+    uint32_t cpu = (z52_rtos_cpu_id() & 3u);
     uint64_t spec = st->saved_plan_spec[cpu];
 
     st->saved_plan_spec[cpu] = 0ULL;
@@ -616,7 +619,7 @@ void z52_hv_plan_after(uint64_t *regs) {
 
     if ((vft != FW_HV_VFT_H265_8BIT &&
          vft != FW_HV_VFT_H265_10BIT) ||
-        !z52_hv_is_eligible(st) ||
+        !z52_hv_frontend_active(st) ||
         regs[0] != FW_OG_REC6_VA) {
         return;
     }
@@ -638,9 +641,9 @@ void z52_hv_dims_before(uint64_t *regs) {
         return;
     }
 
-    uint32_t cpu = hv_cpu_slot();
+    uint32_t cpu = (z52_rtos_cpu_id() & 3u);
 
-    if (z52_hv_is_eligible(st)) {
+    if (z52_hv_frontend_active(st)) {
         st->saved_dims_spec[cpu] = regs[0];
         st->saved_dims_out[cpu] = regs[1];
     } else {
@@ -656,7 +659,7 @@ void z52_hv_dims_after(uint64_t *regs) {
         return;
     }
 
-    uint32_t cpu = hv_cpu_slot();
+    uint32_t cpu = (z52_rtos_cpu_id() & 3u);
     uint64_t spec = st->saved_dims_spec[cpu];
     uint64_t out = st->saved_dims_out[cpu];
 
@@ -664,7 +667,7 @@ void z52_hv_dims_after(uint64_t *regs) {
     st->saved_dims_out[cpu] = 0ULL;
 
     if ((uint32_t)regs[0] == 0u ||
-        !z52_hv_is_eligible(st) ||
+        !z52_hv_frontend_active(st) ||
         !hv_dram_ok(out, 4ULL)) {
         return;
     }
@@ -684,9 +687,9 @@ void z52_hv_sens_copy_before(uint64_t *regs) {
         return;
     }
 
-    uint32_t cpu = hv_cpu_slot();
+    uint32_t cpu = (z52_rtos_cpu_id() & 3u);
 
-    if (z52_hv_is_eligible(st)) {
+    if (z52_hv_frontend_active(st)) {
         st->saved_sens_dst[cpu] = regs[0];
         st->saved_sens_src[cpu] = regs[1];
         st->saved_sens_len[cpu] = (uint32_t)regs[2];
@@ -706,7 +709,7 @@ void z52_hv_sens_copy_after(uint64_t *regs) {
         return;
     }
 
-    uint32_t cpu = hv_cpu_slot();
+    uint32_t cpu = (z52_rtos_cpu_id() & 3u);
     uint64_t dst = st->saved_sens_dst[cpu];
     uint64_t src = st->saved_sens_src[cpu];
     uint32_t len = st->saved_sens_len[cpu];
@@ -715,7 +718,7 @@ void z52_hv_sens_copy_after(uint64_t *regs) {
     st->saved_sens_src[cpu] = 0ULL;
     st->saved_sens_len[cpu] = 0u;
 
-    if (!z52_hv_is_eligible(st) ||
+    if (!z52_hv_frontend_active(st) ||
         dst != FW_OG_SENS_COPY2_VA ||
         len != FW_OG_SENS_COPY2_LEN ||
         src != FW_OG_REC6_VA + 0x19CULL) {
@@ -739,7 +742,7 @@ void z52_hv_sens_copy_after(uint64_t *regs) {
 void z52_hv_size_6k_tail(uint64_t *regs) {
     volatile z52_h265_og_state_t *st = z52_h265_og_state();
 
-    if (!z52_hv_is_eligible(st)) {
+    if (!z52_hv_frontend_active(st)) {
         return;
     }
 
@@ -765,8 +768,8 @@ void z52_hv_cls_before(uint64_t *regs) {
         return;
     }
 
-    st->saved_cls_in[hv_cpu_slot()] =
-        z52_hv_is_eligible(st) ? regs[0] : 0ULL;
+    st->saved_cls_in[z52_rtos_cpu_id() & 3u] =
+        z52_hv_frontend_active(st) ? regs[0] : 0ULL;
 }
 
 void z52_hv_cls_after(uint64_t *regs) {
@@ -776,12 +779,12 @@ void z52_hv_cls_after(uint64_t *regs) {
         return;
     }
 
-    uint32_t cpu = hv_cpu_slot();
+    uint32_t cpu = (z52_rtos_cpu_id() & 3u);
     uint64_t in = st->saved_cls_in[cpu];
 
     st->saved_cls_in[cpu] = 0ULL;
 
-    if (!z52_hv_is_eligible(st) ||
+    if (!z52_hv_frontend_active(st) ||
         (uint32_t)regs[0] != 9u ||
         !hv_dram_ok(in, 8ULL)) {
         return;

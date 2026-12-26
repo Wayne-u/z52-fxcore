@@ -59,6 +59,33 @@ class TestH265OpengateFeature(unittest.TestCase):
         self.assertEqual(items[0].target, "video")
         self.assertGreaterEqual(len(feat.hooks()), 60)
 
+    def test_shared_runtime_primitives_cleanup(self) -> None:
+        sources = (FEAT_DIR / "h265_opengate.h", *C_SOURCES)
+        texts = []
+
+        for path in sources:
+            with self.subTest(source=path.name):
+                text = path.read_text(encoding="utf-8")
+                texts.append(text)
+                self.assertNotIn("hv_dmb_st", text)
+                self.assertNotIn("hv_cpu_slot", text)
+                self.assertNotIn("FW_OG_SHOOT_MODE_VA", text)
+
+        addrs = (FW_DIR / "z52_h265_og_addrs.h").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("FW_OG_SHOOT_MODE_VA", addrs)
+
+        combined = "\n".join(texts)
+
+        for primitive in (
+            "z52_mem_wmb",
+            "z52_rtos_cpu_id",
+            "z52_cam_is_video_mode",
+        ):
+            with self.subTest(primitive=primitive):
+                self.assertRegex(combined, rf"\b{primitive}\s*\(")
+
     def test_release_loader_zero_drift(self) -> None:
         release_slots = tuple(slots_for_profile("release"))
         debug_slots = tuple(slots_for_profile("debug"))
@@ -331,17 +358,8 @@ static uint64_t g_bad_va;
 static _Alignas(8) uint8_t g_cfg[0x390];
 static _Alignas(8) uint8_t g_cfg_b[0x390];
 
-static uint32_t host_cpu_slot(void) {
-    return g_cpu;
-}
-
-#define Z52_HV_HOST_CPU_SLOT_FN host_cpu_slot
-
 #define Z52_RAM_H265_OPENGATE_VA VA(g_state_mem)
 #define Z52_RAM_H265_OPENGATE_SIZE 512u
-
-#undef FW_OG_SHOOT_MODE_VA
-#define FW_OG_SHOOT_MODE_VA VA(&g_shoot_mode)
 
 #define FW_OG_LV_MODE_VA VA(&g_lv_mode)
 #define FW_OG_LV_PHASE_VA VA(&g_lv_phase)
@@ -391,11 +409,25 @@ static uint32_t host_cpu_slot(void) {
 #define Z52_OG_ADDRS_H
 #define Z52_RAM_SLOTS_H
 #define Z52_MEM_H
+#define Z52_RTOS_H
+#define Z52_CAM_STATE_H
 #define Z52_GATE_H
 #define Z52_SETTINGS_H
 
 #define Z52_FEAT_OPENGATE_H265 (1u << 14)
 #define Z52_SETTING_STATUS_VALID 1
+
+static void z52_mem_wmb(void) {
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+}
+
+static uint32_t z52_rtos_cpu_id(void) {
+    return g_cpu;
+}
+
+static int z52_cam_is_video_mode(void) {
+    return g_shoot_mode == 1u ? 1 : 0;
+}
 
 static uint64_t z52_mem_to_pa(uint64_t va, uint64_t len) {
     if (va == 0ULL || va == g_bad_va || len == 0ULL ||
@@ -928,9 +960,9 @@ static void test_dx_propagation_and_recovery(void) {
 
     ST->dx_blocked = 1u;
     z52_hv_menu_pick(1u);
-    assert(ST->dx_blocked == 0u);
+    assert(ST->dx_blocked == 1u);
+    assert(z52_hv_frontend_active(ST) == 0u);
 
-    ST->dx_blocked = 1u;
     set_cfg(FW_HV_CFG_AREA_FX, 5u);
 
     regs[0] = VA(g_cfg);
@@ -1459,6 +1491,7 @@ static uint64_t mock_nctg_original(
 
 static void test_nctg_ownership_and_wrapper(void) {
     reset_fixture();
+    open_session();
 
     uint64_t wrapper = VA(&z52_hv_nctg_101_wrap);
 
@@ -1553,6 +1586,7 @@ static void test_nctg_ownership_and_wrapper(void) {
 
 static void test_foreign_rec6_and_nraw_guard(void) {
     reset_fixture();
+    open_session();
 
     hv_wr16(FW_OG_REC6_VA + 6ULL, 6000u);
 
@@ -1571,6 +1605,7 @@ static void test_foreign_rec6_and_nraw_guard(void) {
     assert(g_nctg_101_ptr == FW_HV_NCTG_101_STOCK_VA);
 
     reset_fixture();
+    open_session();
 
     hv_wr16(FW_OG_REC6_VA + 0x202ULL, 0xFFFFu);
 
@@ -1582,6 +1617,7 @@ static void test_foreign_rec6_and_nraw_guard(void) {
     assert(g_nctg_101_ptr == FW_HV_NCTG_101_STOCK_VA);
 
     reset_fixture();
+    open_session();
 
     apply_cfg();
     assert(ST->nctg_swapped == 1u);
@@ -1639,6 +1675,7 @@ static void test_foreign_rec6_and_nraw_guard(void) {
 
 static void test_replan_and_window(void) {
     reset_fixture();
+    open_session();
 
     assert(ST->replan_needed == 1u);
     assert(ST->applied_og == 0u);
@@ -1751,6 +1788,8 @@ static void test_replan_and_window(void) {
     assert(ST->window_og == 0u);
 
     z52_hv_menu_pick(1u);
+    g_hv_flag = 0u;
+    open_session();
     apply_cfg();
 
     assert(ST->applied_og == 1u);
@@ -1780,6 +1819,7 @@ static void test_replan_and_window(void) {
 
     /* A settings guard can request OFF without a menu event. */
     reset_fixture();
+    open_session();
     apply_cfg();
 
     g_evr = 1u;
@@ -1795,12 +1835,21 @@ static void test_replan_and_window(void) {
     assert(ST->applied_og == 0u);
     assert(ST->replan_needed == 0u);
 
-    /* Pending state alone must be sufficient to trigger compare. */
+    /* A pending request cannot override the EVR guard. */
     ST->replan_needed = 1u;
     ST->replan_mark = 0u;
 
+    assert(compare_cfg(0ULL) == 0ULL);
+    assert(ST->replan_needed == 1u);
+    assert(ST->replan_mark == 0u);
+
+    /* Eligibility permits one stock replan before a new latch. */
+    g_evr = 0u;
+    assert(z52_hv_is_eligible(ST) == 1u);
+    assert(z52_hv_frontend_active(ST) == 0u);
     assert(compare_cfg(0ULL) == 1ULL);
     assert(ST->replan_needed == 1u);
+    assert(ST->replan_mark == 1u);
 
     /* Different incoming VFTs are handled by stock LiveView. */
     hv_wr32(VA(g_cfg_b) + 0x38CULL, 2u);
@@ -1921,6 +1970,7 @@ static void test_pair_readout_and_rate(void) {
 
 static void test_shared_sensor_hooks(void) {
     reset_fixture();
+    open_session();
 
     uint64_t regs[32] = {0};
     uint32_t spec[2] = {6u, 4u};
@@ -2006,6 +2056,423 @@ static void test_shared_sensor_hooks(void) {
     assert(regs[20] == 4040ULL);
 }
 
+static void check_frontend_geometry(uint32_t open) {
+    uint64_t regs[32] = {0};
+    uint32_t spec[2] = {6u, 4u};
+    uint16_t dims[2] = {6064u, 3432u};
+    uint32_t cls[2] = {5u, 7u};
+    uint16_t rows = open ? 4040u : 3432u;
+    const uint16_t *block = open ? g_blk_open : g_blk_stock;
+    uint32_t fixes = ST->sensor_fixes;
+    uint32_t windows = ST->window_fixes;
+    uint8_t original_rec6[sizeof(g_rec6)];
+    uint8_t original_sens1[sizeof(g_sens1)];
+    uint8_t original_sens2[sizeof(g_sens2)];
+
+    assert(z52_hv_session_active(ST) == open);
+    assert(z52_hv_frontend_active(ST) == open);
+    assert(ST->applied_og == open);
+    assert(ST->rec6_swapped == open);
+    assert(ST->nctg_swapped == open);
+    assert(g_nctg_101_ptr ==
+           (open ? VA(&z52_hv_nctg_101_wrap)
+                 : FW_HV_NCTG_101_STOCK_VA));
+
+    assert(hv_rd16(FW_OG_REC6_VA + 6ULL) == 6064u);
+    assert(hv_rd16(FW_OG_REC6_VA + 0x002ULL) == rows);
+    assert(hv_rd16(FW_OG_REC6_VA + 0x19EULL) == rows);
+    assert(hv_rd16(FW_OG_REC6_VA + 0x1F4ULL) == rows);
+    assert(memcmp(g_rec6 + 0x202, block, 16u) == 0);
+
+    /* A valid FX 6K plan must respect the current pool ownership. */
+    memcpy(original_rec6, g_rec6, sizeof(g_rec6));
+
+    regs[2] = VA(spec);
+    z52_hv_plan_before(regs);
+    assert(ST->saved_plan_spec[g_cpu] ==
+           (open ? VA(spec) : 0ULL));
+
+    regs[0] = FW_OG_REC6_VA;
+    z52_hv_plan_after(regs);
+
+    assert(regs[0] == FW_OG_REC6_VA);
+    assert(ST->saved_plan_spec[g_cpu] == 0ULL);
+    assert(ST->rec6_swapped == open);
+    assert(memcmp(original_rec6, g_rec6, sizeof(g_rec6)) == 0);
+    assert(ST->sensor_fixes == fixes + open);
+
+    regs[0] = VA(spec);
+    regs[1] = VA(dims);
+    z52_hv_dims_before(regs);
+
+    regs[0] = 1ULL;
+    z52_hv_dims_after(regs);
+
+    assert(dims[0] == 6064u);
+    assert(dims[1] == rows);
+    assert(ST->sensor_fixes == fixes + 2u * open);
+
+    /* Seed both copies with the stock sensor geometry. */
+    hv_wr16(FW_OG_SENS_COPY1_VA + 6ULL, 6064u);
+    hv_wr16(FW_OG_SENS_COPY1_VA + 2ULL, 3432u);
+    hv_wr16(FW_OG_SENS_COPY2_VA + 2ULL, 3432u);
+    hv_wr16(FW_OG_SENS_COPY2_VA + 0x58ULL, 3432u);
+    memcpy(g_sens2 + 0x66, g_blk_stock, 16u);
+
+    memcpy(original_sens1, g_sens1, sizeof(g_sens1));
+    memcpy(original_sens2, g_sens2, sizeof(g_sens2));
+
+    regs[0] = FW_OG_SENS_COPY2_VA;
+    regs[1] = FW_OG_REC6_VA + 0x19CULL;
+    regs[2] = FW_OG_SENS_COPY2_LEN;
+
+    z52_hv_sens_copy_before(regs);
+    z52_hv_sens_copy_after(regs);
+
+    assert(hv_rd16(FW_OG_SENS_COPY1_VA + 2ULL) == rows);
+    assert(hv_rd16(FW_OG_SENS_COPY2_VA + 2ULL) == rows);
+    assert(hv_rd16(FW_OG_SENS_COPY2_VA + 0x58ULL) == rows);
+    assert(memcmp(g_sens2 + 0x66, block, 16u) == 0);
+    assert(ST->sensor_fixes == fixes + 3u * open);
+
+    if (!open) {
+        assert(memcmp(original_sens1, g_sens1,
+                      sizeof(g_sens1)) == 0);
+        assert(memcmp(original_sens2, g_sens2,
+                      sizeof(g_sens2)) == 0);
+    }
+
+    memset(regs, 0, sizeof(regs));
+    regs[1] = 3240ULL;
+    regs[2] = 2160ULL;
+    regs[3] = 3240ULL;
+    regs[14] = 14ULL;
+    regs[16] = 3402ULL;
+    regs[17] = 5760ULL;
+    regs[20] = 3432ULL;
+
+    z52_hv_size_6k_tail(regs);
+
+    assert(regs[1] == (open ? 3840ULL : 3240ULL));
+    assert(regs[2] == (open ? 2560ULL : 2160ULL));
+    assert(regs[3] == (open ? 3840ULL : 3240ULL));
+    assert(regs[14] == (open ? 4ULL : 14ULL));
+    assert(regs[16] == (open ? 4032ULL : 3402ULL));
+    assert(regs[17] == 5760ULL);
+    assert(regs[20] == rows);
+    assert(ST->sensor_fixes == fixes + 4u * open);
+
+    regs[0] = VA(cls);
+    z52_hv_cls_before(regs);
+
+    regs[0] = 9ULL;
+    z52_hv_cls_after(regs);
+
+    assert(regs[0] == (open ? 8ULL : 9ULL));
+    assert(ST->sensor_fixes == fixes + 5u * open);
+
+    /* The encoder pair must agree with the frontend geometry. */
+    regs[0] = FW_HV_SIZE_UHD;
+    z52_hv_pair_before(regs);
+
+    uint16_t stock_pair[2] = {3840u, 2160u};
+    regs[0] = VA(stock_pair);
+    z52_hv_pair_after(regs);
+
+    if (!open) {
+        assert(regs[0] == VA(stock_pair));
+    }
+
+    assert(hv_rd16(regs[0]) == 3840u);
+    assert(hv_rd16(regs[0] + 2ULL) ==
+           (open ? 2560u : 2160u));
+
+    /* Check refresh before the window callback consumes the change. */
+    assert(ST->window_og == 0u);
+    regs[24] = 0x10ULL;
+    z52_hv_view_mask_before(regs);
+    assert(regs[24] == (open ? 0x18ULL : 0x10ULL));
+
+    regs[0] = 1ULL;
+    regs[1] = 1ULL;
+    z52_hv_window_before(regs);
+
+    assert(regs[0] == 1ULL);
+    assert(regs[1] == (open ? 0ULL : 1ULL));
+    assert(ST->window_og == open);
+    assert(ST->window_fixes == windows + open);
+
+    regs[24] = 0x20ULL;
+    z52_hv_view_mask_before(regs);
+    assert(regs[24] == 0x20ULL);
+}
+
+static void test_dx_guard_in_compare_and_apply(void) {
+    reset_fixture();
+    g_img_area = FW_HV_IMG_AREA_FX;
+    open_session();
+    apply_cfg();
+
+    assert(ST->applied_og == 1u);
+    assert(ST->rec6_swapped == 1u);
+    assert(ST->nctg_swapped == 1u);
+    assert(ST->dx_blocked == 0u);
+    assert(ST->replan_needed == 0u);
+    assert(hv_rd16(FW_OG_REC6_VA + 0x002ULL) == 4040u);
+    assert(g_nctg_101_ptr == VA(&z52_hv_nctg_101_wrap));
+
+    /* Automatic DX crop can differ from the FX menu selection. */
+    set_cfg(3u, 3u);
+    assert(g_img_area == FW_HV_IMG_AREA_FX);
+    assert(compare_cfg(0ULL) == 1ULL);
+    assert(ST->dx_blocked == 1u);
+    assert(ST->replan_mark == 1u);
+    assert(ST->replan_requests == 1u);
+    assert(ST->applied_og == 1u);
+    assert(z52_hv_frontend_active(ST) == 0u);
+    assert(compare_cfg(0ULL) == 0ULL);
+
+    apply_cfg();
+
+    assert(ST->dx_blocked == 1u);
+    assert(ST->latch == 0u);
+    assert(ST->token == 0u);
+    assert(ST->applied_og == 0u);
+    assert(ST->rec6_swapped == 0u);
+    assert(ST->nctg_swapped == 0u);
+    assert(ST->replan_needed == 0u);
+    assert(ST->replan_mark == 0u);
+    assert(g_nctg_101_ptr == FW_HV_NCTG_101_STOCK_VA);
+    assert(hv_rd16(FW_OG_REC6_VA + 0x002ULL) == 3432u);
+
+    check_frontend_geometry(0u);
+
+    z52_hv_menu_pick(1u);
+    assert(ST->dx_blocked == 1u);
+    assert(ST->replan_needed == 1u);
+    assert(z52_hv_is_eligible(ST) == 0u);
+    assert(compare_cfg(0ULL) == 0ULL);
+    assert(ST->replan_mark == 0u);
+    assert(ST->replan_requests == 1u);
+
+    z52_hv_menu_pick(0u);
+    assert(ST->dx_blocked == 1u);
+    z52_hv_menu_pick(1u);
+    assert(ST->dx_blocked == 1u);
+    assert(compare_cfg(0ULL) == 0ULL);
+
+    /* Compare observes the incoming FX crop and permits one retry. */
+    set_cfg(FW_HV_CFG_AREA_FX, 3u);
+    assert(compare_cfg(0ULL) == 1ULL);
+    assert(ST->dx_blocked == 0u);
+    assert(z52_hv_is_eligible(ST) == 1u);
+    assert(ST->latch == 0u);
+    assert(ST->replan_mark == 1u);
+    assert(compare_cfg(0ULL) == 0ULL);
+
+    /* Apply must refresh the crop independently of compare. */
+    set_cfg(3u, 3u);
+    apply_cfg();
+    assert(ST->dx_blocked == 1u);
+    assert(ST->applied_og == 0u);
+
+    set_cfg(FW_HV_CFG_AREA_FX, 3u);
+    apply_cfg();
+    assert(ST->dx_blocked == 0u);
+    assert(z52_hv_is_eligible(ST) == 1u);
+    assert(ST->latch == 0u);
+    assert(ST->applied_og == 0u);
+    assert(ST->rec6_swapped == 0u);
+    assert(ST->replan_needed == 0u);
+}
+
+static void test_no_half_switch_without_pool50_latch(void) {
+    reset_fixture();
+    z52_hv_menu_pick(0u);
+    apply_cfg();
+
+    /* Stock LiveView already owns a five-slot Pool 0x50. */
+    g_hv_flag = 1u;
+    hv_wr32(VA(g_pool_node) + 0x10ULL,
+            FW_HV_SLOT_STOCK * FW_HV_COUNT_STOCK);
+    hv_wr32(VA(g_pool_node) + 0x18ULL, FW_HV_SLOT_STOCK);
+    hv_wr32(VA(g_pool_node) + 0x1CULL, FW_HV_COUNT_STOCK);
+
+    assert(ST->latch == 0u);
+    assert(ST->applied_og == 0u);
+    assert(ST->replan_needed == 0u);
+
+    z52_hv_menu_pick(1u);
+
+    assert(z52_hv_is_eligible(ST) == 1u);
+    assert(z52_hv_frontend_active(ST) == 0u);
+    assert(ST->replan_needed == 1u);
+    assert(ST->replan_mark == 0u);
+
+    assert(compare_cfg(0ULL) == 1ULL);
+    assert(ST->replan_mark == 1u);
+    assert(ST->replan_requests == 1u);
+    assert(compare_cfg(0ULL) == 0ULL);
+    assert(ST->replan_requests == 1u);
+
+    reject_reservation(VA(g_cfg), 5u);
+
+    assert(g_hv_flag == 1u);
+    assert(ST->latch == 0u);
+    assert(ST->token == 0u);
+    assert(ST->resv_fixes == 0u);
+    assert(z52_hv_frontend_active(ST) == 0u);
+
+    apply_cfg();
+
+    assert(ST->latch == 0u);
+    assert(ST->applied_og == 0u);
+    assert(ST->rec6_swapped == 0u);
+    assert(ST->nctg_swapped == 0u);
+    assert(ST->replan_needed == 0u);
+    assert(ST->replan_mark == 0u);
+    assert(hv_rd16(FW_OG_REC6_VA + 0x002ULL) == 3432u);
+    assert(g_nctg_101_ptr == FW_HV_NCTG_101_STOCK_VA);
+
+    assert(compare_cfg(0ULL) == 0ULL);
+    z52_hv_tick();
+    assert(compare_cfg(0ULL) == 0ULL);
+    assert(ST->replan_requests == 1u);
+    assert(ST->replan_needed == 0u);
+
+    check_frontend_geometry(0u);
+
+    /* Stock releases the pool and the next reservation latches. */
+    g_hv_flag = 0u;
+    setup_node();
+    open_session();
+
+    assert(ST->latch == 1u);
+    assert(ST->resv_fixes == 1u);
+    assert(ST->applied_og == 0u);
+    assert(ST->rec6_swapped == 0u);
+    assert(ST->replan_needed == 1u);
+    assert(ST->replan_mark == 0u);
+
+    assert(compare_cfg(0ULL) == 1ULL);
+    assert(ST->replan_mark == 2u);
+    assert(ST->replan_requests == 2u);
+    assert(compare_cfg(0ULL) == 0ULL);
+
+    apply_cfg();
+
+    assert(ST->applied_og == 1u);
+    assert(ST->rec6_swapped == 1u);
+    assert(ST->nctg_swapped == 1u);
+    assert(ST->replan_needed == 0u);
+    assert(ST->replan_mark == 0u);
+    assert(hv_rd16(FW_OG_REC6_VA + 0x002ULL) == 4040u);
+    assert(g_nctg_101_ptr == VA(&z52_hv_nctg_101_wrap));
+    assert(compare_cfg(0ULL) == 0ULL);
+
+    check_frontend_geometry(1u);
+}
+
+static void test_window_og_reset_on_leaving_h265(void) {
+    reset_fixture();
+    open_session();
+    apply_cfg();
+
+    uint64_t regs[32] = {0};
+
+    assert(ST->applied_og == 1u);
+
+    regs[0] = 1ULL;
+    regs[1] = 1ULL;
+    z52_hv_window_before(regs);
+
+    assert(regs[1] == 0ULL);
+    assert(ST->window_og == 1u);
+
+    /* Path A: H.265 3:2 -> N-RAW -> H.265 3:2. */
+    g_vft = 6u;
+    regs[0] = 1ULL;
+    regs[1] = 1ULL;
+    z52_hv_window_before(regs);
+
+    assert(ST->window_og == 0u);
+    assert(regs[1] == 1ULL);
+
+    ST->window_og = 1u;
+    z52_hv_tick();
+    assert(ST->window_og == 0u);
+
+    ST->window_og = 1u;
+    set_cfg(FW_HV_CFG_AREA_FX, 6u);
+    regs[0] = VA(g_cfg);
+    z52_hv_apply_release(regs);
+
+    assert(ST->window_og == 0u);
+    assert(ST->latch == 0u);
+    assert(ST->applied_og == 0u);
+    assert(ST->rec6_swapped == 0u);
+    assert(ST->nctg_swapped == 0u);
+
+    g_vft = 3u;
+    set_cfg(FW_HV_CFG_AREA_FX, 3u);
+    g_hv_flag = 0u;
+    open_session();
+    apply_cfg();
+
+    assert(ST->applied_og == 1u);
+    assert(ST->window_og == 0u);
+
+    regs[24] = 0x10ULL;
+    z52_hv_view_mask_before(regs);
+    assert(regs[24] == 0x18ULL);
+
+    regs[0] = 1ULL;
+    regs[1] = 1ULL;
+    z52_hv_window_before(regs);
+
+    assert(regs[1] == 0ULL);
+    assert(ST->window_og == 1u);
+
+    /* Path B: Photo mode retains the H.265 movie file type. */
+    g_shoot_mode = 0u;
+    assert(g_vft == 3u);
+
+    regs[0] = 0ULL;
+    regs[1] = 0ULL;
+    z52_hv_window_before(regs);
+
+    assert(ST->window_og == 0u);
+    assert(regs[0] == 0ULL);
+    assert(regs[1] == 0ULL);
+
+    ST->window_og = 1u;
+    z52_hv_tick();
+    assert(ST->window_og == 0u);
+
+    ST->window_og = 1u;
+    assert(hv_rd32(VA(g_cfg) + 0x38CULL) == 3u);
+    regs[0] = VA(g_cfg);
+    z52_hv_apply_release(regs);
+
+    assert(ST->window_og == 0u);
+    assert(ST->latch == 0u);
+    assert(ST->applied_og == 0u);
+    assert(ST->rec6_swapped == 0u);
+    assert(ST->nctg_swapped == 0u);
+
+    g_shoot_mode = 1u;
+    g_hv_flag = 0u;
+    open_session();
+    apply_cfg();
+
+    assert(ST->applied_og == 1u);
+    assert(ST->window_og == 0u);
+
+    regs[24] = 0x20ULL;
+    z52_hv_view_mask_before(regs);
+    assert(regs[24] == 0x28ULL);
+}
+
 int main(void) {
     test_abi_and_persistence();
     test_eligibility();
@@ -2022,6 +2489,9 @@ int main(void) {
     test_replan_and_window();
     test_pair_readout_and_rate();
     test_shared_sensor_hooks();
+    test_dx_guard_in_compare_and_apply();
+    test_no_half_switch_without_pool50_latch();
+    test_window_og_reset_on_leaving_h265();
 
     printf("H265_OG_HOST_OK\n");
     return 0;
@@ -2039,6 +2509,8 @@ int main(void) {
                 "z52_settings.h",
                 "z52_og_addrs.h",
                 "z52_mem.h",
+                "z52_rtos.h",
+                "z52_cam_state.h",
                 "z52_ram_slots.h",
             ):
                 (mock_dir / header).write_text(
