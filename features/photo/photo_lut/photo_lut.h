@@ -26,6 +26,19 @@
 #define Z52_PHOTO_LUT_STRENGTH_100  3u
 #define Z52_PHOTO_LUT_STRENGTH_MAX  3u
 
+/* Optional per-slot custom base Picture Control sidecar (SD:/Z52/LIB/PHOTO/Sxx.ZPC) */
+#define Z52_PHOTO_LUT_BASE_NEUTRAL  0u  /* Neutral recipe or optional Sxx.ZPC sidecar */
+#define Z52_PHOTO_LUT_BASE_STOCK    1u  /* Respect camera's native Nikon Picture Control */
+#define Z52_ZPC_MAGIC               0x3143505Au /* "ZPC1" LE */
+#define Z52_ZPC_VERSION             1u
+#define Z52_ZPC_FLAG_RECIPE         (1u << 0)
+#define Z52_ZPC_FLAG_CURVE          (1u << 1)
+#define Z52_ZPC_HDR_SIZE            64u
+#define Z52_ZPC_RECIPE_SIZE         FW_PC_RECIPE_SIZE
+#define Z52_ZPC_CURVE_SIZE          FW_PC_CURVE_BLOCK_SIZE
+#define Z52_ZPC_PAYLOAD_SIZE        (Z52_ZPC_RECIPE_SIZE + Z52_ZPC_CURVE_SIZE) /* 922 B */
+#define Z52_ZPC_FILE_SIZE           (Z52_ZPC_HDR_SIZE + Z52_ZPC_PAYLOAD_SIZE)  /* 986 B */
+
 #define Z52_PHOTO_LUT_ALPHA         0xD1u
 #define Z52_PHOTO_LUT_TICK_DIV      14u
 #define Z52_PHOTO_LUT_DEDUP_TICKS   4u
@@ -90,6 +103,8 @@ const char *z52_photo_lut_menu_option_label(uint32_t row);
 const char *z52_photo_lut_menu_short_label(uint32_t idx);
 uint32_t    z52_photo_lut_strength_menu_get(void);
 void        z52_photo_lut_strength_menu_pick(uint32_t idx);
+uint32_t    z52_photo_lut_base_menu_get(void);
+void        z52_photo_lut_base_menu_pick(uint32_t mode);
 void        z52_photo_lut_select_slot(uint32_t row);
 
 uint32_t    z52_photo_lut_mgr_menu_get(void);

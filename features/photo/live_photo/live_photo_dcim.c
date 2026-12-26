@@ -225,8 +225,11 @@ int z52_lp_find_still_jpeg(z52_live_photo_state_t *st, uint32_t file_id,
             *out_drive = drive;
             return 0;
         }
+        /* Exact DCF coordinate failed (deleted photo or unmounted card): NEVER fall back to
+         * an unrelated photo and unlink/overwrite its companions. */
+        return -5;
     }
-    /* Fallback to latest scan on mounted slot if file_id was non-DCF */
+    /* Fallback to latest scan on mounted slot ONLY if file_id was non-DCF */
     drive = (z52_fs_mount_gen('A') & 1u) ? 'A' : ((z52_fs_mount_gen('B') & 1u) ? 'B' : 'A');
     if ((z52_fs_mount_gen(drive) & 1u) == 0u) return -3;
     if (lp_scan_dcim_jpeg(st, drive, 0u, 0u, out_path, out_digits) != 0) return -4;

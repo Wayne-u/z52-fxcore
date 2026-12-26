@@ -41,20 +41,73 @@ static int16_t decode_sample(const uint8_t *p, uint16_t bits) {
     return (int16_t)((uint16_t)p[1] | ((uint16_t)p[2] << 8u));
 }
 
-static int32_t wav_open_rel(const char *rel, char pref_drive, char *out_drv) {
-    char drives[4];
-    uint32_t nd = 0u;
-    if (pref_drive == 'A' || pref_drive == 'B' || pref_drive == 'Q') {
-        drives[nd++] = pref_drive;
+static void wr_u32_le(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8u) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16u) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24u) & 0xFFu);
+}
+
+static void wr_u16_le(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8u) & 0xFFu);
+}
+
+static void zsm_unpack_header(const uint8_t *raw, z52_zsm_header_t *h) {
+    h->magic        = rd_u32_le(raw + 0u);
+    h->version      = rd_u16_le(raw + 4u);
+    h->flags        = rd_u16_le(raw + 6u);
+    h->pcm_bytes    = rd_u32_le(raw + 8u);
+    h->pcm_crc32    = rd_u32_le(raw + 12u);
+    for (uint32_t i = 0u; i < Z52_ZSM_NAME_MAX; i++)  h->name[i] = (char)raw[16u + i];
+    for (uint32_t i = 0u; i < Z52_ZSM_SHORT_MAX; i++) h->short_name[i] = (char)raw[40u + i];
+    h->src_rate     = rd_u32_le(raw + 48u);
+    h->src_channels = rd_u16_le(raw + 52u);
+    h->src_bits     = rd_u16_le(raw + 54u);
+    for (uint32_t i = 0u; i < 2u; i++)                h->reserved[i] = rd_u32_le(raw + 56u + i * 4u);
+}
+
+static void zsm_pack_header(uint8_t *raw, const z52_zsm_header_t *h) {
+    for (uint32_t i = 0u; i < Z52_ZSM_HDR_SIZE; i++) raw[i] = 0u;
+    wr_u32_le(raw + 0u,  h->magic);
+    wr_u16_le(raw + 4u,  h->version);
+    wr_u16_le(raw + 6u,  h->flags);
+    wr_u32_le(raw + 8u,  h->pcm_bytes);
+    wr_u32_le(raw + 12u, h->pcm_crc32);
+    for (uint32_t i = 0u; i < Z52_ZSM_NAME_MAX; i++)  raw[16u + i] = (uint8_t)h->name[i];
+    for (uint32_t i = 0u; i < Z52_ZSM_SHORT_MAX; i++) raw[40u + i] = (uint8_t)h->short_name[i];
+    wr_u32_le(raw + 48u, h->src_rate);
+    wr_u16_le(raw + 52u, h->src_channels);
+    wr_u16_le(raw + 54u, h->src_bits);
+}
+
+static int wav_slot_ready(char drv) {
+    if (drv != 'A' && drv != 'B') return 0;
+    if ((z52_fs_mount_gen(drv) & 1u) == 0u) return 0;
+#if defined(__aarch64__)
+    uint32_t slot = (drv == 'B') ? 1u : 0u;
+    if (*(const volatile uint8_t *)(uintptr_t)(FW_SD_SLOT_INIT_DONE_VA + (uint64_t)slot) == 0u) {
+        return 0;
     }
-    static const char k_all[3] = { 'A', 'B', 'Q' };
-    for (uint32_t i = 0u; i < 3u; i++) {
-        if (k_all[i] != pref_drive) {
-            drives[nd++] = k_all[i];
-        }
+#endif
+    return 1;
+}
+
+static int32_t wav_open_rel(const char *rel, char pref_drive, char *out_drv) {
+    char drives[2];
+    uint32_t nd = 0u;
+    if (pref_drive == 'A' || pref_drive == 'B') {
+        drives[nd++] = pref_drive;
+    } else if (pref_drive == 'Q') {
+        /* Native firmware FS cannot open QSD2 virtual files directly. */
+        return -1;
+    } else {
+        drives[nd++] = 'A';
+        drives[nd++] = 'B';
     }
     char full[112];
     for (uint32_t i = 0u; i < nd; i++) {
+        if (!wav_slot_ready(drives[i])) continue;
         full[0] = drives[i];
         full[1] = ':';
         full[2] = '\\';
@@ -104,10 +157,9 @@ int32_t z52_wav_import_to_slot(
         return Z52_WAV_ERR_OPEN;
     }
 
-    /* Full 16 KiB shared scratch used as streaming input buffer; caller's zsm_staging
-     * (Z52_ZSM_FILE_SIZE_MAX = 96,064 B) receives 64 B header + up to 500 ms PCM. */
+    /* Stay strictly inside Z52_LUT_SCRATCH_SIZE (16,380 B) AND below Z52_FS_DIR_CTX_VA (+0x3FC0). */
     uint8_t *wav_buf = (uint8_t *)(uintptr_t)Z52_LUT_SCRATCH_VA;
-    const uint32_t wav_cap = 16384u;
+    const uint32_t wav_cap = 0x3FC0u;
 
     char rel[96];
     z52_strlcpy(rel, "IMPORT\\SOUND\\", sizeof(rel));
@@ -140,6 +192,7 @@ int32_t z52_wav_import_to_slot(
 
     uint16_t audio_fmt = 0u, channels = 0u, bits = 0u;
     uint32_t sample_rate = 0u;
+    int have_fmt = 0, have_data = 0;
     uint32_t data_off = 0u, data_bytes = 0u;
     uint32_t pos = 12u;
     while (pos + 8u <= rd_len) {
@@ -151,17 +204,23 @@ int32_t z52_wav_import_to_slot(
             channels    = rd_u16_le(wav_buf + cbody + 2u);
             sample_rate = rd_u32_le(wav_buf + cbody + 4u);
             bits        = rd_u16_le(wav_buf + cbody + 14u);
+            have_fmt    = 1;
         } else if (cid == 0x61746164u) { /* "data" */
-            data_off = cbody;
+            data_off   = cbody;
             data_bytes = csz;
+            have_data  = 1;
+        }
+        if (have_fmt && have_data) {
             break;
         }
+        if (csz > 0xFFFFFFF6u) break; /* Prevent uint32 wraparound on 8 + csz + (csz & 1) */
         uint32_t step = 8u + csz + (csz & 1u);
-        if (step < 8u || pos + step <= pos) break;
+        if (step < 8u || pos > 0xFFFFFFFFu - step) break;
         pos += step;
     }
 
-    if (audio_fmt != 1u || (channels != 1u && channels != 2u) ||
+    if (!have_fmt || !have_data ||
+        audio_fmt != 1u || (channels != 1u && channels != 2u) ||
         (bits != 8u && bits != 16u && bits != 24u) ||
         sample_rate < 8000u || sample_rate > 192000u ||
         data_off == 0u || data_off >= rd_len) {
@@ -311,22 +370,23 @@ int32_t z52_wav_import_to_slot(
 
     uint32_t out_pcm_bytes = out_frames * 4u;
 
-    /* Populate 64-byte .ZSM header */
-    z52_zsm_header_t *hdr = (z52_zsm_header_t *)zsm_staging;
-    for (uint32_t k = 0u; k < Z52_ZSM_HDR_SIZE; k++) zsm_staging[k] = 0u;
-    hdr->magic        = Z52_ZSM_MAGIC;
-    hdr->version      = Z52_ZSM_VERSION;
-    hdr->flags        = 0u;
-    hdr->pcm_bytes    = out_pcm_bytes;
-    hdr->pcm_crc32    = z52_crc32(dst_pcm, out_pcm_bytes);
-    hdr->src_rate     = sample_rate;
-    hdr->src_channels = channels;
-    hdr->src_bits     = bits;
-    z52_format_display_name(item->name, hdr->name, sizeof(hdr->name), Z52_STR_DISPLAY_NAME_MAX, 1);
-    z52_make_short_name(hdr->name, hdr->short_name, sizeof(hdr->short_name));
+    /* Populate 64-byte .ZSM header without strict-aliasing / alignment casts */
+    z52_zsm_header_t hdr;
+    for (uint32_t k = 0u; k < (uint32_t)sizeof(hdr); k++) ((uint8_t *)&hdr)[k] = 0u;
+    hdr.magic        = Z52_ZSM_MAGIC;
+    hdr.version      = Z52_ZSM_VERSION;
+    hdr.flags        = 0u;
+    hdr.pcm_bytes    = out_pcm_bytes;
+    hdr.pcm_crc32    = z52_crc32(dst_pcm, out_pcm_bytes);
+    hdr.src_rate     = sample_rate;
+    hdr.src_channels = channels;
+    hdr.src_bits     = bits;
+    z52_format_display_name(item->name, hdr.name, sizeof(hdr.name), Z52_STR_DISPLAY_NAME_MAX, 1);
+    z52_make_short_name(hdr.name, hdr.short_name, sizeof(hdr.short_name));
+    zsm_pack_header(zsm_staging, &hdr);
 
-    if (out_name && out_name_cap > 0u) z52_strlcpy(out_name, hdr->name, out_name_cap);
-    if (out_short && out_short_cap > 0u) z52_strlcpy(out_short, hdr->short_name, out_short_cap);
+    if (out_name && out_name_cap > 0u) z52_strlcpy(out_name, hdr.name, out_name_cap);
+    if (out_short && out_short_cap > 0u) z52_strlcpy(out_short, hdr.short_name, out_short_cap);
 
     /* Ensure SD:/Z52/LIB/SOUND exists and write Sxx.ZSM */
     char dst_path[48];
@@ -360,11 +420,12 @@ int32_t z52_zsm_read_header(uint32_t slot, z52_zsm_header_t *out_hdr) {
     z52_lut_scratch_unlock();
 
     if (rd != Z52_ZSM_HDR_SIZE) return Z52_WAV_ERR_OPEN;
-    const z52_zsm_header_t *h = (const z52_zsm_header_t *)buf;
-    if (!zsm_header_valid(h)) {
+    z52_zsm_header_t h;
+    zsm_unpack_header(buf, &h);
+    if (!zsm_header_valid(&h)) {
         return Z52_WAV_ERR_FORMAT;
     }
-    *out_hdr = *h;
+    *out_hdr = h;
     out_hdr->name[Z52_ZSM_NAME_MAX - 1u] = '\0';
     out_hdr->short_name[Z52_ZSM_SHORT_MAX - 1u] = '\0';
     return Z52_WAV_OK;
@@ -384,17 +445,18 @@ int32_t z52_zsm_load_slot(
     if (rc != Z52_FS_OK || rd < Z52_ZSM_HDR_SIZE + 4u) {
         return Z52_WAV_ERR_OPEN;
     }
-    const z52_zsm_header_t *h = (const z52_zsm_header_t *)zsm_staging;
-    if (!zsm_header_valid(h) || rd != Z52_ZSM_HDR_SIZE + h->pcm_bytes) {
+    z52_zsm_header_t h;
+    zsm_unpack_header(zsm_staging, &h);
+    if (!zsm_header_valid(&h) || rd != Z52_ZSM_HDR_SIZE + h.pcm_bytes) {
         return Z52_WAV_ERR_FORMAT;
     }
     const uint8_t *pcm = zsm_staging + Z52_ZSM_HDR_SIZE;
-    if (z52_crc32(pcm, h->pcm_bytes) != h->pcm_crc32) {
+    if (z52_crc32(pcm, h.pcm_bytes) != h.pcm_crc32) {
         return Z52_WAV_ERR_CRC;
     }
-    if (out_pcm_bytes) *out_pcm_bytes = h->pcm_bytes;
+    if (out_pcm_bytes) *out_pcm_bytes = h.pcm_bytes;
     if (out_hdr) {
-        *out_hdr = *h;
+        *out_hdr = h;
         out_hdr->name[Z52_ZSM_NAME_MAX - 1u] = '\0';
         out_hdr->short_name[Z52_ZSM_SHORT_MAX - 1u] = '\0';
     }

@@ -25,11 +25,11 @@ class FalseColorFeature(Feature):
                 stage="pre_display_pixel",
                 access="read_write",
                 resource="lv_yuv_buf",
-                shoot_modes=("video",),
+                shoot_modes=("photo", "video"),
                 priority=10,
                 arbitration="exclusive_priority",
                 callback_fn="z52_lv_pipe_task_submit_before",
-                purpose="Video LiveView False Color (highest priority over Video 3D LUT)",
+                purpose="LiveView False Color (Photo+Video; highest priority over Photo FX & Video 3D LUT)",
             ),
         )
 
@@ -44,6 +44,16 @@ class FalseColorFeature(Feature):
                 default=0,
                 min_val=0,
                 max_val=2,
+            ),
+            SettingSpec(
+                key_id=0x0102,
+                key="false_color.photo_en",
+                c_name="false_color_photo_en",
+                value_type="u8",
+                storage="snor",
+                default=0,
+                min_val=0,
+                max_val=1,
             ),
         )
 
@@ -70,5 +80,25 @@ class FalseColorFeature(Feature):
                 after_stock_row=9,
                 category="display",
                 target="video",
-            )
+            ),
+            PageSpec(
+                id="false_color_photo",
+                title=Text("照片伪色", "Photo false color"),
+                widget=ChoiceWidget(
+                    options=(
+                        Text("关闭", "OFF"),
+                        Text("开启", "ON"),
+                    ),
+                    short_options=(
+                        Text("关", "OFF"),
+                        Text("开", "ON"),
+                    ),
+                    get_fn="z52_false_color_photo_menu_get",
+                    pick_fn="z52_false_color_photo_menu_pick",
+                    setting_key="false_color.photo_en",
+                ),
+                after_stock_row=16,
+                category="display",
+                target="photo",
+            ),
         ]

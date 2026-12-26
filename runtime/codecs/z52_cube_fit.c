@@ -99,7 +99,9 @@ static int cf_parse_f32(const char *s, const char **end_out, float *val_out) {
     if ((*s < '0' || *s > '9') && *s != '.') return 0;
 
     uint32_t ipart = 0u;
+    int has_digit = 0;
     while (*s >= '0' && *s <= '9') {
+        has_digit = 1;
         if (ipart < 10000000u) ipart = ipart * 10u + (uint32_t)(*s - '0');
         s++;
     }
@@ -108,16 +110,19 @@ static int cf_parse_f32(const char *s, const char **end_out, float *val_out) {
         s++;
         float scale = 0.1f;
         while (*s >= '0' && *s <= '9') {
+            has_digit = 1;
             val += (float)(*s - '0') * scale;
             scale *= 0.1f;
             s++;
         }
     }
+    if (!has_digit) return 0;
     if (*s == 'e' || *s == 'E') {
         s++;
         int eneg = 0;
         if (*s == '-') { eneg = 1; s++; }
         else if (*s == '+') { s++; }
+        if (*s < '0' || *s > '9') return 0;
         int expv = 0;
         while (*s >= '0' && *s <= '9') {
             if (expv < 30) expv = expv * 10 + (*s - '0');
@@ -132,14 +137,16 @@ static int cf_parse_f32(const char *s, const char **end_out, float *val_out) {
     return 1;
 }
 
-static int cf_starts_with_nocase(const char *s, const char *pfx) {
-    while (*pfx) {
+static int cf_keyword_match(const char *s, const char *kw, const char **after_out) {
+    while (*kw) {
         char a = *s++;
-        char b = *pfx++;
+        char b = *kw++;
         if (a >= 'a' && a <= 'z') a = (char)(a - ('a' - 'A'));
         if (b >= 'a' && b <= 'z') b = (char)(b - ('a' - 'A'));
         if (a != b) return 0;
     }
+    if (*s != ' ' && *s != '\t' && *s != '\0') return 0;
+    if (after_out) *after_out = s;
     return 1;
 }
 
@@ -147,7 +154,12 @@ typedef struct cf_cube_parser {
     uint32_t size;
     uint32_t total;
     uint32_t seen;
+    int32_t  err;
+    uint8_t  has_domain;
+    uint8_t  line_overflow;
     uint8_t  idx_map[66];  /* maps 0..size-1 -> 0..16, or 0xFF if skipped */
+    float    dom_min[3];
+    float    dom_max[3];
     uint8_t *dst_rgb17;
     char    *out_title;
     uint32_t title_cap;
@@ -170,26 +182,61 @@ static void cf_parser_setup_map(cf_cube_parser_t *p, uint32_t n) {
 }
 
 static void cf_parser_process_line(cf_cube_parser_t *p) {
+    if (p->err != Z52_CUBE_OK) return;
     p->line[p->line_len] = '\0';
     const char *s = p->line;
     while (*s == ' ' || *s == '\t') s++;
     if (*s == '\0' || *s == '#') return;
 
-    if (cf_starts_with_nocase(s, "TITLE")) {
-        s += 5;
-        while (*s == ' ' || *s == '\t') s++;
-        if (p->out_title && p->title_cap > 0u && *s != '\0') {
-            z52_strlcpy(p->out_title, s, p->title_cap);
+    const char *rest = NULL;
+    if (cf_keyword_match(s, "TITLE", &rest)) {
+        while (*rest == ' ' || *rest == '\t') rest++;
+        if (p->out_title && p->title_cap > 0u && *rest != '\0') {
+            z52_strlcpy(p->out_title, rest, p->title_cap);
         }
         return;
     }
-    if (cf_starts_with_nocase(s, "LUT_3D_SIZE")) {
-        s += 11;
-        while (*s == ' ' || *s == '\t') s++;
+    if (cf_keyword_match(s, "LUT_1D_SIZE", &rest)) {
+        p->err = Z52_CUBE_ERR_FORMAT;
+        return;
+    }
+    if (cf_keyword_match(s, "DOMAIN_MIN", &rest)) {
+        float d0 = 0.0f, d1 = 0.0f, d2 = 0.0f;
+        if (!cf_parse_f32(rest, &rest, &d0) || !cf_parse_f32(rest, &rest, &d1) || !cf_parse_f32(rest, &rest, &d2)) {
+            p->err = Z52_CUBE_ERR_FORMAT;
+            return;
+        }
+        p->dom_min[0] = d0; p->dom_min[1] = d1; p->dom_min[2] = d2;
+        p->has_domain |= 1u;
+        return;
+    }
+    if (cf_keyword_match(s, "DOMAIN_MAX", &rest)) {
+        float d0 = 1.0f, d1 = 1.0f, d2 = 1.0f;
+        if (!cf_parse_f32(rest, &rest, &d0) || !cf_parse_f32(rest, &rest, &d1) || !cf_parse_f32(rest, &rest, &d2)) {
+            p->err = Z52_CUBE_ERR_FORMAT;
+            return;
+        }
+        p->dom_max[0] = d0; p->dom_max[1] = d1; p->dom_max[2] = d2;
+        p->has_domain |= 2u;
+        return;
+    }
+    if (cf_keyword_match(s, "LUT_3D_SIZE", &rest)) {
+        if (p->size != 0u) {
+            p->err = Z52_CUBE_ERR_FORMAT; /* Duplicate LUT_3D_SIZE */
+            return;
+        }
+        while (*rest == ' ' || *rest == '\t') rest++;
         uint32_t n = 0u;
-        while (*s >= '0' && *s <= '9') { n = n * 10u + (uint32_t)(*s - '0'); s++; }
-        if (n >= 2u && n <= 65u) {
+        int has_n = 0;
+        while (*rest >= '0' && *rest <= '9') {
+            has_n = 1;
+            n = n * 10u + (uint32_t)(*rest - '0');
+            rest++;
+        }
+        if (has_n && n >= 2u && n <= 65u) {
             cf_parser_setup_map(p, n);
+        } else {
+            p->err = Z52_CUBE_ERR_FORMAT;
         }
         return;
     }
@@ -197,6 +244,12 @@ static void cf_parser_process_line(cf_cube_parser_t *p) {
 
     /* Data triple: R G B (R fastest in Adobe .cube spec!) */
     if ((*s >= '0' && *s <= '9') || *s == '-' || *s == '+' || *s == '.') {
+        float r = 0.0f, g = 0.0f, b = 0.0f;
+        const char *q = s;
+        if (!cf_parse_f32(q, &q, &r) || !cf_parse_f32(q, &q, &g) || !cf_parse_f32(q, &q, &b)) {
+            p->err = Z52_CUBE_ERR_FORMAT;
+            return;
+        }
         uint32_t n = p->size;
         uint32_t idx = p->seen++;
         uint32_t ir = idx % n;
@@ -208,10 +261,18 @@ static void cf_parser_process_line(cf_cube_parser_t *p) {
         uint8_t kb = p->idx_map[ib];
         if (kr == 0xFFu || kg == 0xFFu || kb == 0xFFu) return;
 
-        float r = 0.0f, g = 0.0f, b = 0.0f;
-        const char *q = s;
-        if (!cf_parse_f32(q, &q, &r) || !cf_parse_f32(q, &q, &g) || !cf_parse_f32(q, &q, &b)) {
-            return;
+        if (p->has_domain == 3u) {
+            float sr = p->dom_max[0] - p->dom_min[0];
+            float sg = p->dom_max[1] - p->dom_min[1];
+            float sb = p->dom_max[2] - p->dom_min[2];
+            if (sr > 1e-6f && sg > 1e-6f && sb > 1e-6f) {
+                r = (r - p->dom_min[0]) / sr;
+                g = (g - p->dom_min[1]) / sg;
+                b = (b - p->dom_min[2]) / sb;
+            } else {
+                p->err = Z52_CUBE_ERR_FORMAT;
+                return;
+            }
         }
         uint8_t *dst = p->dst_rgb17 + (((uint32_t)kr * 17u + (uint32_t)kg) * 17u + (uint32_t)kb) * 3u;
         dst[0] = (uint8_t)cf_iround(cf_clamp01(r) * 255.0f);
@@ -221,15 +282,23 @@ static void cf_parser_process_line(cf_cube_parser_t *p) {
 }
 
 static void cf_parser_feed(cf_cube_parser_t *p, const uint8_t *buf, uint32_t len) {
-    for (uint32_t i = 0u; i < len; i++) {
+    for (uint32_t i = 0u; i < len && p->err == Z52_CUBE_OK; i++) {
         char c = (char)buf[i];
         if (c == '\n' || c == '\r') {
+            if (p->line_overflow) {
+                p->err = Z52_CUBE_ERR_FORMAT;
+                p->line_overflow = 0u;
+                p->line_len = 0u;
+                return;
+            }
             if (p->line_len > 0u) {
                 cf_parser_process_line(p);
                 p->line_len = 0u;
             }
         } else if (p->line_len + 1u < sizeof(p->line)) {
             p->line[p->line_len++] = c;
+        } else {
+            p->line_overflow = 1u;
         }
     }
 }
@@ -237,7 +306,10 @@ static void cf_parser_feed(cf_cube_parser_t *p, const uint8_t *buf, uint32_t len
 /* Small grids occupy the low corner of the 17^3 scratch table. Expand
  * backwards so every interpolation reads only still-intact source nodes. */
 static int32_t cf_parser_finish(cf_cube_parser_t *p, uint16_t *out_size) {
+    if (p->err != Z52_CUBE_OK) return p->err;
+    if (p->line_overflow) return Z52_CUBE_ERR_FORMAT;
     if (p->line_len) cf_parser_process_line(p);
+    if (p->err != Z52_CUBE_OK) return p->err;
     if (p->size < 2u || p->seen != p->total) return Z52_CUBE_ERR_FORMAT;
     if (p->size < 17u) {
         float scale = (float)(p->size - 1u) / 256.0f;
@@ -295,7 +367,8 @@ int32_t z52_cf_stream_parse_cube(
         if (cnt > Z52_QEMU_VFS_MAX_FILES) cnt = Z52_QEMU_VFS_MAX_FILES;
         for (uint32_t i = 0u; i < cnt; i++) {
             volatile const z52_qemu_vfs_entry_t *e = &vfs->entries[i];
-            if ((e->flags & Z52_QEMU_VFS_FLAG_VALID) == 0u) continue;
+            if ((e->flags & Z52_QEMU_VFS_FLAG_VALID) == 0u ||
+                (e->flags & Z52_QEMU_VFS_FLAG_DISABLED) != 0u) continue;
             /* Compare case-insensitively */
             uint32_t eq = 1u;
             for (uint32_t k = 0u; k < Z52_QEMU_VFS_PATH_MAX; k++) {
@@ -315,9 +388,19 @@ int32_t z52_cf_stream_parse_cube(
         return Z52_CUBE_ERR_OPEN;
     }
 
-    /* Real SD card: stream in 1,024-byte stack buffer (DMA cache-aligned) */
+    /* Real SD card: validate drive & slot readiness before fw_fs_open() */
+    if (src_drive != 'A' && src_drive != 'B') return Z52_CUBE_ERR_OPEN;
+    if ((z52_fs_mount_gen(src_drive) & 1u) == 0u) return Z52_CUBE_ERR_OPEN;
+#if defined(__aarch64__)
+    {
+        uint32_t sd_slot = (src_drive == 'B') ? 1u : 0u;
+        if (*(const volatile uint8_t *)(uintptr_t)(FW_SD_SLOT_INIT_DONE_VA + (uint64_t)sd_slot) == 0u) {
+            return Z52_CUBE_ERR_OPEN;
+        }
+    }
+#endif
     char full[120];
-    char drv = (src_drive == 'B') ? 'B' : 'A';
+    char drv = src_drive;
     full[0] = drv; full[1] = ':'; full[2] = '\\'; full[3] = '\0';
     z52_strlcat(full, rel, sizeof(full));
 
@@ -332,16 +415,21 @@ int32_t z52_cf_stream_parse_cube(
     if (fd < 0) return Z52_CUBE_ERR_OPEN;
 
     __attribute__((aligned(64))) uint8_t chunk[1024];
+    int32_t read_err = Z52_CUBE_OK;
     for (;;) {
         uint32_t got = 0u;
         z52_fs_dcache_clean(chunk, sizeof(chunk));
         int32_t rrc = fw_fs_read(fd, chunk, sizeof(chunk), &got);
-        if (rrc != 0 || got == 0u) break;
+        if (rrc != 0) { read_err = Z52_CUBE_ERR_OPEN; break; }
+        if (got == 0u) break;
+        if (got > sizeof(chunk)) { read_err = Z52_CUBE_ERR_OPEN; break; }
         z52_fs_dcache_inv(chunk, got);
         cf_parser_feed(&p, chunk, got);
+        if (p.err != Z52_CUBE_OK) break;
         if (p.size >= 2u && p.seen >= p.total) break;
     }
     (void)fw_fs_close(fd);
+    if (read_err != Z52_CUBE_OK) return read_err;
     return cf_parser_finish(&p, out_size);
 }
 

@@ -8,13 +8,19 @@ _Static_assert(sizeof(z52_live_photo_state_t) <= Z52_RAM_LIVE_PHOTO_SIZE,
 
 z52_live_photo_state_t *z52_lp_init_if_needed(void) {
     z52_live_photo_state_t *st = lp_state();
-    if (st->magic != Z52_LIVE_PHOTO_MAGIC) {
-        z52_mem_zero(st, (uint32_t)sizeof(*st));
-        st->magic = Z52_LIVE_PHOTO_MAGIC;
-        st->mode = z52_setting_get_live_photo_mode();
-        if (st->mode > Z52_LIVE_MODE_BOTH) st->mode = Z52_LIVE_MODE_OFF;
-        st->audio_off = z52_setting_get_live_photo_audio_off() ? 1u : 0u;
-        st->shutter_mute_off = z52_setting_get_live_photo_shutter_mute_off() ? 1u : 0u;
+    if (__atomic_load_n(&st->magic, __ATOMIC_ACQUIRE) != Z52_LIVE_PHOTO_MAGIC) {
+        if (__atomic_exchange_n(&st->preempt_lock, 1u, __ATOMIC_ACQ_REL) == 0u) {
+            if (st->magic != Z52_LIVE_PHOTO_MAGIC) {
+                z52_mem_zero(st, (uint32_t)sizeof(*st));
+                st->mode = z52_setting_get_live_photo_mode();
+                if (st->mode > Z52_LIVE_MODE_BOTH) st->mode = Z52_LIVE_MODE_OFF;
+                st->audio_off = z52_setting_get_live_photo_audio_off() ? 1u : 0u;
+                st->shutter_mute_off = z52_setting_get_live_photo_shutter_mute_off() ? 1u : 0u;
+                z52_mem_wmb();
+                __atomic_store_n(&st->magic, Z52_LIVE_PHOTO_MAGIC, __ATOMIC_RELEASE);
+            }
+            __atomic_store_n(&st->preempt_lock, 0u, __ATOMIC_RELEASE);
+        }
     }
     return st;
 }
@@ -73,8 +79,12 @@ static int lp_ring_acquire(z52_live_photo_state_t *st) {
     st->ring_byte_wr = 0u;
     st->frozen_count = 0u;
     st->frozen_ready = 0u;
+    st->lv_mbox.y_va = 0ULL;
+    st->lv_mbox.uv_va = 0ULL;
+    st->lv_mbox.snap_slot = 0u;
     st->lv_mbox.worker_reading_slot = 0xFFFFFFFFu;
     st->lv_mbox.last_tap_us = 0ULL;
+    __atomic_store_n(&st->lv_mbox.seq, 0u, __ATOMIC_RELEASE);
     return 0;
 }
 
@@ -83,6 +93,9 @@ static void lp_ring_release(z52_live_photo_state_t *st) {
     __atomic_store_n(&st->active, 0u, __ATOMIC_SEQ_CST);
     Z52_RTOS_WAIT_UNTIL_US(
         __atomic_load_n(&st->lv_tap_active, __ATOMIC_ACQUIRE) == 0u, 100000ULL, 1u);
+    st->lv_mbox.y_va = 0ULL;
+    st->lv_mbox.uv_va = 0ULL;
+    __atomic_store_n(&st->lv_mbox.seq, 0u, __ATOMIC_RELEASE);
     z52_imb_release(&st->ring_buf);
     st->ring_head = 0u;
     st->ring_byte_wr = 0u;
@@ -100,11 +113,12 @@ static uint8_t *lp_prev_va(const z52_live_photo_state_t *st) {
 static void lp_capture_preview_i420(z52_live_photo_state_t *st) {
     st->frozen_has_prev = 0u;
     uint32_t seq = __atomic_load_n(&st->lv_mbox.seq, __ATOMIC_ACQUIRE);
-    if (seq == 0u || !st->lv_mbox.y_va || !st->lv_mbox.uv_va) return;
+    if (seq == 0u || (seq & 1u) != 0u || !st->lv_mbox.y_va || !st->lv_mbox.uv_va) return;
     uint32_t slot = st->lv_mbox.snap_slot;
     __atomic_store_n(&st->lv_mbox.worker_reading_slot, slot, __ATOMIC_SEQ_CST);
     z52_lp_lv_mbox_t snap = st->lv_mbox;
     if (__atomic_load_n(&st->lv_mbox.seq, __ATOMIC_SEQ_CST) == seq && snap.snap_slot == slot &&
+        snap.y_va && snap.uv_va &&
         snap.width >= 64u && snap.height >= 64u && snap.y_stride >= snap.width && snap.uv_stride >= snap.width) {
         const uint8_t *src_y  = (const uint8_t *)(uintptr_t)snap.y_va;
         const uint8_t *src_uv = (const uint8_t *)(uintptr_t)snap.uv_va;
@@ -162,7 +176,10 @@ static int lp_freeze_window(z52_live_photo_state_t *st) {
     for (uint32_t i = start_idx; i < head && f_cnt < Z52_LIVE_RING_SLOTS; i++) {
         const z52_lp_au_meta_t *src = &st->ring_meta[i % Z52_LIVE_RING_SLOTS];
         uint32_t src_bytes = src->bytes_idr & Z52_LP_AU_LEN_MASK;
-        if (f_off + src_bytes > Z52_LIVE_FROZEN_BYTES) break;
+        if (src_bytes == 0u || src->off > Z52_LIVE_RING_BYTES || src_bytes > Z52_LIVE_RING_BYTES - src->off) {
+            continue;
+        }
+        if (src_bytes > Z52_LIVE_FROZEN_BYTES - f_off) break;
         z52_mem_copy64(frz_va + f_off, ring_va + src->off, src_bytes);
         st->frozen_meta[f_cnt].off = f_off;
         st->frozen_meta[f_cnt].bytes_idr = src->bytes_idr;
@@ -271,6 +288,8 @@ static void lp_mux_ticket(z52_live_photo_state_t *st, uint32_t file_id) {
         z52_mem_copy64(stale + 25, ".JPG", 5u);
         (void)fw_fs_unlink(stale);
     }
+    /* Invalidate playback cache immediately after unlinking stale companions so cancel/failure never serves stale metadata */
+    z52_lp_pb_cache_invalidate(st, file_id);
 
     if (ok && !lp_mux_is_cancelled(st) &&
         (mode == Z52_LIVE_MODE_APPLE || mode == Z52_LIVE_MODE_BOTH)) {
@@ -351,9 +370,10 @@ static int lp_mux_cancel_and_drain(z52_live_photo_state_t *st, uint64_t max_wait
     return (__atomic_load_n(&st->mux_state, __ATOMIC_ACQUIRE) == Z52_LIVE_MUX_IDLE) ? 1 : 0;
 }
 
-static void lp_stop_audio_wait(z52_live_photo_state_t *st, uint64_t max_wait_us) {
-    if (st->aud.phase == Z52_AUD_PHASE_IDLE) return;
+static int lp_stop_audio_wait(z52_live_photo_state_t *st, uint64_t max_wait_us) {
+    if (st->aud.phase == Z52_AUD_PHASE_IDLE) return 1;
     Z52_RTOS_WAIT_UNTIL_US(z52_audio_rec_stop(&st->aud) == 0, max_wait_us, 2u);
+    return (st->aud.phase == Z52_AUD_PHASE_IDLE) ? 1 : 0;
 }
 
 static void lp_worker_step_capture(z52_live_photo_state_t *st, uint64_t now) {
@@ -431,10 +451,10 @@ static void lp_stop_all_worker(z52_live_photo_state_t *st) {
      * instead of racing z52_audio_rec_stop / z52_w5_close / lp_ring_release. */
     __atomic_store_n(&st->worker_busy, 1u, __ATOMIC_RELEASE);
     lp_shutter_mute_apply(st, 0);
-    /* Strictly drain mux_task before ever releasing PID 0x29 ring_desc (zero UAF) */
+    /* Strictly drain mux_task and audio DMA callbacks before releasing PID 0x29 ring_desc (zero UAF) */
     int mux_idle = lp_mux_cancel_and_drain(st, 3000000ULL);
-    lp_stop_audio_wait(st, 400000ULL);
-    if (mux_idle && (__atomic_load_n(&st->active, __ATOMIC_ACQUIRE) || st->ring_buf.desc || st->w5.magic)) {
+    int aud_idle = lp_stop_audio_wait(st, 600000ULL);
+    if (mux_idle && aud_idle && (__atomic_load_n(&st->active, __ATOMIC_ACQUIRE) || st->ring_buf.desc || st->w5.magic)) {
         z52_w5_close(&st->w5);
         lp_ring_release(st);
     }
@@ -470,12 +490,27 @@ static void lp_worker_entry(uintptr_t exinf) {
         }
 
         __atomic_store_n(&st->worker_busy, 1u, __ATOMIC_RELEASE);
+        /* Re-verify preemption / cooldown / mode AFTER publishing worker_busy=1 (closes TOCTOU) */
+        cool_until = __atomic_load_n(&st->preempt_until_us, __ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&st->release_req, __ATOMIC_ACQUIRE) ||
+            st->mode == Z52_LIVE_MODE_OFF ||
+            (cool_until != 0ULL && z52_mem_now_us() < cool_until)) {
+            __atomic_store_n(&st->worker_busy, 0u, __ATOMIC_RELEASE);
+            z52_rtos_sleep_ms(25u);
+            continue;
+        }
 
         if (!__atomic_load_n(&st->active, __ATOMIC_ACQUIRE)) {
+            if (st->aud.phase != Z52_AUD_PHASE_IDLE && !lp_stop_audio_wait(st, 400000ULL)) {
+                __atomic_store_n(&st->worker_busy, 0u, __ATOMIC_RELEASE);
+                z52_rtos_sleep_ms(25u);
+                continue;
+            }
             int rrc = lp_ring_acquire(st);
             int wrc = (rrc == 0) ? z52_w5_open(&st->w5) : 0;
             if (rrc == 0 && wrc == 0) {
                 z52_audio_rec_init(&st->aud, lp_aud_buf_va(st), 0u);
+                last_seq = 0u;
                 __atomic_store_n(&st->active, 1u, __ATOMIC_RELEASE);
                 st->last_idr_us = 0ULL;
                 if ((int32_t)st->last_err < 0) st->last_err = 0u;
@@ -499,8 +534,9 @@ static void lp_worker_entry(uintptr_t exinf) {
              * stop & restart SoundTest capture to re-power codec + mic bias + I2S. */
             if (st->aud.phase == Z52_AUD_PHASE_RUNNING && st->aud.zero_blocks >= 20u &&
                 __atomic_load_n(&st->capture_state, __ATOMIC_ACQUIRE) == Z52_LIVE_CAP_IDLE) {
-                lp_stop_audio_wait(st, 400000ULL);
-                st->aud.zero_blocks = 0u;
+                if (lp_stop_audio_wait(st, 600000ULL)) {
+                    st->aud.zero_blocks = 0u;
+                }
             }
             lp_shutter_mute_apply(st, (!st->shutter_mute_off && st->aud.phase == Z52_AUD_PHASE_RUNNING) ? 1 : 0);
         } else {
@@ -510,19 +546,35 @@ static void lp_worker_entry(uintptr_t exinf) {
             }
         }
 
-        /* 1. Encode latest tear-free snapshot from ping-pong buffer if new */
+        /* 1. Encode latest tear-free snapshot from ping-pong buffer if new (even seq = stable) */
         uint32_t seq = __atomic_load_n(&st->lv_mbox.seq, __ATOMIC_ACQUIRE);
-        if (seq != last_seq && st->lv_mbox.y_va && st->lv_mbox.uv_va) {
+        if (seq != 0u && (seq & 1u) == 0u && seq != last_seq && st->lv_mbox.y_va && st->lv_mbox.uv_va) {
             uint32_t slot = st->lv_mbox.snap_slot;
             __atomic_store_n(&st->lv_mbox.worker_reading_slot, slot, __ATOMIC_SEQ_CST);
             z52_lp_lv_mbox_t snap = st->lv_mbox;
-            if (__atomic_load_n(&st->lv_mbox.seq, __ATOMIC_SEQ_CST) == seq && snap.snap_slot == slot) {
+            if (__atomic_load_n(&st->lv_mbox.seq, __ATOMIC_SEQ_CST) == seq && snap.snap_slot == slot &&
+                snap.y_va && snap.uv_va) {
                 last_seq = seq;
                 uint64_t now = z52_mem_now_us();
                 int force_idr = (st->last_idr_us == 0ULL || (now - st->last_idr_us) >= Z52_LIVE_IDR_PERIOD_US) ? 1 : 0;
 
                 if (st->ring_byte_wr + (512u * 1024u) > Z52_LIVE_RING_BYTES) {
                     st->ring_byte_wr = 0u;
+                }
+                /* Invalidate older ring metadata whose byte range overlaps the upcoming AU write */
+                {
+                    uint32_t wr_beg = st->ring_byte_wr;
+                    uint32_t wr_end = wr_beg + (512u * 1024u);
+                    uint32_t avail = (st->ring_head < Z52_LIVE_RING_SLOTS) ? st->ring_head : Z52_LIVE_RING_SLOTS;
+                    uint32_t oldest = st->ring_head - avail;
+                    for (uint32_t k = oldest; k < st->ring_head; k++) {
+                        z52_lp_au_meta_t *m = &st->ring_meta[k % Z52_LIVE_RING_SLOTS];
+                        uint32_t mlen = m->bytes_idr & Z52_LP_AU_LEN_MASK;
+                        if (mlen != 0u && m->off < wr_end &&
+                            (m->off > Z52_LIVE_RING_BYTES || mlen > Z52_LIVE_RING_BYTES - m->off || m->off + mlen > wr_beg)) {
+                            m->bytes_idr = 0u;
+                        }
+                    }
                 }
                 uint8_t *dst_au = lp_ring_base_va(st) + st->ring_byte_wr;
                 uint32_t au_bytes = 0u;
@@ -625,11 +677,11 @@ void z52_lp_preempt_all(z52_live_photo_state_t *st) {
     int mux_idle = lp_mux_cancel_and_drain(st, 4000000ULL);
     Z52_RTOS_WAIT_UNTIL_US(
         __atomic_load_n(&st->worker_busy, __ATOMIC_ACQUIRE) == 0u, 4000000ULL, 2u);
-    /* Must send FW_AUDIO_MSG_STOP and wait for AUDIOAPL idle BEFORE releasing PID 0x29 DMA ring
-     * and BEFORE MoviePlay / Movie mode opens WM8962 audio! */
-    lp_stop_audio_wait(st, 600000ULL);
-    /* Never free PID 0x29 ring_desc unless BOTH cap_task and mux_task are provably idle */
-    if (mux_idle && __atomic_load_n(&st->worker_busy, __ATOMIC_ACQUIRE) == 0u) {
+    int cap_idle = (__atomic_load_n(&st->worker_busy, __ATOMIC_ACQUIRE) == 0u) ? 1 : 0;
+    /* Only call z52_audio_rec_stop() when cap_task is idle (avoids racing msg[6]). */
+    int aud_idle = cap_idle ? lp_stop_audio_wait(st, 600000ULL) : 0;
+    /* Never free PID 0x29 ring_desc unless cap_task, mux_task, AND audio DMA are provably idle */
+    if (mux_idle && cap_idle && aud_idle) {
         lp_ring_release(st);
     }
     lp_extend_preempt_cooldown(st, 2000000ULL);

@@ -510,9 +510,12 @@ int z52_view_dispatch_event(
             return Z52_VIEW_EVT_CONSUMED;
         }
         if (act->kind == Z52_UI_ACT_CONFIRM) {
-            /* P0-1: If cursor moved away from the pending confirmation row, NEVER commit
+            /* P0-1: If cursor or target row/item moved away from pending confirmation, NEVER commit
              * the old slot. Cancel stale confirmation and fall through to normal dispatch. */
-            if (top->row != vs->edit.target_row) {
+            if (top->row != vs->edit.target_row ||
+                (act->has_row && act->row != vs->edit.target_row) ||
+                (act->has_row && act->hit_item_id != 0u && vs->edit.target_item_id != 0u &&
+                 act->hit_item_id != vs->edit.target_item_id)) {
                 clear_edit_state(vs);
             } else {
                 /* Re-verify target row bounds before committing destructive action */
@@ -547,7 +550,9 @@ int z52_view_dispatch_event(
 
     /* 4. Second priority: active in-place numeric edit (adjust stages only; Back cancels; OK commits once) */
     if (vs->edit.mode == Z52_VIEW_EDIT_NUMBER) {
-        if (vs->edit.page_gen != top->page_gen) {
+        if (vs->edit.page_gen != top->page_gen ||
+            (vs->bound_mount_gen != 0u && vs->edit.mount_gen != 0u &&
+             vs->edit.mount_gen != current_mount_gen)) {
             clear_edit_state(vs);
             vs->dropped_events++;
             return Z52_VIEW_EVT_DROPPED_STALE;
@@ -606,11 +611,15 @@ int z52_view_dispatch_event(
     }
 
     /* Update cursor on valid touch-hit before page on_event */
+    uint16_t touch_prev_row = top->row;
+    uint32_t touch_prev_item_id = top->selected_item_id;
     uint16_t touch_prev_scroll = top->scroll_top;
+    int did_touch_update = 0;
     if (act->kind == Z52_UI_ACT_TOUCH_HIT && act->has_row) {
         top->row = (uint16_t)act->row;
         top->selected_item_id = act->hit_item_id;
         clamp_scroll(top, desc);
+        did_touch_update = 1;
     }
 
     /* 6. Dispatch to top page on_event under dispatch_lock (forbids recursive stack mutation) */
@@ -627,6 +636,11 @@ int z52_view_dispatch_event(
     /* 7. Apply single deferred transition + single merged refresh */
     switch (res.op) {
         case Z52_VIEW_RES_PASSTHROUGH:
+            if (did_touch_update) {
+                top->row = touch_prev_row;
+                top->selected_item_id = touch_prev_item_id;
+                top->scroll_top = touch_prev_scroll;
+            }
             return Z52_VIEW_EVT_PASSTHROUGH;
 
         case Z52_VIEW_RES_CONSUMED:

@@ -204,6 +204,7 @@ void z52_lv_pipe_apply_video_3dlut(
     uint32_t ystride, uint32_t uvstride,
     int is_nv12,
     const z52_video_3dlut_t *v3d) {
+    if (!y_crop || !uv_crop || !v3d || w < 2u || w > 2048u || h == 0u) return;
     int8_t dy_buf[1024]; /* up to w <= 2048 -> 1024 chroma pairs (1 KB stack) */
     int log_win = (v3d->c_lo == Z52_V3D_LOG_C_LO && v3d->c_hi == Z52_V3D_LOG_C_HI);
 

@@ -375,11 +375,11 @@ void z52_disp_va_png_cache_evict(uint32_t icon_id) {
     void *iter = fw_list_begin(list);
     for (int32_t i = 0; i < count; i++) {
         uint32_t *node = (uint32_t *)fw_list_next(list, &iter);
-        if (!node) {
+        if (!node || z52_mem_to_pa((uint64_t)(uintptr_t)node, 4u) == 0ULL) {
             break;
         }
-        if (*node == icon_id) {
-            *node = 0xFFFFFFFFu;
+        if (__atomic_load_n(node, __ATOMIC_ACQUIRE) == icon_id) {
+            __atomic_store_n(node, 0xFFFFFFFFu, __ATOMIC_RELEASE);
         }
     }
 }
