@@ -67,16 +67,20 @@ SNOR_WORDS: dict[int, dict[str, object]] = {
 SNOR_KEY_LAYOUT: dict[str, dict[str, int]] = {
     # Word 1 (0x0F0B)
     "false_color.mode": {"word": 1, "shift": 0, "mask": 0x3, "encoding_version": 1},
+    "shutter_sound.volume": {"word": 1, "shift": 2, "mask": 0x7, "encoding_version": 1},
+    "false_color.photo_en": {"word": 1, "shift": 5, "mask": 0x1, "encoding_version": 1},
     "nraw_opengate.quality": {"word": 1, "shift": 6, "mask": 0x3, "encoding_version": 1},
     "log.mode": {"word": 1, "shift": 8, "mask": 0x3, "encoding_version": 1},
     "nraw_opengate.format": {"word": 1, "shift": 10, "mask": 0x3, "encoding_version": 1},
+    "photo_lut.base_mode": {"word": 1, "shift": 12, "mask": 0x1, "encoding_version": 1},
     # Word 2 (0x0F20)
     "live_photo.audio_off": {"word": 2, "shift": 0, "mask": 0x1, "encoding_version": 1},
     "live_photo.shutter_mute_off": {"word": 2, "shift": 1, "mask": 0x1, "encoding_version": 1},
     # Reserved for PR #3 (not yet registered):
     #   bit  2     : h265_opengate.mode (shift=2, mask=0x1)
     #   bits 3..4  : pcnnp_af.mode      (shift=3, mask=0x3)
-    #   bits 5..7  : free (3 bits)
+    "lv_scopes.zebra": {"word": 2, "shift": 5, "mask": 0x3, "encoding_version": 1},
+    "lv_scopes.hist": {"word": 2, "shift": 7, "mask": 0x1, "encoding_version": 1},
     "nraw_opengate.restore_tag": {"word": 2, "shift": 8, "mask": 0x1F, "encoding_version": 1},
     # Word 3 (0x0F2C)
     "photo_fx.mist": {"word": 3, "shift": 0, "mask": 0x7, "encoding_version": 1},

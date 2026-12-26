@@ -174,9 +174,15 @@ void z52_live_photo_lv_submit_before(uint64_t *regs) {
         return;
     }
 
-    /* Pick a ping-pong slot not currently read by worker */
+    /* Pick a ping-pong slot distinct from BOTH the last published frame AND worker_reading_slot
+     * so we never overwrite an in-flight snapshot while the worker claims it. */
     uint32_t busy_slot = __atomic_load_n(&st->lv_mbox.worker_reading_slot, __ATOMIC_ACQUIRE);
-    uint32_t slot = (busy_slot == 0u) ? 1u : 0u;
+    uint32_t last_pub = st->lv_mbox.snap_slot;
+    uint32_t slot = (last_pub == 0u) ? 1u : 0u;
+    if (slot == busy_slot) {
+        __atomic_fetch_sub(&st->lv_tap_active, 1u, __ATOMIC_RELEASE);
+        return;
+    }
     uint8_t *dst_y = z52_lp_snap_slot_va(st, slot);
     uint8_t *dst_uv = dst_y + y_plane_sz;
 
@@ -212,7 +218,9 @@ void z52_live_photo_lv_submit_before(uint64_t *regs) {
         }
     }
 
-    uint32_t next_seq = st->lv_mbox.seq + 1u;
+    /* Seqlock publish: odd = writer active, even = stable snapshot metadata */
+    uint32_t odd_seq = (st->lv_mbox.seq & ~1u) + 1u;
+    __atomic_store_n(&st->lv_mbox.seq, odd_seq, __ATOMIC_SEQ_CST);
     st->lv_mbox.y_va = (uint64_t)(uintptr_t)dst_y;
     st->lv_mbox.uv_va = (uint64_t)(uintptr_t)dst_uv;
     st->lv_mbox.width = g.crop_w;
@@ -223,7 +231,7 @@ void z52_live_photo_lv_submit_before(uint64_t *regs) {
     st->lv_mbox.ts_us = now;
     st->lv_mbox.last_tap_us = now;
     st->lv_mbox.snap_slot = slot;
-    __atomic_store_n(&st->lv_mbox.seq, next_seq, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&st->lv_mbox.seq, odd_seq + 1u, __ATOMIC_SEQ_CST);
     __atomic_fetch_sub(&st->lv_tap_active, 1u, __ATOMIC_RELEASE);
 }
 

@@ -1,6 +1,9 @@
 #include "photo_lut.h"
 #include "photo_lut_neutral.h"
 #include "z52_cam_state.h"
+#ifdef Z52_LUT_VIDEO_POOL_VA
+#include "z52_crc32.h"
+#endif
 #include "z52_pc_lut_icon.h"
 #include "z52_cube_fit.h"
 #include "z52_i18n.h"
@@ -54,6 +57,9 @@ static void photo_lut_init_if_needed(volatile z52_photo_lut_state_t *st) {
     st->last_mode     = Z52_PHOTO_LUT_MODE_OFF;
     st->strength      = Z52_PHOTO_LUT_STRENGTH_100;
     st->last_strength = Z52_PHOTO_LUT_STRENGTH_100;
+    st->_pad0[0]      = 0u; /* last active slot CRC32 */
+    st->_pad0[1]      = Z52_PHOTO_LUT_BASE_NEUTRAL; /* base_mode */
+    st->_pad0[2]      = 0u; /* base_persist_loaded */
     for (uint32_t s = 1u; s <= Z52_PHOTO_LUT_SLOTS; s++) {
         photo_lut_set_empty_slot(st, s);
     }
@@ -72,30 +78,38 @@ static inline uint32_t photo_lut_strength_from_persist(uint32_t enc) {
 static void photo_lut_sync_from_persist(void) {
     volatile z52_photo_lut_state_t *st = z52_photo_lut_state();
     photo_lut_init_if_needed(st);
-    if (st->persist_loaded) return;
+    if (!st->persist_loaded) {
+        int any_ok = 0;
+        uint32_t m = Z52_PHOTO_LUT_MODE_OFF;
+        int st_slot = z52_setting_read_photo_lut_slot(&m);
+        if (st_slot == Z52_SETTING_STATUS_VALID || st_slot == Z52_SETTING_STATUS_OUT_OF_RANGE) {
+            st->mode     = m;
+            st->tick_div = 0u;
+            any_ok       = 1;
+            if (m != Z52_PHOTO_LUT_MODE_OFF) z52_gate_arm_from_menu();
+        }
 
-    int any_ok = 0;
-    uint32_t m = Z52_PHOTO_LUT_MODE_OFF;
-    int st_slot = z52_setting_read_photo_lut_slot(&m);
-    if (st_slot == Z52_SETTING_STATUS_VALID || st_slot == Z52_SETTING_STATUS_OUT_OF_RANGE) {
-        st->mode     = m;
-        st->tick_div = 0u;
-        any_ok       = 1;
-        if (m != Z52_PHOTO_LUT_MODE_OFF) z52_gate_arm_from_menu();
+        uint32_t enc = 0u;
+        if (z52_setting_read_photo_lut_strength(&enc) == Z52_SETTING_STATUS_VALID) {
+            uint32_t s   = photo_lut_strength_from_persist(enc);
+            st->strength      = s;
+            st->last_strength = s;
+            st->tick_div      = 0u;
+            any_ok            = 1;
+        }
+
+        if (any_ok) {
+            st->persist_loaded = 1u;
+            z52_mem_wmb();
+        }
     }
-
-    uint32_t enc = 0u;
-    if (z52_setting_read_photo_lut_strength(&enc) == Z52_SETTING_STATUS_VALID) {
-        uint32_t s   = photo_lut_strength_from_persist(enc);
-        st->strength      = s;
-        st->last_strength = s;
-        st->tick_div      = 0u;
-        any_ok            = 1;
-    }
-
-    if (any_ok) {
-        st->persist_loaded = 1u;
-        z52_mem_wmb();
+    if (st->_pad0[2] == 0u) {
+        uint32_t bm = Z52_PHOTO_LUT_BASE_NEUTRAL;
+        if (z52_setting_read_photo_lut_base_mode(&bm) == Z52_SETTING_STATUS_VALID) {
+            st->_pad0[1] = bm ? Z52_PHOTO_LUT_BASE_STOCK : Z52_PHOTO_LUT_BASE_NEUTRAL;
+            st->_pad0[2] = 1u;
+            z52_mem_wmb();
+        }
     }
 }
 
@@ -138,14 +152,92 @@ static const z52_mipu_grade_t *photo_lut_get_grade(
     return g;
 }
 
+static uint16_t zpc_rd_u16_le(const uint8_t *p) {
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8u);
+}
+
+static uint32_t zpc_rd_u32_le(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8u) |
+           ((uint32_t)p[2] << 16u) | ((uint32_t)p[3] << 24u);
+}
+
+static void photo_lut_zpc_slot_path(uint32_t slot, char *out, uint32_t cap) {
+    char num[8];
+    z52_ui_strlcpy(out, "Z52\\LIB\\PHOTO\\S", cap);
+    z52_ui_fmt_u32(num, sizeof(num), slot, 2u);
+    z52_ui_strlcat(out, num, cap);
+    z52_ui_strlcat(out, ".ZPC", cap);
+}
+
+static void photo_lut_load_sidecar_zpc(uint32_t slot,
+                                       const uint8_t **out_recipe,
+                                       const uint8_t **out_curve) {
+    *out_recipe = k_z52_neutral_recipe;
+    *out_curve  = NULL;
+#ifdef Z52_LUT_VIDEO_POOL_VA
+    if (slot < 1u || slot > Z52_PHOTO_LUT_SLOTS ||
+        z52_fs_is_recording_active() || !z52_fs_is_mounted()) {
+        return;
+    }
+    if (!z52_lut_scratch_try_lock()) {
+        return;
+    }
+    char path[48];
+    photo_lut_zpc_slot_path(slot, path, sizeof(path));
+    uint8_t *stage  = (uint8_t *)(uintptr_t)(Z52_LUT_VIDEO_POOL_VA + 0x1000ULL);
+    uint8_t *active = (uint8_t *)(uintptr_t)(Z52_LUT_VIDEO_POOL_VA + 0x0000ULL);
+    uint32_t rd = 0u;
+    int32_t rc = z52_fs_read_file(path, stage, Z52_ZPC_FILE_SIZE, &rd, NULL);
+    if (rc == Z52_FS_OK && rd == Z52_ZPC_FILE_SIZE) {
+        uint32_t magic = zpc_rd_u32_le(stage + 0u);
+        uint16_t ver   = zpc_rd_u16_le(stage + 4u);
+        uint16_t flags = zpc_rd_u16_le(stage + 6u);
+        uint32_t plen  = zpc_rd_u32_le(stage + 8u);
+        uint32_t crc   = zpc_rd_u32_le(stage + 12u);
+        const uint8_t *payload = stage + Z52_ZPC_HDR_SIZE;
+        if (magic == Z52_ZPC_MAGIC && ver == Z52_ZPC_VERSION &&
+            (flags & ~(Z52_ZPC_FLAG_RECIPE | Z52_ZPC_FLAG_CURVE)) == 0u &&
+            plen == Z52_ZPC_PAYLOAD_SIZE &&
+            z52_crc32(payload, plen) == crc) {
+            /* Disarm native PC pointers before rewriting active 8 KiB LUT pool hole */
+            z52_isp_mipu_set_native_pc(NULL, NULL);
+            z52_mem_wmb();
+            for (uint32_t i = 0u; i < Z52_ZPC_PAYLOAD_SIZE; i++) {
+                active[i] = payload[i];
+            }
+            z52_mem_wmb();
+            if ((flags & Z52_ZPC_FLAG_RECIPE) != 0u) {
+                *out_recipe = active;
+            }
+            if ((flags & Z52_ZPC_FLAG_CURVE) != 0u) {
+                *out_curve = active + Z52_ZPC_RECIPE_SIZE;
+            }
+        }
+    }
+    z52_lut_scratch_unlock();
+#else
+    (void)slot;
+#endif
+}
+
 static void photo_lut_publish_grade(volatile z52_photo_lut_state_t *st, uint32_t mode, uint32_t strength) {
     const z52_mipu_grade_t *grade = photo_lut_get_grade(st, mode, strength);
     if (grade != NULL) {
         uint32_t grade_key = (z52_lv_pipe_get_lut_gen() << 2) | (strength & 3u);
-        z52_isp_mipu_set_native_pc(k_z52_neutral_recipe, NULL);
-        z52_isp_mipu_set_base_profile(Z52_MIPU_BASE_NEUTRAL);
+        st->_pad0[0] = st->slot_crc[mode - 1u];
+        if (st->_pad0[1] == Z52_PHOTO_LUT_BASE_STOCK) {
+            z52_isp_mipu_set_native_pc(NULL, NULL);
+            z52_isp_mipu_set_base_profile(Z52_MIPU_BASE_STOCK);
+        } else {
+            const uint8_t *recipe = k_z52_neutral_recipe;
+            const uint8_t *curve  = NULL;
+            photo_lut_load_sidecar_zpc(mode, &recipe, &curve);
+            z52_isp_mipu_set_native_pc(recipe, curve);
+            z52_isp_mipu_set_base_profile(Z52_MIPU_BASE_NEUTRAL);
+        }
         z52_isp_mipu_set_grade(grade, grade_key, Z52_MIPU_SHOOT_PHOTO_ONLY);
     } else {
+        st->_pad0[0] = 0u;
         z52_isp_mipu_clear();
     }
 }
@@ -165,10 +257,12 @@ void z52_photo_lut_tick(void) {
     z52_ui_ensure_asset_dirs(1u << 1, "IMPORT\\PHOTO", "Z52\\LIB\\PHOTO");
 
     uint32_t vfs_gen = z52_lut_vfs_generation();
+    int rescanned = 0;
     if (!z52_fs_is_recording_active() &&
         (st->rescan_req != 0u || vfs_gen != st->last_vfs_gen ||
          (st->scan_done == 0u && st->mode >= 1u && z52_fs_is_mounted()))) {
         photo_lut_scan_slots(st);
+        rescanned = 1;
     }
 
     uint32_t mode = st->mode;
@@ -187,11 +281,26 @@ void z52_photo_lut_tick(void) {
         z52_core_ram()->osd.active_mask &= ~Z52_OSD_OWNER_PHOTO_LUT;
         st->osd_painted = 0u;
         st->last_mode   = mode;
+        st->_pad0[0]    = 0u;
         return;
     }
 
+    uint32_t idx = mode - 1u;
+    if ((st->loaded_mask & (1u << idx)) == 0u) {
+        /* Active slot missing/deleted on card: clear grade without spamming lut_gen */
+        if (st->last_mode != Z52_PHOTO_LUT_MODE_OFF || z52_isp_mipu_ram()->active != 0u || rescanned) {
+            z52_isp_mipu_clear();
+            z52_core_ram()->osd.active_mask &= ~Z52_OSD_OWNER_PHOTO_LUT;
+            st->osd_painted = 0u;
+            st->last_mode   = Z52_PHOTO_LUT_MODE_OFF;
+            st->_pad0[0]    = 0u;
+        }
+        return;
+    }
+
+    int crc_changed = (rescanned && st->slot_crc[idx] != st->_pad0[0]);
     if (mode != st->last_mode || strength != st->last_strength ||
-        z52_isp_mipu_ram()->active == 0u) {
+        crc_changed || z52_isp_mipu_ram()->active == 0u) {
         st->last_mode     = mode;
         st->last_strength = strength;
         (void)z52_lv_pipe_bump_lut_gen();
@@ -328,6 +437,32 @@ void z52_photo_lut_strength_menu_pick(uint32_t idx) {
     }
     z52_mem_wmb();
     (void)z52_setting_set_photo_lut_strength(photo_lut_strength_to_persist(idx));
+    st->persist_saves++;
+}
+
+/* ---- Base Picture Control Mode Menu (Neutral/.ZPC sidecar vs Stock PC) ---- */
+
+uint32_t z52_photo_lut_base_menu_get(void) {
+    volatile z52_photo_lut_state_t *st = z52_photo_lut_state();
+    photo_lut_init_if_needed(st);
+    photo_lut_sync_from_persist();
+    return (st->_pad0[1] == Z52_PHOTO_LUT_BASE_STOCK) ? Z52_PHOTO_LUT_BASE_STOCK : Z52_PHOTO_LUT_BASE_NEUTRAL;
+}
+
+void z52_photo_lut_base_menu_pick(uint32_t mode) {
+    uint32_t val = mode ? Z52_PHOTO_LUT_BASE_STOCK : Z52_PHOTO_LUT_BASE_NEUTRAL;
+    volatile z52_photo_lut_state_t *st = z52_photo_lut_state();
+    photo_lut_init_if_needed(st);
+    photo_lut_sync_from_persist();
+    st->_pad0[1] = val;
+    st->_pad0[2] = 1u;
+    st->tick_div = 0u;
+    (void)z52_lv_pipe_bump_lut_gen();
+    if (st->mode != Z52_PHOTO_LUT_MODE_OFF) {
+        photo_lut_publish_grade(st, st->mode, st->strength);
+    }
+    z52_mem_wmb();
+    (void)z52_setting_set_photo_lut_base_mode(val);
     st->persist_saves++;
 }
 

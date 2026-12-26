@@ -118,11 +118,36 @@ static void mipu_apply_still_s2(uint64_t out_s2, uint32_t path_bit, int force_by
         return;
     }
 
-    /* 3. Active -> upload whenever Nikon rewrote tables OR grade_gen changed */
+    /* 3. Active -> restore any individually disabled stage, and upload enabled stages */
     int need_upload = (fw_wrote_rgb65 || fw_wrote_cpxs ||
                        pipe->was_applied == 0u || pipe->applied_gen != cur_gen) ? 1 : 0;
     if (!need_upload) {
         return;
+    }
+
+    if (!en_rgb65 && pipe->was_applied != 0u && !fw_wrote_rgb65) {
+        int have_snap = ((pipe->snap_flags & Z52_MIPU_SNAP_RGB65) != 0u);
+        for (uint32_t ch = 0u; ch < 3u; ch++) {
+            volatile uint16_t *dst =
+                (volatile uint16_t *)(uintptr_t)(s2_col + (uint64_t)z52_isp_mipu_rgb65_col_offs[ch]);
+            for (uint32_t k = 0u; k < FW_MIPU_S2_RGB65_POINTS; k++) {
+                uint16_t id_v = (k == 64u) ? FW_MIPU_S2_RGB65_MAX : (uint16_t)(k << 6);
+                dst[k] = have_snap ? pipe->stock_rgb65[ch][k] : id_v;
+            }
+            s2_flg[z52_isp_mipu_rgb65_flg_idx[ch]] = 1u;
+        }
+    }
+    if (!en_cpxs && pipe->was_applied != 0u && !fw_wrote_cpxs) {
+        int have_snap = ((pipe->snap_flags & Z52_MIPU_SNAP_CPXS) != 0u);
+        for (uint32_t r = 0u; r < FW_MIPU_S2_CPXS_ROWS; r++) {
+            volatile int16_t *dst =
+                (volatile int16_t *)(uintptr_t)(s2_col + (uint64_t)z52_isp_mipu_cpxs_col_offs[r]);
+            int16_t id_v = (r == 0u || r == 3u) ? 256 : 0;
+            for (uint32_t s = 0u; s < FW_MIPU_S2_CPXS_SECTORS; s++) {
+                dst[s] = have_snap ? pipe->stock_cpxs[r][s] : id_v;
+            }
+            s2_flg[z52_isp_mipu_cpxs_flg_idx[r]] = 1u;
+        }
     }
 
     /* 3a. Compose RGB65 if enabled */

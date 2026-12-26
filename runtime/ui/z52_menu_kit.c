@@ -252,8 +252,17 @@ static void bind_target_rows(void *window, uint32_t target, int do_refresh) {
     }
 }
 
+static void restore_confirm_popup_state(void) {
+    z52_ui_confirm_clear();
+#ifdef Z52_CONFIRM_DESC_VA
+    *(volatile uint64_t *)(uintptr_t)(Z52_CONFIRM_DESC_VA + 0x08ULL) = Z52_CONFIRM_STOCK_ELEMS_VA;
+    z52_mem_wmb();
+#endif
+}
+
 static uint64_t z52_menu_parent_entry(
     void *window, uint32_t target, uint64_t (*stock_entry)(void *), uint32_t unhide_custom) {
+    restore_confirm_popup_state();
     z52_ui_ram()->bar_active = 0u;
     z52_menu_state()->video_entry_cnt++;
     z52_menu_refresh_all_texts();
@@ -430,8 +439,11 @@ static const void *select_sub_elements(uint8_t has_subtitle) {
     return (const void *)z52_menu_sub_elements;
 }
 
+static void recover_root_subpage(void *window, uint32_t item_idx, const z52_menu_entry_t *entry, uint32_t lang);
+
 static uint64_t z52_menu_sub_entry_domain(
     void *window, uint32_t sub_domain, uint64_t (*stock_entry)(void *)) {
+    restore_confirm_popup_state();
     int idx = find_active_custom_item_in_domain(sub_domain);
     if (idx < 0) {
         z52_ui_ram()->bar_active = 0u;
@@ -443,11 +455,21 @@ static uint64_t z52_menu_sub_entry_domain(
     uint32_t lang = z52_ui_effective_lang();
     z52_ui_shared_ram_t *r = z52_ui_ram();
     r->active_lang = lang;
-    z52_ui_confirm_clear();
     z52_view_stack_t *vs = z52_ui_view_stack();
     z52_ui_view_snapshot_t snap;
     if (!z52_widget_build_top_snapshot(vs, lang, entry->page_ctx, &snap)) {
+        /* Card swap / wake cleared ViewStack while returning from 0x021 -> rebuild root page */
+        const void *elements = select_sub_elements(entry->has_subtitle);
+        set_sub_descriptor_for(
+            entry->sub_domain,
+            (uint64_t)(uintptr_t)elements,
+            (uint64_t)(uintptr_t)entry->sub_items,
+            (uint64_t)(uintptr_t)z52_menu_ev_ok_exit,
+            entry->capacity,
+            1u
+        );
         r->bar_active = 0u;
+        recover_root_subpage(window, (uint32_t)idx, entry, lang);
         return 0ULL;
     }
     const void *elements = select_sub_elements(entry->has_subtitle);
@@ -505,6 +527,7 @@ static void z52_menu_open_custom(uint32_t item_idx) {
     if (item_idx >= Z52_MENU_ITEM_COUNT) {
         return;
     }
+    restore_confirm_popup_state();
     const z52_menu_entry_t *entry = &k_z52_menu_entries[item_idx];
     volatile z52_menu_state_t *mst = z52_menu_state();
     mst->open_custom_cnt++;
@@ -702,10 +725,7 @@ uint64_t z52_menu_confirm_entry(void *window) {
 
 static void confirm_popup_finish(uint32_t fw_evt) {
     uint32_t sub_domain = z52_ui_confirm_take_domain();
-#ifdef Z52_CONFIRM_DESC_VA
-    *(volatile uint64_t *)(uintptr_t)(Z52_CONFIRM_DESC_VA + 0x08ULL) = Z52_CONFIRM_STOCK_ELEMS_VA;
-    z52_mem_wmb();
-#endif
+    restore_confirm_popup_state();
     int idx = find_active_custom_item_in_domain(sub_domain);
     if (idx >= 0) {
         const z52_menu_entry_t *entry = &k_z52_menu_entries[(uint32_t)idx];

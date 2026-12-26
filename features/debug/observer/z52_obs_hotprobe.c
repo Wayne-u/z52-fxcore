@@ -199,8 +199,10 @@ static uint32_t obs_detach_slot(z52_observer_ram_t *obs, uint32_t idx, int allow
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
 
     /* 2) Wait for any in-flight trampoline executions on other cores to drain (orig_target stays intact) */
+    int drained = 0;
     for (uint32_t tries = 0u; tries < 200u; tries++) {
         if (__atomic_load_n(&slot->in_flight, __ATOMIC_ACQUIRE) == 0u) {
+            drained = 1;
             break;
         }
 #ifndef Z52_OBS_HOST_TEST
@@ -216,8 +218,10 @@ static uint32_t obs_detach_slot(z52_observer_ram_t *obs, uint32_t idx, int allow
 
     __atomic_fetch_sub(&obs->active_probe_count, 1u, __ATOMIC_RELAXED);
     __atomic_fetch_add(&obs->probe_detach_total, 1u, __ATOMIC_RELAXED);
-    /* 3) Release slot back to FREE (0) */
-    __atomic_store_n(&slot->active, Z52_OBS_PROBE_ST_FREE, __ATOMIC_RELEASE);
+    /* 3) Only free slot once drained; otherwise keep BUSY to avoid reusing orig_target under a preempted core */
+    if (drained) {
+        __atomic_store_n(&slot->active, Z52_OBS_PROBE_ST_FREE, __ATOMIC_RELEASE);
+    }
     return 1u;
 }
 

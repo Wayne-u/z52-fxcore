@@ -117,6 +117,9 @@ void z52_isp_mipu_set_grade(const z52_mipu_grade_t *grade, uint32_t grade_key, u
     if (st->fitted_src_va != src_va ||
         st->fitted_src_gen != grade_key ||
         (st->grade.flags & Z52_MIPU_GRADE_VALID) == 0u) {
+        /* Deactivate before rewriting 800 B grade so concurrent MIPU callbacks never read torn blend */
+        st->active = 0u;
+        z52_mem_wmb();
         volatile uint8_t *dst = (volatile uint8_t *)&st->grade;
         const uint8_t *src = (const uint8_t *)grade;
         for (uint32_t i = 0u; i < sizeof(z52_mipu_grade_t); i++) {
@@ -465,7 +468,7 @@ static inline void mipu_stage0_swap_in(
         return;
     }
     if (__atomic_exchange_n(lock_p, 1u, __ATOMIC_ACQUIRE) != 0u) {
-        *ok_p = 0u;
+        /* Do NOT clobber the lock holder's *ok_p flag */
         st->native_pc_bypass_count++;
         return;
     }
@@ -581,7 +584,7 @@ void z52_isp_pc_still_stage0_before(uint64_t *regs) {
         }
         uint32_t heif = *(volatile const uint32_t *)(uintptr_t)(meta_m + FW_MIPU_STILL_M_HEIF_OFF);
         if (heif != 0u) {
-            st->still_s0_ok = 0u;
+            /* Do NOT clobber an overlapping SDR shot's still_s0_ok */
             st->native_pc_bypass_count++;
             return;
         }

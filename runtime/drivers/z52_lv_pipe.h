@@ -351,6 +351,16 @@ static inline int z52_lv_pipe_fc_active(void) {
     return (z52_core_ram()->lv.fc_lut_va != 0ULL) ? 1 : 0;
 }
 
+/* Allow or disallow False Color grading in Photo LiveView (stored in cache->_reserved[0]). */
+static inline void z52_lv_pipe_set_fc_allow_photo(int allow) {
+    z52_lv_pipe_cache_t *c = z52_lv_pipe_cache();
+    z52_lv_guard_init(c);
+    uint32_t want = allow ? 1u : 0u;
+    if (__atomic_load_n(&c->_reserved[0], __ATOMIC_ACQUIRE) != want) {
+        __atomic_store_n(&c->_reserved[0], want, __ATOMIC_RELEASE);
+    }
+}
+
 /* Query whether any Video pre-display pixel consumer (FC or Video 3D LUT) is active. */
 static inline int z52_lv_pipe_video_active(void) {
     volatile z52_lv_pipe_ctrl_t *lv = &z52_core_ram()->lv;

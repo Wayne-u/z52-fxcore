@@ -497,7 +497,11 @@ static int lv_pipe_grade_frame(
         }
         return 0;
     }
-    if (!z52_cam_is_video_mode()) {
+    int fc_allow_photo = (owner == Z52_LV_OWNER_FC &&
+                          cache->magic == Z52_LV_CACHE_MAGIC &&
+                          __atomic_load_n(&cache->_reserved[0], __ATOMIC_ACQUIRE) != 0u);
+    int mode_ok = z52_cam_is_video_mode() || (fc_allow_photo && z52_cam_is_photo_mode());
+    if (!mode_ok) {
         lv->active_owner = Z52_LV_OWNER_NONE;
         z52_lv_pipe_note_bypass(owner, Z52_LV_BYPASS_WRONG_SHOOT_MODE);
         lv_fc_reset_pair(cache);
@@ -534,7 +538,7 @@ static int lv_pipe_grade_frame(
     uint32_t crop_x1  = g->crop_x1;
     uint32_t crop_y1  = g->crop_y1;
 
-    if (crop_y0 < 0 || (crop_x0 & 1u) != 0u) {
+    if (crop_y0 < 0 || (crop_x0 & 1u) != 0u || (is_nv12 && (((uint32_t)crop_y0 & 1u) != 0u))) {
         z52_lv_pipe_note_bypass(owner, Z52_LV_BYPASS_INVALID_GEOM);
         return -1;
     }
@@ -650,7 +654,8 @@ static int lv_pipe_grade_frame(
                 (prev_y_pa + y_bytes <= y_pa || y_pa + y_bytes <= prev_y_pa) &&
                 (prev_uv_pa + uv_bytes <= uv_pa || uv_pa + uv_bytes <= prev_uv_pa) &&
                 (prev_y_pa + y_bytes <= uv_pa || uv_pa + uv_bytes <= prev_y_pa) &&
-                (prev_y_pa + y_bytes <= prev_uv_pa || prev_uv_pa + uv_bytes <= prev_y_pa)) {
+                (prev_y_pa + y_bytes <= prev_uv_pa || prev_uv_pa + uv_bytes <= prev_y_pa) &&
+                (prev_uv_pa + uv_bytes <= y_pa || y_pa + y_bytes <= prev_uv_pa)) {
                 if (task_submit) {
                     cache->fc_held_y           = old_y;
                     cache->fc_held_uv          = old_uv;
@@ -686,9 +691,8 @@ static int lv_pipe_grade_frame(
             }
         }
         /* For False Color, wait for +0xA60 retain to prime (avoids top/bottom half tear).
-         * For Video 3D LUT (DISP passthrough), grade Frame 0 immediately even if menu-exit
-         * replays a buffered req directly through slot 17 (0x402D5BA0 -> 0x402D5C28) so no
-         * raw Log gray frame flashes. */
+         * Slot 17 returned early above when task_act != 0; this branch only runs for
+         * task_submit (Slot 53) or initial Slot 17 frames before Slot 53 activates. */
         if (owner == Z52_LV_OWNER_FC && cache->fc_no_retain_streak < 2u) {
             cache->last_bypass_reason = Z52_LV_BYPASS_RETAIN_PRIMING;
             goto submit;

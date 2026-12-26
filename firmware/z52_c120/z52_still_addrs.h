@@ -155,7 +155,7 @@
 /* File stream object Y (PID 0x3E) */
 #define FW_Y_OFF_DONE_FULL_JPG        0x018u /* u8: Y+0x38 completion flag */
 #define FW_Y_OFF_DONE_PREV_640        0x01Bu /* u8: Y+0xA0 completion flag */
-#define FW_Y_OFF_DONE_PREV_1620       0x01Du /* u8: Y+0xC0 completion flag */
+#define FW_Y_OFF_DONE_PREV_1620       0x01Du /* u8: Y+0xE0 (160 px thumb) completion flag (NOT Y+0xC0) */
 #define FW_Y_OFF_DESC_FULL_JPG        0x038u /* 32B desc: full-size Normal JPEG */
 #define FW_Y_OFF_DESC_RAW             0x058u /* 32B desc: RAW payload */
 #define FW_Y_OFF_DESC_PREV_640        0x0A0u /* 32B desc: 640x424 preview */
