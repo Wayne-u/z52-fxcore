@@ -17,6 +17,11 @@ Usage:
   python3 tools/z52_ctl.py log-lut-status | log-lut-set <off|rec709|1..16|slot1..slot16|force=0|1|rescan> [...]
   python3 tools/z52_ctl.py nraw-status | nraw-set <normal|basic|low|fine|4k16x9|4k3x2|6k16x9|6k3x2|force=0|1> ...
   python3 tools/z52_ctl.py pcnnp-status
+  python3 tools/z52_ctl.py pcnnp-allow-write <0|1>
+  python3 tools/z52_ctl.py pcnnp-set <stock|high|strict|sd> [allow_write=0|1]
+    0 = verify-only (default safety latch)
+    1 = allow live NPU DRAM writes only with guaranteed NPU quiescence
+    These commands update runtime RAM only. An omitted latch stays unchanged.
   python3 tools/z52_ctl.py loader-status | loader-inject <path-to-WL.PATCH>
   python3 tools/z52_ctl.py vfs-status | vfs-stage [--dir <sd_root>] [--clear] [<rel_path>=<local_file> ...]
 """
@@ -649,9 +654,15 @@ def _cmd_pcnnp_status(ctx: _CtlCtx) -> None:
         w = qmp.read_words(pc_va, 64)
         pw2 = qmp.read_words(PERSIST_WORD2_VA, 1)[0]
 
+        if w[0] == 0x5A353250 and w[1] >= 3:
+            w = qmp.read_words(pc_va, 72)
+            if len(w) != 72:
+                raise SystemExit("ERROR: incomplete PCNNP ABI v3 state")
+
         magic_ok = w[0] == 0x5A353250
         version = w[1]
-        abi_v2 = magic_ok and version == 2
+        abi_v2 = magic_ok and version >= 2
+        abi_v3 = magic_ok and version >= 3
 
         # Original ABI offsets remain unchanged.
         a_va = w[18] | (w[19] << 32)  # +0x048
@@ -662,7 +673,7 @@ def _cmd_pcnnp_status(ctx: _CtlCtx) -> None:
 
         a_valid = (
             magic_ok
-            and version in (1, 2)
+            and version >= 1
             and bool(w[6])
             and not bool(w[8])
             and a_va % 4 == 0
@@ -671,7 +682,7 @@ def _cmd_pcnnp_status(ctx: _CtlCtx) -> None:
         )
         v_valid = (
             magic_ok
-            and version in (1, 2)
+            and version >= 1
             and bool(w[6])
             and not bool(w[8])
             and v_va % 4 == 0
@@ -710,6 +721,7 @@ def _cmd_pcnnp_status(ctx: _CtlCtx) -> None:
         10: "NO_DMA_CH",
         11: "BAD_PADDING",
         12: "ROLLBACK_FAIL",
+        13: "RECORDING",
     }
 
     # +0x0BC..+0x0E3, words 47..56.
@@ -730,8 +742,9 @@ def _cmd_pcnnp_status(ctx: _CtlCtx) -> None:
         "magic": hex(w[0]),
         "magic_ok": magic_ok,
         "version": version,
-        "state_abi_v2": abi_v2,
-        "state_bytes": 256 if abi_v2 else None,
+        "state_abi_v2": magic_ok and version == 2,
+        "state_abi_v3": abi_v3,
+        "state_bytes": 288 if abi_v3 else 256 if abi_v2 else None,
         "mode": mode_names.get(w[2], f"UNKNOWN({w[2]})"),
         "applied_mode": mode_names.get(w[3], f"UNKNOWN({w[3]})"),
         "persist_loaded": bool(w[4]),
@@ -740,6 +753,14 @@ def _cmd_pcnnp_status(ctx: _CtlCtx) -> None:
         "xm6_patch_count": w[7],
         "xm6_foreign": bool(w[8]),
         "pcnnp_load_calls": w[9],
+        "pcnnp_load_completed": w[69] if abi_v3 else None,
+        "load_step_skips": w[70] if abi_v3 else None,
+        "sd_rec_skips": w[71] if abi_v3 else None,
+        "load_step_before": list(w[64:68]) if abi_v3 else [],
+        "load_step_valid": (
+            [(w[68] >> (8 * i)) & 0xFF for i in range(4)]
+            if abi_v3 else []
+        ),
         "sd_scan_done": bool(w[10]),
         "sd_rescan_req": bool(w[11]),
         "sd_last_mount_gen": hex(w[12]),
@@ -775,6 +796,71 @@ def _cmd_pcnnp_status(ctx: _CtlCtx) -> None:
             ((d2["payload_int"] >> 3) & 0x3) if d2["valid"] else 0
         ),
     })
+
+
+def _pcnnp_write_runtime(
+    ctx: _CtlCtx, mode: int | None, allow_write: int | None
+) -> None:
+    pc_va = resolve_feature_ram_va(ctx.manifest, "pcnnp_af")
+    with ctx.qmp() as qmp:
+        magic, version = qmp.read_words(pc_va, 2)
+        if magic != 0x5A353250 or version not in (2, 3):
+            raise SystemExit("ERROR: expected initialized PCNNP ABI v2 or v3")
+
+    writes: list[tuple[int, int]] = []
+    if allow_write == 0:
+        writes.append((pc_va + 0xE4, 0))
+    if mode is not None:
+        writes.append((pc_va + 0x08, mode))
+    if allow_write == 1:
+        writes.append((pc_va + 0xE4, 1))
+
+    for va, value in writes:
+        gdb_write_u32("127.0.0.1", ctx.gdb_port, va, value)
+
+    with ctx.qmp() as qmp:
+        for va, value in writes:
+            if qmp.read_words(va, 1)[0] != value:
+                raise SystemExit(f"ERROR: PCNNP write verification failed at {va:#x}")
+        actual_mode = qmp.read_words(pc_va + 0x08, 1)[0]
+        actual_latch = qmp.read_words(pc_va + 0xE4, 1)[0]
+
+    ctx.maybe_cont()
+    _dump_json({
+        "ram_va": hex(pc_va),
+        "version": version,
+        "mode": actual_mode,
+        "allow_npu_write": actual_latch,
+        "safety_latch": (
+            "Live NPU DRAM writes allowed. NPU quiescence required."
+            if actual_latch else "Verify-only (default safety latch)"
+        ),
+        "persistent": False,
+    })
+
+
+def _cmd_pcnnp_allow_write(ctx: _CtlCtx) -> None:
+    if len(ctx.args) != 1 or ctx.args[0] not in ("0", "1"):
+        raise SystemExit("Usage: z52_ctl.py pcnnp-allow-write <0|1>")
+    _pcnnp_write_runtime(ctx, None, int(ctx.args[0]))
+
+
+def _cmd_pcnnp_set(ctx: _CtlCtx) -> None:
+    modes = {"stock": 0, "high": 1, "strict": 2, "sd": 3}
+    usage = (
+        "Usage: z52_ctl.py pcnnp-set <stock|high|strict|sd> "
+        "[allow_write=0|1]"
+    )
+    if len(ctx.args) not in (1, 2) or ctx.args[0].lower() not in modes:
+        raise SystemExit(usage)
+
+    allow_write = None
+    if len(ctx.args) == 2:
+        if ctx.args[1] not in ("allow_write=0", "allow_write=1"):
+            raise SystemExit(usage)
+        allow_write = int(ctx.args[1][-1])
+
+    _pcnnp_write_runtime(ctx, modes[ctx.args[0].lower()], allow_write)
 
 
 def _cmd_nraw_status(ctx: _CtlCtx) -> None:
@@ -1093,6 +1179,8 @@ _HANDLERS: dict[str, Callable[[_CtlCtx], None]] = {
     "nraw-status": _cmd_nraw_status,
     "nraw-set": _cmd_nraw_set,
     "pcnnp-status": _cmd_pcnnp_status,
+    "pcnnp-allow-write": _cmd_pcnnp_allow_write,
+    "pcnnp-set": _cmd_pcnnp_set,
     "log-lut-status": _cmd_log_lut_status,
     "log-lut-set": _cmd_log_lut_set,
     "loader-status": _cmd_loader_status,

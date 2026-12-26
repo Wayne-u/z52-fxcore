@@ -10,9 +10,11 @@
 #include "z52_pcnnp_addrs.h"
 #include "z52_mem.h"
 #include "z52_fs.h"
+#include "z52_rtos.h"
+#include "z52_cam_state.h"
 
 #define Z52_PCNNP_MAGIC              0x5A353250u
-#define Z52_PCNNP_VERSION            2u
+#define Z52_PCNNP_VERSION            3u
 
 /*
  * SNOR Word 2, bits 3..4. Keep this encoding stable.
@@ -51,6 +53,7 @@
 #define Z52_PCNNP_ERR_NO_DMA_CH      10u
 #define Z52_PCNNP_ERR_BAD_PADDING    11u
 #define Z52_PCNNP_ERR_ROLLBACK_FAIL  12u
+#define Z52_PCNNP_ERR_RECORDING      13u
 
 typedef struct z52_pcnnp_af_state {
     uint32_t magic;                 /* +0x000 */
@@ -93,10 +96,16 @@ typedef struct z52_pcnnp_af_state {
     uint8_t sd_slot_err[FW_PCNNP_SLOT_COUNT];     /* +0x0F4 */
     uint8_t xm6_reload_pending;     /* +0x0FE */
     uint8_t sd_busy;                /* +0x0FF */
+
+    uint32_t load_step_before[4];   /* +0x100 */
+    uint8_t load_step_valid[4];     /* +0x110 */
+    uint32_t pcnnp_load_completed;  /* +0x114 */
+    uint32_t load_step_skips;       /* +0x118 */
+    uint32_t sd_rec_skips;          /* +0x11C */
 } z52_pcnnp_af_state_t;
 
 _Static_assert(FW_PCNNP_SLOT_COUNT == 10u, "PCNNP state ABI requires ten slots");
-_Static_assert(sizeof(z52_pcnnp_af_state_t) == 256u,
+_Static_assert(sizeof(z52_pcnnp_af_state_t) == 288u,
                "Unexpected PCNNP state ABI size");
 _Static_assert(sizeof(z52_pcnnp_af_state_t) <= 512u,
                "z52_pcnnp_af_state_t must fit in 512 B");
@@ -140,6 +149,11 @@ PCNNP_OFFSET_CHECK(xm6_busy, 0x0F0u);
 PCNNP_OFFSET_CHECK(sd_slot_err, 0x0F4u);
 PCNNP_OFFSET_CHECK(xm6_reload_pending, 0x0FEu);
 PCNNP_OFFSET_CHECK(sd_busy, 0x0FFu);
+PCNNP_OFFSET_CHECK(load_step_before, 0x100u);
+PCNNP_OFFSET_CHECK(load_step_valid, 0x110u);
+PCNNP_OFFSET_CHECK(pcnnp_load_completed, 0x114u);
+PCNNP_OFFSET_CHECK(load_step_skips, 0x118u);
+PCNNP_OFFSET_CHECK(sd_rec_skips, 0x11Cu);
 
 #undef PCNNP_OFFSET_CHECK
 

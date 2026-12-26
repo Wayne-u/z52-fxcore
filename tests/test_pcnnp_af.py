@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from features.photo.pcnnp_af.feature import PcnnpAfFeature
 from firmware.z52_c120.settings_catalog import SNOR_KEY_LAYOUT
-from tests.helpers import assert_aarch64_pure_ro, compile_and_run_host_c
+from tests.helpers import assert_aarch64_pure_ro, compile_and_run_host_c, prepare_target_gen_dir
 from z52patch.builder import RUNTIME_INCLUDE_DIRS, Text
 from z52patch.image import ROOT
 from z52patch.plan import plan_build
@@ -121,6 +122,79 @@ class TestPcnnpAfFeature(unittest.TestCase):
                 ram_slots={"pcnnp_af": (0x0A165F9400, 512)},
             )
 
+    def test_aarch64_civac_and_no_legacy_cache_helpers(self) -> None:
+        src = FEAT_DIR / "pcnnp_af.c"
+        code = src.read_text(encoding="utf-8")
+
+        for forbidden in (
+            "z52_fs_dcache_inv",
+            "pcnnp_dmb_st",
+            "pcnnp_cpu_slot",
+            "pcnnp_dsb_sy",
+            "__asm__",
+        ):
+            self.assertNotIn(forbidden, code)
+
+        clang = shutil.which("clang")
+        if not clang:
+            self.skipTest("clang required for object inspection")
+
+        plan = plan_build(
+            ["gate", "pcnnp_af"], mode="dynamic", profile="debug"
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            gen = prepare_target_gen_dir(Path(td))
+            obj = gen / "pcnnp_af.o"
+            generate_settings_header(
+                plan.settings, gen / "z52_settings_gen.h"
+            )
+            (gen / "z52_ram_slots.h").write_text(
+                "#pragma once\n"
+                "#define Z52_RAM_PCNNP_AF_VA 0x0A165F9400ULL\n"
+                "#define Z52_RAM_PCNNP_AF_SIZE 512u\n",
+                encoding="utf-8",
+            )
+
+            includes = [gen, FW_DIR, FEAT_DIR, *RUNTIME_INCLUDE_DIRS]
+            subprocess.run(
+                [
+                    clang, "--target=aarch64-none-elf",
+                    "-std=c11", "-O2", "-ffreestanding", "-fno-builtin",
+                    "-Wall", "-Wextra", "-Werror",
+                    *(f"-I{p}" for p in includes),
+                    "-c", str(src), "-o", str(obj),
+                ],
+                check=True,
+            )
+
+            nm = (
+                shutil.which("llvm-nm-21")
+                or shutil.which("llvm-nm")
+                or shutil.which("nm")
+            )
+            if nm:
+                undefined = subprocess.check_output(
+                    [nm, "-u", str(obj)], text=True
+                )
+                self.assertNotRegex(
+                    undefined, r"\b(?:z52_fs_dcache_inv|fw_dcache_inv)\b"
+                )
+            else:
+                data = obj.read_bytes()
+                for symbol in (b"z52_fs_dcache_inv", b"fw_dcache_inv"):
+                    self.assertNotIn(symbol + b"\0", data)
+
+            objdump = (
+                shutil.which("llvm-objdump-21")
+                or shutil.which("llvm-objdump")
+            )
+            if objdump:
+                disasm = subprocess.check_output(
+                    [objdump, "-d", str(obj)], text=True
+                )
+                self.assertRegex(disasm, r"\bdc\s+civac\b")
+
     @unittest.skipUnless(shutil.which("clang"), "clang required")
     def test_host_c_pcnnp_validator_xm6_and_engine_b_fixes(self) -> None:
         harness = r"""
@@ -151,7 +225,16 @@ static uint32_t g_persist_val;
 static int g_persist_ok = 1;
 static int g_feature_enabled = 1;
 static uint32_t g_gate_arms;
+static uint32_t g_loader_step;
+static uint32_t g_cpu_id;
+static int g_is_recording;
 
+static uint32_t z52_rtos_cpu_id(void) { return g_cpu_id; }
+static int z52_cam_is_recording(void) { return g_is_recording; }
+static void z52_mem_dsb_sy(void) {}
+static void z52_mem_wmb(void) {}
+
+static uint32_t g_dcache_clean_inv_calls;
 static uint32_t g_dcache_cleans;
 static uint32_t g_xm6_cleans;
 static uint64_t g_animal_clean_va;
@@ -199,6 +282,8 @@ static uint32_t g_drive_a_gen = 1u;
 static uint32_t g_drive_b_gen;
 static uint32_t g_drive_q_gen;
 
+static uint32_t g_fs_stat_calls;
+static uint32_t g_fs_open_attempts;
 static uint32_t g_fs_open_calls;
 static uint32_t g_fs_close_calls;
 static uint32_t g_fs_read_calls;
@@ -221,14 +306,16 @@ static uint32_t g_extra_byte_slot = UINT32_MAX;
 static uint32_t g_bad_open_slot = UINT32_MAX;
 static uint32_t g_source_switch_attempts;
 
-static const void *g_last_clean_ptr;
-static uint32_t g_last_clean_len;
-static void *g_pending_inv;
-static uint32_t g_pending_inv_len;
+static const void *g_last_clean_inv_ptr;
+static size_t g_last_clean_inv_len;
+static const void *g_pending_inv;
+static size_t g_pending_inv_len;
 
 #define Z52_RAM_PCNNP_AF_VA ADDR(g_state_mem)
 #define Z52_RAM_PCNNP_AF_SIZE 512u
 
+#define FW_PCNNP_LOADER_STEP_VA ADDR(&g_loader_step)
+#define FW_PCNNP_LOADER_STEP_DONE 15u
 #define FW_PCNNP_TABLE_VA ADDR(g_pcnnp_tbl)
 #define FW_PCNNP_TABLE_STRIDE 0x18u
 #define FW_PCNNP_SLOT_COUNT 10u
@@ -268,6 +355,8 @@ static uint32_t g_pending_inv_len;
 #define Z52_PCNNP_ADDRS_H
 #define Z52_RAM_SLOTS_H
 #define Z52_MEM_H
+#define Z52_RTOS_H
+#define Z52_CAM_STATE_H
 #define Z52_GATE_H
 #define Z52_SETTINGS_H
 #define Z52_FS_H
@@ -278,6 +367,10 @@ static uint32_t g_pending_inv_len;
 #define Z52_FS_OPEN_READ 0u
 #define Z52_FS_ATTR_NONE 0u
 #define Z52_FS_OK 0
+#define Z52_FS_ERR_ARG (-1)
+#define Z52_FS_ERR_OPEN (-3)
+#define Z52_FS_ERR_READ (-6)
+#define Z52_FS_ERR_STALE_MOUNT (-8)
 
 #define Z52_QEMU_STAGING_INLINE_MAX 0xFFC0u
 #define Z52_QEMU_SD_MAGIC 0x51534431u
@@ -384,7 +477,7 @@ static int z52_setting_set_pcnnp_af_mode(uint32_t v) {
     return 1;
 }
 
-static void z52_fs_dcache_clean(const void *p, uint32_t n) {
+static void z52_mem_dcache_clean(const void *p, size_t n) {
     const uint64_t va = ADDR(p);
 
     assert(n != 0u);
@@ -412,25 +505,36 @@ static void z52_fs_dcache_clean(const void *p, uint32_t n) {
     assert((va & 63ULL) == 0ULL);
     assert((n & 63u) == 0u);
     assert(n <= 2048u);
-
-    g_last_clean_ptr = p;
-    g_last_clean_len = n;
 }
 
-static void z52_fs_dcache_inv(void *p, uint32_t n) {
+static void z52_mem_dcache_clean_inv(const void *p, size_t n) {
+    assert(p != NULL);
+    assert(n != 0u);
+    assert((ADDR(p) & 63ULL) == 0ULL);
+    assert((n & 63u) == 0u);
+    g_dcache_clean_inv_calls++;
+
     if (inside(
             ADDR(p), n, ADDR(g_npu_pool),
             ADDR(g_npu_pool) + sizeof(g_npu_pool))) {
         assert(n == MOCK_SLOT_CAP);
+        assert(g_pending_inv == NULL);
         return;
     }
 
-    assert(g_pending_inv == p);
-    assert(g_pending_inv_len == n);
-    assert((ADDR(p) & 63ULL) == 0ULL);
+    assert(n <= 2048u);
 
-    g_pending_inv = NULL;
-    g_pending_inv_len = 0u;
+    if (g_pending_inv != NULL) {
+        assert(g_pending_inv == p);
+        assert(g_pending_inv_len == n);
+        g_pending_inv = NULL;
+        g_pending_inv_len = 0u;
+        return;
+    }
+
+    assert(g_last_clean_inv_ptr == NULL);
+    g_last_clean_inv_ptr = p;
+    g_last_clean_inv_len = n;
 }
 
 static uint32_t z52_fs_mount_gen(char drive) {
@@ -464,6 +568,7 @@ static int path_slot(const char *path) {
 }
 
 static int32_t z52_fs_stat_size(const char *path, uint32_t *out) {
+    g_fs_stat_calls++;
     const int slot = path_slot(path);
 
     if (slot < 0 || (uint32_t)slot >= MOCK_SLOTS ||
@@ -485,6 +590,7 @@ static int32_t z52_fs_stat_size(const char *path, uint32_t *out) {
 
 static int32_t fw_fs_open(
     const char *path, uint32_t flags, uint32_t attr) {
+    g_fs_open_attempts++;
     const int slot = path_slot(path);
 
     assert(flags == 0u && attr == 0u);
@@ -529,8 +635,8 @@ static int32_t fw_fs_read(
 
     assert(g_opened[slot] == 1u);
     assert(g_pending_inv == NULL);
-    assert(buf == g_last_clean_ptr);
-    assert(g_last_clean_len == ((len + 63u) & ~63u));
+    assert(buf == g_last_clean_inv_ptr);
+    assert(g_last_clean_inv_len == ((len + 63u) & ~63u));
     assert((ADDR(buf) & 63ULL) == 0ULL);
     assert(len > 0u && len <= 2048u);
 
@@ -540,7 +646,9 @@ static int32_t fw_fs_read(
         ADDR(g_npu_pool) + sizeof(g_npu_pool)));
 
     g_pending_inv = buf;
-    g_pending_inv_len = g_last_clean_len;
+    g_pending_inv_len = g_last_clean_inv_len;
+    g_last_clean_inv_ptr = NULL;
+    g_last_clean_inv_len = 0u;
     g_fs_read_calls++;
     *out_read = 0u;
 
@@ -655,7 +763,20 @@ void fw_pcnnp_dcache_clean(uint64_t va, uint32_t len) {
 
 #include "pcnnp_af.c"
 
-_Static_assert(sizeof(z52_pcnnp_af_state_t) == 256u, "state size");
+_Static_assert(Z52_PCNNP_VERSION == 3u, "state version");
+_Static_assert(Z52_PCNNP_ERR_RECORDING == 13u, "recording error");
+_Static_assert(sizeof(z52_pcnnp_af_state_t) == 288u, "state size");
+_Static_assert(sizeof(z52_pcnnp_af_state_t) <= 512u, "RAM budget");
+_Static_assert(offsetof(z52_pcnnp_af_state_t, load_step_before) == 0x100u,
+               "loader steps offset");
+_Static_assert(offsetof(z52_pcnnp_af_state_t, load_step_valid) == 0x110u,
+               "loader validity offset");
+_Static_assert(offsetof(z52_pcnnp_af_state_t, pcnnp_load_completed) == 0x114u,
+               "loader completions offset");
+_Static_assert(offsetof(z52_pcnnp_af_state_t, load_step_skips) == 0x118u,
+               "loader skips offset");
+_Static_assert(offsetof(z52_pcnnp_af_state_t, sd_rec_skips) == 0x11Cu,
+               "recording skips offset");
 _Static_assert(offsetof(z52_pcnnp_af_state_t, allow_npu_write) == 0xE4u,
                "latch offset");
 _Static_assert(offsetof(z52_pcnnp_af_state_t, sd_verified_mask) == 0xE8u,
@@ -1033,8 +1154,15 @@ static void test_xm6(void) {
     g_persist_val = Z52_PCNNP_MODE_STOCK;
 
     z52_pcnnp_init();
-    assert(st->version == 2u);
+    assert(st->version == 3u);
     assert(st->allow_npu_write == 0u);
+    assert(st->pcnnp_load_completed == 0u);
+    assert(st->load_step_skips == 0u);
+    assert(st->sd_rec_skips == 0u);
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        assert(st->load_step_before[i] == 0u);
+        assert(st->load_step_valid[i] == 0u);
+    }
 
     ai_reload();
     z52_pcnnp_tick();
@@ -1322,6 +1450,14 @@ static void restore_stock_pool(void) {
 
 static void reset_io(void) {
     assert(g_pending_inv == NULL);
+    assert(g_last_clean_inv_ptr == NULL);
+
+    g_loader_step = 0u;
+    g_cpu_id = 0u;
+    g_is_recording = 0;
+    g_dcache_clean_inv_calls = 0u;
+    g_fs_stat_calls = 0u;
+    g_fs_open_attempts = 0u;
 
     for (uint32_t i = 0u; i < MOCK_SLOTS; ++i) {
         assert(g_opened[i] == 0u);
@@ -1371,19 +1507,26 @@ static void reset_io(void) {
     memcpy(g_pool_snapshot, g_npu_pool, sizeof(g_npu_pool));
 }
 
-static void run_loader(void) {
+static void run_loader_steps(uint32_t before_step, uint32_t after_step) {
     uint64_t regs[8] = {0};
 
+    g_loader_step = before_step;
     z52_pcnnp_load_before(regs);
+    g_loader_step = after_step;
     z52_pcnnp_load_after(regs);
 
     assert(g_fs_open_calls == g_fs_close_calls);
     assert(g_pending_inv == NULL);
+    assert(g_last_clean_inv_ptr == NULL);
     assert(state()->sd_busy == 0u);
 
     for (uint32_t i = 0u; i < MOCK_SLOTS; ++i) {
         assert(g_opened[i] == 0u);
     }
+}
+
+static void run_loader(void) {
+    run_loader_steps(0u, 15u);
 }
 
 static void assert_pool_untouched(void) {
@@ -1664,8 +1807,10 @@ static void test_commit_and_partial_rollback(void) {
     /* Simulate the real stock loader between before and after hooks. */
     uint64_t regs[8] = {0};
 
+    g_loader_step = 0u;
     z52_pcnnp_load_before(regs);
     restore_stock_pool();
+    g_loader_step = 15u;
     z52_pcnnp_load_after(regs);
 
     assert(st->sd_restore_pending == 0u);
@@ -2112,6 +2257,362 @@ static void test_drive_and_qsd_sources(void) {
     assert(g_open_count[0] == 2u);
 }
 
+static void fresh_boot(uint32_t mode) {
+    memset(g_state_mem, 0, sizeof(g_state_mem));
+    g_feature_enabled = 1;
+    g_persist_ok = 1;
+    g_persist_val = mode;
+    g_cpu_id = 0u;
+    g_is_recording = 0;
+    g_dcache_cleans = 0u;
+    g_xm6_cleans = 0u;
+    setup_xm6();
+    z52_pcnnp_init();
+
+    assert(state()->version == 3u);
+    assert(state()->xm6_elf_loaded == 0u);
+    assert(state()->xm6_backup_ready == 0u);
+    assert(state()->xm6_patch_count == 0u);
+    assert(state()->allow_npu_write == 0u);
+}
+
+static void reset_io_counts(void) {
+    assert(g_pending_inv == NULL);
+    assert(g_last_clean_inv_ptr == NULL);
+    g_fs_stat_calls = 0u;
+    g_fs_open_attempts = 0u;
+    g_fs_open_calls = 0u;
+    g_fs_read_calls = 0u;
+    g_fs_close_calls = 0u;
+    g_dma_calls = 0u;
+    g_commit_cleans = 0u;
+    g_dcache_clean_inv_calls = 0u;
+}
+
+static void assert_no_io_or_writes(void) {
+    assert(g_fs_stat_calls == 0u);
+    assert(g_fs_open_attempts == 0u);
+    assert(g_fs_open_calls == 0u);
+    assert(g_fs_read_calls == 0u);
+    assert(g_fs_close_calls == 0u);
+    assert(g_dma_calls == 0u);
+    assert(g_commit_cleans == 0u);
+    assert(g_dcache_clean_inv_calls == 0u);
+    assert_pool_untouched();
+}
+
+static void test_loader_15_step_gate(void) {
+    reset_io();
+    fresh_boot(Z52_PCNNP_MODE_SD_STOCK);
+
+    volatile z52_pcnnp_af_state_t *st = state();
+    uint64_t regs[8] = {0};
+
+    st->allow_npu_write = 1u;
+    g_file_mask = 1u;
+    st->sd_loaded_mask = 2u;
+    st->sd_verified_mask = 6u;
+    st->sd_corrupt_mask = 8u;
+    st->sd_reject_mask = 8u;
+    st->sd_restore_pending = 1u;
+    st->sd_rescan_req = 1u;
+    st->sd_slot_bytes[1] = 1234u;
+    st->sd_slot_err[3] = Z52_PCNNP_ERR_BAD_CRC;
+
+    run_loader_steps(0u, 7u);
+
+    assert(st->pcnnp_load_calls == 1u);
+    assert(st->pcnnp_load_completed == 0u);
+    assert(st->load_step_skips == 1u);
+    assert(st->load_step_valid[0] == 0u);
+    assert(st->sd_loaded_mask == 2u);
+    assert(st->sd_verified_mask == 6u);
+    assert(st->sd_corrupt_mask == 8u);
+    assert(st->sd_reject_mask == 8u);
+    assert(st->sd_restore_pending == 1u);
+    assert(st->sd_rescan_req == 1u);
+    assert(st->sd_slot_bytes[1] == 1234u);
+    assert(st->sd_slot_err[3] == Z52_PCNNP_ERR_BAD_CRC);
+    assert_no_io_or_writes();
+
+    run_loader_steps(7u, 15u);
+
+    assert(st->pcnnp_load_calls == 2u);
+    assert(st->pcnnp_load_completed == 1u);
+    assert(st->load_step_skips == 1u);
+    assert(st->load_step_before[0] == 7u);
+    assert(st->load_step_valid[0] == 0u);
+    assert(st->sd_rescan_req == 0u);
+    assert(st->sd_scan_done == 1u);
+    assert(st->sd_loaded_mask == 1u);
+    assert(st->sd_verified_mask == 1u);
+    assert(st->sd_slot_bytes[0] == MOCK_SLOT_CAP);
+    assert(g_open_count[0] == 2u);
+    assert(g_fs_read_calls != 0u);
+    assert(memcmp(slot_dst(0) + MOCK_HDR_END,
+                  g_sd_slot0 + 0x40u, MOCK_PAYLOAD) == 0);
+
+    memcpy(g_pool_snapshot, g_npu_pool, sizeof(g_npu_pool));
+    reset_io_counts();
+
+    const uint32_t modes[] = {
+        Z52_PCNNP_MODE_SD_STOCK, Z52_PCNNP_MODE_STOCK
+    };
+
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        z52_pcnnp_menu_pick(modes[i]);
+        st->sd_restore_pending = 1u;
+        st->sd_rescan_req = 1u;
+        st->sd_corrupt_mask = 4u;
+        st->sd_slot_err[2] = Z52_PCNNP_ERR_BAD_CRC;
+
+        run_loader_steps(15u, 15u);
+
+        assert(st->mode == modes[i]);
+        assert(st->pcnnp_load_completed == 1u);
+        assert(st->load_step_skips == 2u + i);
+        assert(st->sd_loaded_mask == 1u);
+        assert(st->sd_verified_mask == 1u);
+        assert(st->sd_corrupt_mask == 4u);
+        assert(st->sd_restore_pending == 1u);
+        assert(st->sd_rescan_req == 1u);
+        assert(st->sd_slot_bytes[0] == MOCK_SLOT_CAP);
+        assert(st->sd_slot_err[2] == Z52_PCNNP_ERR_BAD_CRC);
+        assert_no_io_or_writes();
+    }
+
+    /* An unmatched after-hook must reject even a plausible stale step. */
+    st->load_step_before[0] = 7u;
+    assert(st->load_step_valid[0] == 0u);
+    g_loader_step = 15u;
+    z52_pcnnp_load_after(regs);
+
+    assert(st->pcnnp_load_calls == 5u);
+    assert(st->load_step_skips == 4u);
+    assert(st->pcnnp_load_completed == 1u);
+    assert(st->sd_loaded_mask == 1u);
+    assert(st->sd_restore_pending == 1u);
+    assert_no_io_or_writes();
+
+    /* Interleave two CPUs with different captured loader steps. */
+    z52_pcnnp_menu_pick(Z52_PCNNP_MODE_SD_STOCK);
+    g_cpu_id = 0u;
+    g_loader_step = 7u;
+    z52_pcnnp_load_before(regs);
+
+    g_cpu_id = 2u;
+    g_loader_step = 15u;
+    z52_pcnnp_load_before(regs);
+
+    assert(st->load_step_before[0] == 7u);
+    assert(st->load_step_before[2] == 15u);
+    assert(st->load_step_valid[0] == 1u);
+    assert(st->load_step_valid[2] == 1u);
+
+    z52_pcnnp_load_after(regs);
+    assert(st->load_step_valid[2] == 0u);
+    assert(st->load_step_valid[0] == 1u);
+    assert(st->load_step_skips == 5u);
+    assert(st->pcnnp_load_completed == 1u);
+    assert_no_io_or_writes();
+
+    g_cpu_id = 0u;
+    z52_pcnnp_load_after(regs);
+    assert(st->load_step_valid[0] == 0u);
+    assert(st->load_step_valid[2] == 0u);
+    assert(st->pcnnp_load_calls == 7u);
+    assert(st->pcnnp_load_completed == 2u);
+    assert(st->load_step_skips == 5u);
+    assert(st->sd_loaded_mask == 1u);
+    assert(g_fs_read_calls != 0u);
+    assert(g_fs_open_calls == g_fs_close_calls);
+    assert(st->sd_busy == 0u);
+}
+
+static void test_header_prefix_alignment_and_civac(void) {
+    reset_io();
+    g_file_mask = 1u;
+
+    pcnnp_source_t source = {0};
+    uint8_t buf[320] ALIGNED64 = {0};
+    uint32_t got = 0u;
+
+    assert(pcnnp_select_source(&source, 0u) == 1);
+    assert(source.kind == PCNNP_SOURCE_SD);
+    assert(pcnnp_source_open(&source) == Z52_PCNNP_ERR_OK);
+    assert(source.offset == 0u);
+
+#define BAD_PREFIX(src, dst, cap, out) \
+    assert(pcnnp_read_header_prefix((src), (dst), (cap), (out)) \
+           == Z52_FS_ERR_ARG)
+
+    BAD_PREFIX(&source, buf + 1u, 256u, &got);
+    BAD_PREFIX(&source, buf + 32u, 256u, &got);
+    BAD_PREFIX(&source, buf, 100u, &got);
+    BAD_PREFIX(&source, buf, 255u, &got);
+    BAD_PREFIX(&source, buf, 0u, &got);
+    BAD_PREFIX(&source, buf, PCNNP_BOUNCE_BYTES + 64u, &got);
+    BAD_PREFIX(NULL, buf, 256u, &got);
+    BAD_PREFIX(&source, NULL, 256u, &got);
+    BAD_PREFIX(&source, buf, 256u, NULL);
+
+#undef BAD_PREFIX
+
+    assert(source.offset == 0u);
+    assert(g_fs_read_calls == 0u);
+    assert(g_dcache_clean_inv_calls == 0u);
+    assert(g_last_clean_inv_ptr == NULL);
+    assert(g_pending_inv == NULL);
+
+    assert(pcnnp_read_header_prefix(
+        &source, buf, 256u, &got) == Z52_FS_OK);
+
+    assert(got == 256u);
+    assert(source.offset == 256u);
+    assert(g_read_offset[0] == 256u);
+    assert(memcmp(buf, g_sd_slot0, 256u) == 0);
+    assert(g_fs_read_calls == 1u);
+    assert(g_dcache_clean_inv_calls == 2u);
+    assert(g_last_clean_inv_ptr == NULL);
+    assert(g_pending_inv == NULL);
+    assert(fw_fs_close(source.fd) == 0);
+}
+
+static void test_cold_boot_engine_a(void) {
+    volatile z52_pcnnp_af_state_t *st = state();
+    const uint64_t animal = ADDR(g_xm6_dram) + 0x17A8u;
+    const uint64_t vehicle = ADDR(g_xm6_dram) + 0xD388u;
+    uint8_t *entry = g_mmu_tbl + 0x60u * 0x18u;
+
+    fresh_boot(Z52_PCNNP_MODE_STOCK);
+    z52_pcnnp_tick();
+
+    assert(st->xm6_elf_loaded == 0u);
+    assert(st->xm6_backup_ready == 0u);
+    assert(st->xm6_patch_count == 0u);
+    assert(st->xm6_animal_eff_va == 0ULL);
+    assert(st->xm6_vehicle_eff_va == 0ULL);
+    assert(g_dcache_cleans == 0u);
+    assert(memcmp(g_xm6_dram, g_xm6_stock, sizeof(g_xm6_dram)) == 0);
+
+    z52_pcnnp_menu_pick(Z52_PCNNP_MODE_HIGH_SENS);
+
+    assert(st->xm6_elf_loaded == 1u);
+    assert(st->xm6_backup_ready == 1u);
+    assert(st->xm6_foreign == 0u);
+    assert(st->xm6_patch_count == 1u);
+    assert(st->applied_mode == Z52_PCNNP_MODE_HIGH_SENS);
+    assert(pcnnp_rd16(animal) == 820u);
+    assert(pcnnp_rd16(vehicle) == 850u);
+    assert(g_xm6_cleans == 2u);
+
+    fresh_boot(Z52_PCNNP_MODE_STRICT);
+    z52_pcnnp_tick();
+
+    assert(st->xm6_elf_loaded == 1u);
+    assert(st->xm6_backup_ready == 1u);
+    assert(st->xm6_patch_count == 1u);
+    assert(st->applied_mode == Z52_PCNNP_MODE_STRICT);
+    assert(pcnnp_rd16(animal) == 965u);
+    assert(pcnnp_rd16(vehicle) == 995u);
+    assert(g_xm6_cleans == 2u);
+
+    fresh_boot(Z52_PCNNP_MODE_HIGH_SENS);
+    put16(entry + 0x10u, 0u);
+    z52_pcnnp_tick();
+
+    assert(st->xm6_foreign == 0u);
+    assert(st->xm6_elf_loaded == 0u);
+    assert(st->xm6_backup_ready == 0u);
+    assert(st->xm6_patch_count == 0u);
+    assert(g_dcache_cleans == 0u);
+    assert(memcmp(g_xm6_dram, g_xm6_stock, sizeof(g_xm6_dram)) == 0);
+
+    put16(entry + 0x10u, 1u);
+    z52_pcnnp_tick();
+
+    assert(st->xm6_foreign == 0u);
+    assert(st->xm6_elf_loaded == 1u);
+    assert(st->xm6_backup_ready == 1u);
+    assert(st->xm6_patch_count == 1u);
+    assert(pcnnp_rd16(animal) == 820u);
+    assert(pcnnp_rd16(vehicle) == 850u);
+
+    fresh_boot(Z52_PCNNP_MODE_STRICT);
+    g_xm6_dram[0xD3A8u + 8u] ^= 1u;
+    uint8_t snapshot[sizeof(g_xm6_dram)];
+    memcpy(snapshot, g_xm6_dram, sizeof(snapshot));
+
+    z52_pcnnp_tick();
+
+    assert(st->xm6_foreign == 1u);
+    assert(st->xm6_elf_loaded == 0u);
+    assert(st->xm6_backup_ready == 0u);
+    assert(st->xm6_patch_count == 0u);
+    assert(g_dcache_cleans == 0u);
+    assert(memcmp(snapshot, g_xm6_dram, sizeof(snapshot)) == 0);
+
+    fresh_boot(Z52_PCNNP_MODE_SD_STOCK);
+    z52_pcnnp_tick();
+    assert(st->xm6_elf_loaded == 0u);
+    assert(st->xm6_backup_ready == 0u);
+    assert(st->xm6_patch_count == 0u);
+    assert(g_dcache_cleans == 0u);
+    assert(memcmp(g_xm6_dram, g_xm6_stock, sizeof(g_xm6_dram)) == 0);
+}
+
+static void test_recording_gate(void) {
+    reset_io();
+    fresh_boot(Z52_PCNNP_MODE_SD_STOCK);
+
+    volatile z52_pcnnp_af_state_t *st = state();
+    st->allow_npu_write = 1u;
+    g_file_mask = 1u;
+    g_is_recording = 0;
+
+    run_loader();
+
+    assert(st->sd_loaded_mask == 1u);
+    assert(st->sd_verified_mask == 1u);
+    assert(st->sd_slot_bytes[0] == MOCK_SLOT_CAP);
+    assert(st->sd_slot_err[0] == Z52_PCNNP_ERR_OK);
+    assert(st->sd_rec_skips == 0u);
+    assert(st->last_error == Z52_PCNNP_ERR_OK);
+    assert(g_open_count[0] == 2u);
+    assert(memcmp(slot_dst(0) + MOCK_HDR_END,
+                  g_sd_slot0 + 0x40u, MOCK_PAYLOAD) == 0);
+
+    memcpy(g_pool_snapshot, g_npu_pool, sizeof(g_npu_pool));
+    reset_io_counts();
+    g_is_recording = 1;
+
+    run_loader_steps(0u, 15u);
+
+    assert_no_io_or_writes();
+    assert(st->pcnnp_load_completed == 2u);
+    assert(st->sd_rec_skips == 1u);
+    assert(st->last_error == Z52_PCNNP_ERR_RECORDING);
+    assert(st->sd_scan_done == 1u);
+    assert(st->sd_loaded_mask == 1u);
+    assert(st->sd_verified_mask == 1u);
+    assert(st->sd_slot_bytes[0] == MOCK_SLOT_CAP);
+    assert(st->sd_slot_err[0] == Z52_PCNNP_ERR_OK);
+
+    st->last_error = Z52_PCNNP_ERR_ROLLBACK_FAIL;
+    run_loader_steps(0u, 15u);
+
+    assert_no_io_or_writes();
+    assert(st->pcnnp_load_completed == 3u);
+    assert(st->sd_rec_skips == 2u);
+    assert(st->last_error == Z52_PCNNP_ERR_ROLLBACK_FAIL);
+    assert(st->sd_loaded_mask == 1u);
+    assert(st->sd_verified_mask == 1u);
+    assert(st->sd_slot_bytes[0] == MOCK_SLOT_CAP);
+    assert(st->sd_slot_err[0] == Z52_PCNNP_ERR_OK);
+
+    g_is_recording = 0;
+}
+
 int main(void) {
     test_crc_and_validators();
     test_xm6();
@@ -2123,7 +2624,12 @@ int main(void) {
     test_commit_and_partial_rollback();
     test_io_and_mutation_failures();
     test_drive_and_qsd_sources();
+    test_loader_15_step_gate();
+    test_header_prefix_alignment_and_civac();
+    test_cold_boot_engine_a();
+    test_recording_gate();
 
+    assert(g_last_clean_inv_ptr == NULL);
     assert(state()->xm6_busy == 0u);
     assert(state()->sd_busy == 0u);
     assert(g_pending_inv == NULL);

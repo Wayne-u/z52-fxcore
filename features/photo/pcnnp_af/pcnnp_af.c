@@ -70,24 +70,6 @@ static const uint32_t k_crc32_nibble[16] = {
     0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu
 };
 
-static inline void pcnnp_dsb_sy(void) {
-#ifdef __aarch64__
-    __asm__ volatile("dsb sy" ::: "memory");
-#else
-    __atomic_thread_fence(__ATOMIC_SEQ_CST);
-#endif
-}
-
-static inline uint32_t pcnnp_cpu_slot(void) {
-#ifdef __aarch64__
-    uint64_t mpidr;
-    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
-    return (uint32_t)(mpidr & 3ULL);
-#else
-    return 0u;
-#endif
-}
-
 static inline uint32_t rd_le32_b(const uint8_t *p) {
     return (uint32_t)p[0] |
            ((uint32_t)p[1] << 8u) |
@@ -547,7 +529,9 @@ static uint32_t pcnnp_ensure_xm6_backup(
 
     st->xm6_animal_eff_va = a_eff;
     st->xm6_vehicle_eff_va = v_eff;
+    z52_mem_wmb();
     st->xm6_backup_ready = 1u;
+    st->xm6_elf_loaded = 1u;
 
     return 1u;
 }
@@ -656,14 +640,14 @@ static uint32_t pcnnp_apply_xm6_locked(
     const uint64_t v_end =
         (v_eff + FW_XM6_VEHICLE_TBL_BYTES + 63ULL) & ~63ULL;
 
-    pcnnp_dsb_sy();
+    z52_mem_wmb();
 
-    z52_fs_dcache_clean(
-        (const void *)(uintptr_t)a_start, (uint32_t)(a_end - a_start));
-    z52_fs_dcache_clean(
-        (const void *)(uintptr_t)v_start, (uint32_t)(v_end - v_start));
+    z52_mem_dcache_clean(
+        (const void *)(uintptr_t)a_start, (size_t)(a_end - a_start));
+    z52_mem_dcache_clean(
+        (const void *)(uintptr_t)v_start, (size_t)(v_end - v_start));
 
-    pcnnp_dsb_sy();
+    z52_mem_dsb_sy();
 
     st->applied_mode = effective;
     st->xm6_patch_count++;
@@ -810,19 +794,14 @@ static uint32_t pcnnp_rollback(
      * Invalidate the old CPU view so subsequent verification reads DRAM.
      * This requires the firmware DMA helper to complete synchronously.
      */
-    fw_pcnnp_dcache_clean(dst_va, cap);
-    pcnnp_dsb_sy();
-    z52_fs_dcache_inv((void *)(uintptr_t)dst_va, cap);
-    pcnnp_dsb_sy();
+    z52_mem_dcache_clean_inv((const void *)(uintptr_t)dst_va, cap);
+    z52_mem_dsb_sy();
 
     fw_pcnnp_dma(dma_ch, dst_va, rom_src, cap);
-    pcnnp_dsb_sy();
+    z52_mem_dsb_sy();
 
-    fw_pcnnp_dcache_clean(dst_va, cap);
-    pcnnp_dsb_sy();
-
-    z52_fs_dcache_inv((void *)(uintptr_t)dst_va, cap);
-    pcnnp_dsb_sy();
+    z52_mem_dcache_clean_inv((const void *)(uintptr_t)dst_va, cap);
+    z52_mem_dsb_sy();
 
     return pcnnp_equal_bytes(
         (const volatile uint8_t *)(uintptr_t)dst_va,
@@ -1154,10 +1133,70 @@ static uint32_t pcnnp_source_close(pcnnp_source_t *source) {
  * Every SD transfer targets an isolated, cache-line-aligned stack buffer.
  * The caller supplies a buffer with capacity rounded up to 64 bytes.
  */
+static int32_t pcnnp_read_header_prefix(
+    pcnnp_source_t *source, uint8_t *dst,
+    uint32_t max_len, uint32_t *out_len) {
+    if (source == NULL || dst == NULL || out_len == NULL ||
+        max_len == 0u || max_len > PCNNP_BOUNCE_BYTES ||
+        (((uintptr_t)dst & 63u) != 0u) || ((max_len & 63u) != 0u)) {
+        return Z52_FS_ERR_ARG;
+    }
+
+    *out_len = 0u;
+
+    if (pcnnp_source_current(source) == 0u) {
+        return Z52_FS_ERR_STALE_MOUNT;
+    }
+
+    if (source->offset >= source->size) {
+        return Z52_FS_ERR_READ;
+    }
+
+    const uint32_t take =
+        pcnnp_min_u32(source->size - source->offset, max_len);
+
+    if (source->kind == PCNNP_SOURCE_SD) {
+        if (source->fd < 0) {
+            return Z52_FS_ERR_OPEN;
+        }
+
+        const uint32_t cache_len = (take + 63u) & ~63u;
+        uint32_t got = 0u;
+
+        z52_mem_dcache_clean_inv(dst, cache_len);
+        z52_mem_dsb_sy();
+
+        const int32_t rc = fw_fs_read(source->fd, dst, take, &got);
+
+        z52_mem_dsb_sy();
+        z52_mem_dcache_clean_inv(dst, cache_len);
+        z52_mem_dsb_sy();
+
+        if (rc != 0 || got != take) {
+            return Z52_FS_ERR_READ;
+        }
+    } else {
+        pcnnp_copy_bytes(
+            dst, (const volatile uint8_t *)(uintptr_t)
+                (source->payload_va + source->offset), take);
+    }
+
+    if (pcnnp_source_current(source) == 0u) {
+        return Z52_FS_ERR_STALE_MOUNT;
+    }
+
+    source->offset += take;
+    *out_len = take;
+    return Z52_FS_OK;
+}
+
 static uint32_t pcnnp_read_exact(
-    pcnnp_source_t *source, uint8_t *dst, uint32_t len) {
-    if (len == 0u || len > PCNNP_BOUNCE_BYTES ||
-        ((uintptr_t)dst & (PCNNP_CACHE_LINE - 1u)) != 0u ||
+    pcnnp_source_t *source, uint8_t *dst,
+    uint32_t dst_cap, uint32_t len) {
+    if (source == NULL || dst == NULL || len == 0u ||
+        dst_cap == 0u || dst_cap > PCNNP_BOUNCE_BYTES ||
+        (((uintptr_t)dst & 63u) != 0u) ||
+        ((dst_cap & 63u) != 0u) || len > dst_cap ||
         source->offset > source->size ||
         len > source->size - source->offset ||
         pcnnp_source_current(source) == 0u) {
@@ -1172,14 +1211,14 @@ static uint32_t pcnnp_read_exact(
             return Z52_PCNNP_ERR_IO_FAIL;
         }
 
-        z52_fs_dcache_clean(dst, cache_len);
-        pcnnp_dsb_sy();
+        z52_mem_dcache_clean_inv(dst, cache_len);
+        z52_mem_dsb_sy();
 
         const int32_t rc = fw_fs_read(source->fd, dst, len, &got);
 
-        pcnnp_dsb_sy();
-        z52_fs_dcache_inv(dst, cache_len);
-        pcnnp_dsb_sy();
+        z52_mem_dsb_sy();
+        z52_mem_dcache_clean_inv(dst, cache_len);
+        z52_mem_dsb_sy();
 
         if (rc != 0 || got != len) {
             return Z52_PCNNP_ERR_IO_FAIL;
@@ -1210,14 +1249,19 @@ static uint32_t pcnnp_check_eof(
     if (source->kind == PCNNP_SOURCE_SD) {
         uint32_t got = 0u;
 
-        z52_fs_dcache_clean(bounce, PCNNP_CACHE_LINE);
-        pcnnp_dsb_sy();
+        if (source->fd < 0 || bounce == NULL ||
+            ((uintptr_t)bounce & 63u) != 0u) {
+            return Z52_PCNNP_ERR_IO_FAIL;
+        }
+
+        z52_mem_dcache_clean_inv(bounce, PCNNP_CACHE_LINE);
+        z52_mem_dsb_sy();
 
         const int32_t rc = fw_fs_read(source->fd, bounce, 1u, &got);
 
-        pcnnp_dsb_sy();
-        z52_fs_dcache_inv(bounce, PCNNP_CACHE_LINE);
-        pcnnp_dsb_sy();
+        z52_mem_dsb_sy();
+        z52_mem_dcache_clean_inv(bounce, PCNNP_CACHE_LINE);
+        z52_mem_dsb_sy();
 
         if (rc != 0 || got != 0u) {
             return Z52_PCNNP_ERR_IO_FAIL;
@@ -1409,17 +1453,26 @@ static uint32_t pcnnp_stream_pass(
      */
     uint8_t *first = commit != 0u ? bounce : hdr_buf;
 
-    const uint32_t first_len = pcnnp_min_u32(
-        source->size,
-        commit != 0u ? PCNNP_BOUNCE_BYTES : PCNNP_HEADER_BYTES);
+    uint32_t first_len = 0u;
+
+    if (commit == 0u) {
+        if (pcnnp_read_header_prefix(
+                source, hdr_buf, PCNNP_HEADER_BYTES, &first_len) !=
+            Z52_FS_OK) {
+            rc = Z52_PCNNP_ERR_IO_FAIL;
+            goto finish;
+        }
+    } else {
+        first_len = pcnnp_min_u32(source->size, PCNNP_BOUNCE_BYTES);
+        rc = pcnnp_read_exact(
+            source, bounce, PCNNP_BOUNCE_BYTES, first_len);
+        if (rc != Z52_PCNNP_ERR_OK) {
+            goto finish;
+        }
+    }
 
     if (first_len < 4u) {
         rc = Z52_PCNNP_ERR_BAD_SIZE;
-        goto finish;
-    }
-
-    rc = pcnnp_read_exact(source, first, first_len);
-    if (rc != Z52_PCNNP_ERR_OK) {
         goto finish;
     }
 
@@ -1462,7 +1515,7 @@ static uint32_t pcnnp_stream_pass(
         const uint32_t take =
             pcnnp_min_u32(source->size - offset, PCNNP_BOUNCE_BYTES);
 
-        rc = pcnnp_read_exact(source, bounce, take);
+        rc = pcnnp_read_exact(source, bounce, PCNNP_BOUNCE_BYTES, take);
         if (rc != Z52_PCNNP_ERR_OK) {
             goto finish;
         }
@@ -1563,6 +1616,14 @@ static void pcnnp_record_error(
  */
 static void pcnnp_try_load_sd_slots(
     volatile z52_pcnnp_af_state_t *st) {
+    if (z52_cam_is_recording() != 0) {
+        st->sd_rec_skips++;
+        if (st->last_error != Z52_PCNNP_ERR_ROLLBACK_FAIL) {
+            st->last_error = Z52_PCNNP_ERR_RECORDING;
+        }
+        return;
+    }
+
     uint8_t hdr_buf[256] __attribute__((aligned(64)));
     uint8_t bounce[2048] __attribute__((aligned(64)));
 
@@ -1676,9 +1737,9 @@ static void pcnnp_try_load_sd_slots(
             continue;
         }
 
-        pcnnp_dsb_sy();
+        z52_mem_dsb_sy();
         fw_pcnnp_dcache_clean(dst_va, verified.total);
-        pcnnp_dsb_sy();
+        z52_mem_dsb_sy();
 
         st->sd_loaded_mask |= bit;
         st->sd_slot_err[slot] = Z52_PCNNP_ERR_OK;
@@ -1718,8 +1779,7 @@ void z52_pcnnp_tick(void) {
         &st->xm6_reload_pending, __ATOMIC_ACQUIRE);
 
     if (reload_pending != 0u ||
-        ((st->xm6_elf_loaded != 0u || st->force_apply != 0u) &&
-         want_xm6 != st->applied_mode)) {
+        (want_xm6 != st->applied_mode && st->xm6_foreign == 0u)) {
         (void)z52_pcnnp_apply_xm6_tables(st, want_xm6);
     }
 
@@ -1781,10 +1841,11 @@ void z52_pcnnp_menu_pick(uint32_t idx) {
     const uint32_t want_xm6 =
         pcnnp_effective_xm6_mode(pcnnp_selected_mode(st));
 
-    if (__atomic_load_n(
-            &st->xm6_reload_pending, __ATOMIC_ACQUIRE) != 0u ||
-        (st->xm6_elf_loaded != 0u &&
-         want_xm6 != st->applied_mode)) {
+    const uint32_t reload_pending = __atomic_load_n(
+        &st->xm6_reload_pending, __ATOMIC_ACQUIRE);
+
+    if (reload_pending != 0u ||
+        (want_xm6 != st->applied_mode && st->xm6_foreign == 0u)) {
         (void)z52_pcnnp_apply_xm6_tables(st, want_xm6);
     }
 }
@@ -1798,6 +1859,11 @@ void z52_pcnnp_load_before(uint64_t *regs) {
 
     pcnnp_init_if_needed(st);
     pcnnp_sync_from_persist(st);
+
+    const uint32_t cpu = z52_rtos_cpu_id() & 3u;
+    st->load_step_before[cpu] = pcnnp_rd32(FW_PCNNP_LOADER_STEP_VA);
+    z52_mem_wmb();
+    st->load_step_valid[cpu] = 1u;
 }
 
 void z52_pcnnp_load_after(uint64_t *regs) {
@@ -1811,11 +1877,26 @@ void z52_pcnnp_load_after(uint64_t *regs) {
         return;
     }
 
+    const uint32_t cpu = z52_rtos_cpu_id() & 3u;
+    const uint8_t valid = st->load_step_valid[cpu];
+    const uint32_t step_before = st->load_step_before[cpu];
+    st->load_step_valid[cpu] = 0u;
+    const uint32_t step_after = pcnnp_rd32(FW_PCNNP_LOADER_STEP_VA);
+
+    st->pcnnp_load_calls++;
+
+    if (valid == 0u ||
+        step_before >= FW_PCNNP_LOADER_STEP_DONE ||
+        step_after < FW_PCNNP_LOADER_STEP_DONE) {
+        st->load_step_skips++;
+        return;
+    }
+
     if (__atomic_exchange_n(&st->sd_busy, 1u, __ATOMIC_ACQUIRE) != 0u) {
         return;
     }
 
-    st->pcnnp_load_calls++;
+    st->pcnnp_load_completed++;
     st->sd_rescan_req = 0u;
 
     if (pcnnp_selected_mode(st) == Z52_PCNNP_MODE_SD_STOCK) {
@@ -1839,7 +1920,7 @@ void z52_pcnnp_xm6_elf_before(uint64_t *regs) {
     pcnnp_init_if_needed(st);
     pcnnp_sync_from_persist(st);
 
-    st->xm6_elf_is_ai[pcnnp_cpu_slot()] =
+    st->xm6_elf_is_ai[z52_rtos_cpu_id() & 3u] =
         regs != NULL && regs[0] == FW_XM6_ELF_AI_ROM_VA ? 1u : 0u;
 }
 
@@ -1854,7 +1935,7 @@ void z52_pcnnp_xm6_elf_after(uint64_t *regs) {
         return;
     }
 
-    const uint32_t cpu = pcnnp_cpu_slot();
+    const uint32_t cpu = z52_rtos_cpu_id() & 3u;
     const uint8_t is_ai = st->xm6_elf_is_ai[cpu];
 
     st->xm6_elf_is_ai[cpu] = 0u;
