@@ -49,6 +49,9 @@ int32_t fw_fs_open(const char *, uint32_t, uint32_t);
 int32_t fw_fs_read(int32_t, void *, uint32_t, uint32_t *);
 int32_t fw_fs_write(int32_t, const void *, uint32_t, uint32_t *);
 int32_t fw_fs_close(int32_t);
+int32_t fw_fs_rename(const char *, const char *);
+int32_t fw_fs_unlink(const char *);
+int32_t fw_fs_file_exists(const char *);
 #endif
 """,
                 encoding="utf-8",
@@ -159,6 +162,11 @@ int z52_fs_exists(const char *p) { return size && p[0]=='A'; }
 int32_t z52_fs_stat_size(const char *p, uint32_t *o) {
     assert(p[0]=='A'); *o = size; return 0;
 }
+int32_t fw_fs_file_exists(const char *p) { return (size && p[0]=='A' && !strstr(p, ".BAK")) ? 0 : -1; }
+int32_t fw_fs_rename(const char *old_p, const char *new_p) {
+    (void)old_p; (void)new_p; return (old_p && new_p && old_p[0]=='A' && new_p[0]=='A') ? 0 : -1;
+}
+int32_t fw_fs_unlink(const char *p) { (void)p; return 0; }
 int32_t fw_fs_open(const char *p, uint32_t flags, uint32_t attr) {
     (void)attr;
     pos = 0;

@@ -59,7 +59,7 @@ static void fx_init_if_needed(volatile z52_photo_fx_state_t *st) {
     st->grain_strength   = 1u; /* Default Med */
     st->badge.busy       = 0u;
     st->last_lv_y_pa     = 0ULL;
-    for (uint32_t i = 0u; i < 3u; i++) st->badge.planes[i] = (uintptr_t)0;
+    for (uint32_t i = 0u; i < Z52_OSD_BADGE_MAX_PLANES; i++) st->badge.planes[i] = (uintptr_t)0;
     st->lv_fallbacks     = 0u;
     st->pending_desc     = 0ULL;
     st->lv_delayed       = 0u;
@@ -197,9 +197,10 @@ static int fx_lv_grade_frame(
         return 0;
     }
 
-    /* Photo LiveView only (shoot_mode == 0, disp_state <= 1, never collide with False Color) */
+    /* Photo LiveView only (shoot_mode == 0, disp_state <= 1, never collide with False Color).
+     * Use g->disp_state from pre-commit request so menu-exit Frame 0 works immediately. */
     uint32_t shoot_mode = z52_cam_shoot_mode();
-    uint32_t disp_state = z52_cam_disp_state();
+    uint32_t disp_state = g->disp_state;
     if (shoot_mode != 0u || disp_state > 1u || z52_lv_pipe_fc_active()) {
         if (task_submit) {
             fx_lv_reset_pair_state(st);
@@ -223,10 +224,11 @@ static int fx_lv_grade_frame(
         return -1;
     }
 
-    /* Serialize access to the shared LV display ring via Layer-2 driver borrow lock. */
+    /* Serialize access to the shared LV display ring via Layer-2 driver borrow lock.
+     * Return 0 (not -1) on busy contention so caller does not reset held_desc/input_y. */
     z52_lv_pipe_cache_t *cache = NULL;
     if (!z52_lv_pipe_try_acquire_borrow(&cache)) {
-        return -1;
+        return 0;
     }
 
     uint32_t uy0      = (uint32_t)g->crop_y0;

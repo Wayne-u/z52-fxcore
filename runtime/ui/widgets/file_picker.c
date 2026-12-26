@@ -18,25 +18,33 @@ uint32_t z52_ui_file_picker_scan(const char *dir, const char *ext_filter) {
     ram->am_file_count = 0u;
     ram->am_drive = '\0';
     if (!dir) return 0u;
+    uint32_t pre_a = z52_fs_mount_gen('A');
+    uint32_t pre_b = z52_fs_mount_gen('B');
+    uint32_t pre_q = z52_fs_mount_gen('Q');
     uint32_t cnt = 0u;
     char drv = '\0';
     int32_t rc = z52_fs_list_dir(
         dir, ext_filter,
         ram->dir_items, Z52_UI_MAX_DIR_FILES, &cnt, &drv);
     if (rc == Z52_FS_OK) {
-        ram->am_file_count = cnt;
-        ram->am_drive = drv;
-        /* Lock ViewStack to the scanned volume & its live mount_gen */
-        z52_view_stack_t *vs = z52_ui_view_stack();
-        if (drv != '\0' && vs->magic == Z52_VIEW_STACK_MAGIC) {
-            vs->bound_drive = (uint8_t)drv;
-            vs->bound_mount_gen = z52_fs_mount_gen(drv);
+        uint32_t pre_gen = (drv == 'A') ? pre_a : (drv == 'B') ? pre_b : (drv == 'Q') ? pre_q : 0u;
+        uint32_t post_gen = (drv != '\0') ? z52_fs_mount_gen(drv) : 0u;
+        if (drv != '\0' && (post_gen & 1u) != 0u && post_gen == pre_gen) {
+            ram->am_file_count = cnt;
+            ram->am_drive = drv;
+            /* Lock ViewStack to the scanned volume & its verified mount_gen */
+            z52_view_stack_t *vs = z52_ui_view_stack();
+            if (vs->magic == Z52_VIEW_STACK_MAGIC) {
+                vs->bound_drive = (uint8_t)drv;
+                vs->bound_mount_gen = post_gen;
+            }
         }
     }
     return ram->am_file_count;
 }
 
 void z52_ui_file_picker_format_name(const char *name, char *buf, uint32_t cap) {
+    if (!buf || cap == 0u) return;
     uint32_t limit = 38u;
     if (cap > 1u && limit >= cap) limit = cap - 1u;
     do {

@@ -134,16 +134,22 @@ static void fc_init_if_needed(volatile z52_false_color_state_t *st) {
 void z52_false_color_sync_from_persist(void) {
     volatile z52_false_color_state_t *st = z52_false_color_state();
     fc_init_if_needed(st);
-    if (st->persist_loaded) {
-        return;
+    if (!st->persist_loaded) {
+        uint32_t mode = Z52_FC_MODE_OFF;
+        if (z52_setting_read_false_color_mode(&mode) == Z52_SETTING_STATUS_VALID) {
+            st->persist_loaded = 1u;
+            st->mode           = mode;
+            z52_mem_wmb();
+            if (mode != Z52_FC_MODE_OFF) {
+                z52_gate_arm_from_menu();
+            }
+        }
     }
-    uint32_t mode = Z52_FC_MODE_OFF;
-    if (z52_setting_read_false_color_mode(&mode) == Z52_SETTING_STATUS_VALID) {
-        st->persist_loaded = 1u;
-        st->mode           = mode;
-        z52_mem_wmb();
-        if (mode != Z52_FC_MODE_OFF) {
-            z52_gate_arm_from_menu();
+    if ((st->_reserved[0] & 2u) == 0u) {
+        uint32_t pen = 0u;
+        if (z52_setting_read_false_color_photo_en(&pen) == Z52_SETTING_STATUS_VALID) {
+            st->_reserved[0] = (pen ? 1u : 0u) | 2u;
+            z52_mem_wmb();
         }
     }
 }
@@ -161,12 +167,13 @@ void z52_false_color_tick(void) {
         }
     }
 
-    /* False Color (Custom Setting g: Video) is strictly gated to Video mode + active LiveView.
-     * Actual pixel grading executes frame-synchronously inside runtime/drivers/z52_lv_pipe.c on NV12. */
+    uint32_t photo_en   = (st->_reserved[0] & 1u);
     uint32_t shoot_mode = z52_cam_shoot_mode();
     uint32_t disp_state = z52_cam_disp_state();
+    z52_lv_pipe_set_fc_allow_photo((int)photo_en);
 
-    if (target == Z52_FC_MODE_OFF || shoot_mode != 1u) {
+    int mode_ok = (shoot_mode == 1u) || (photo_en && shoot_mode == 0u);
+    if (target == Z52_FC_MODE_OFF || !mode_ok) {
         if (z52_lv_pipe_clear_fc_lut()) {
             st->clear_count++;
         }
@@ -232,6 +239,35 @@ void z52_false_color_menu_pick(uint32_t mode) {
         z52_gate_arm_from_menu();
     }
     (void)z52_setting_set_false_color_mode(mode);
+    st->persist_saves++;
+    z52_false_color_tick();
+}
+
+uint32_t z52_false_color_photo_menu_get(void) {
+    z52_false_color_sync_from_persist();
+    volatile z52_false_color_state_t *st = z52_false_color_state();
+    if (st->magic != Z52_FC_MAGIC) {
+        return 0u;
+    }
+    return (st->_reserved[0] & 1u);
+}
+
+void z52_false_color_photo_menu_pick(uint32_t en) {
+    uint32_t val = en ? 1u : 0u;
+    volatile z52_false_color_state_t *st = z52_false_color_state();
+    fc_init_if_needed(st);
+
+    st->_reserved[0] = val | 2u;
+    if (val != 0u) {
+        if (st->mode == Z52_FC_MODE_OFF) {
+            st->persist_loaded = 1u;
+            st->mode           = Z52_FC_MODE_ARRI;
+            (void)z52_setting_set_false_color_mode(Z52_FC_MODE_ARRI);
+        }
+        z52_gate_arm_from_menu();
+    }
+    z52_mem_wmb();
+    (void)z52_setting_set_false_color_photo_en(val);
     st->persist_saves++;
     z52_false_color_tick();
 }

@@ -147,7 +147,7 @@ class TestShutterSoundFeature(unittest.TestCase):
         self.assertEqual(feat.MENU_LABEL_ZH, "自定义快门音")
 
         items = feat.menu_items()
-        self.assertEqual(len(items), 2)
+        self.assertEqual(len(items), 3)
         spec = items[0]
         self.assertEqual(spec.id, "shutter_sound")
         self.assertEqual(spec.title.en, "Shutter sound")
@@ -155,13 +155,16 @@ class TestShutterSoundFeature(unittest.TestCase):
         self.assertEqual(tuple(o.en for o in spec.widget.options[:4]), ("OFF", "Leica M", "Mech DSLR", "Film Click"))
         self.assertEqual(spec.widget.get_fn, "z52_shutter_sound_menu_get")
         self.assertEqual(spec.widget.pick_fn, "z52_shutter_sound_menu_pick")
-        self.assertEqual(items[1].id, "shutter_sound_mgr")
-        self.assertEqual(items[1].widget_kind, "asset_manager")
+        self.assertEqual(items[1].id, "shutter_sound_vol")
+        self.assertEqual(items[1].widget_kind, "choice")
+        self.assertEqual(items[2].id, "shutter_sound_mgr")
+        self.assertEqual(items[2].widget_kind, "asset_manager")
 
         alloc = allocate_menu_items(items, stock_count=46)
-        self.assertEqual(len(alloc), 2)
+        self.assertEqual(len(alloc), 3)
         self.assertEqual(alloc[0]["capacity"], 17)
-        self.assertEqual(alloc[1]["capacity"], 64)
+        self.assertEqual(alloc[1]["capacity"], 5)
+        self.assertEqual(alloc[2]["capacity"], 64)
 
     def test_aarch64_compile_and_link(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -220,12 +223,15 @@ class TestShutterSoundFeature(unittest.TestCase):
 #include "z52_fs.h"
 #include "z52_wav_io.h"
 #undef Z52_UI_SHARED_RAM_VA
+#undef FW_PERSIST_WORD_VA
 #undef FW_PERSIST_WORD3_VA
 #undef Z52_STATE_RAM_VA
 
 static uint8_t  g_core_ram[0x100] __attribute__((aligned(64)));
+static uint32_t g_persist_word1 = 0u;
 static uint32_t g_persist_word3 = 0u;
 #define Z52_STATE_RAM_VA           ((uintptr_t)g_core_ram)
+#define FW_PERSIST_WORD_VA         ((uintptr_t)&g_persist_word1)
 #define FW_PERSIST_WORD3_VA        ((uintptr_t)&g_persist_word3)
 
 static uint8_t  g_state_ram[0x18000] __attribute__((aligned(64)));

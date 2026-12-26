@@ -138,6 +138,9 @@ int z52_card_cfg_decode_copy(
     if (ver != Z52_CARD_CFG_FORMAT_VERSION) {
         return Z52_CARD_CFG_COPY_UNSUPPORTED;
     }
+    if (rd_u16_le(raw + 6u) != 0u) {
+        return Z52_CARD_CFG_COPY_CORRUPT;
+    }
     if (!cfg_validate_payload(payload, payload_len)) {
         return Z52_CARD_CFG_COPY_CORRUPT;
     }

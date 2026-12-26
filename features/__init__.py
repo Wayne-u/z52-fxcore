@@ -9,6 +9,7 @@ from .core.ui_zh.feature import UiZhFeature
 from .debug.observer.feature import ObserverFeature
 from .debug.ptp_debug.feature import PtpDebugFeature
 from .display.false_color.feature import FalseColorFeature
+from .display.lv_scopes.feature import LvScopesFeature
 from .photo.live_photo.feature import LivePhotoFeature
 from .photo.photo_fx.feature import PhotoFxFeature
 from .photo.photo_lut.feature import PhotoLutFeature
@@ -24,6 +25,7 @@ ALL_FEATURES: tuple[type[Feature], ...] = (
     GateFeature,
     LogFeature,
     FalseColorFeature,
+    LvScopesFeature,
     VideoLogLutFeature,
     UiZhFeature,
     ShutterSoundFeature,
@@ -43,7 +45,8 @@ PRESETS: dict[str, tuple[str, ...]] = {
     "base":    ("gate",),
     "log":     ("gate", "log"),
     "default": ("gate", "log", "ui_zh"),
-    "full":    ("gate", "log", "false_color", "log_lut", "ui_zh", "shutter_sound", "photo_lut", "photo_fx", "live_photo", "nraw_opengate", "raw_precapture"),
+    "full":        ("gate", "log", "false_color", "log_lut", "ui_zh", "shutter_sound", "photo_lut", "photo_fx", "live_photo", "nraw_opengate", "raw_precapture"),
+    "full_scopes": ("gate", "log", "false_color", "lv_scopes", "log_lut", "ui_zh", "shutter_sound", "photo_lut", "photo_fx", "live_photo", "nraw_opengate", "raw_precapture"),
 }
 
 

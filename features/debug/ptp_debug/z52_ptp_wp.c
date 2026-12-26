@@ -218,11 +218,14 @@ uint32_t z52_ptp_exec_wp_set(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     sl->width   = req.width;
     sl->mode    = req.mode;
     sl->enabled = 1u;
-    uint32_t fflags = req.flags & (FXP2_DBG_FLAG_ONCE | FXP2_DBG_FLAG_COUNT_ONLY);
-    uint32_t skip_n = (req.flags >> FXP2_DBG_SKIP_SHIFT) & FXP2_DBG_SKIP_MASK;
-    uint32_t base_seq = __atomic_load_n(&bb->wp_ctrl.hit_seq, __ATOMIC_ACQUIRE);
-    __atomic_store_n(&bb->wp_ctrl.filter_flags, fflags, __ATOMIC_RELEASE);
-    __atomic_store_n(&bb->wp_ctrl.skip_hits, skip_n ? (base_seq + skip_n) : 0u, __ATOMIC_RELEASE);
+    uint32_t prev_mask = __atomic_load_n(&bb->wp_ctrl.active_mask, __ATOMIC_ACQUIRE);
+    if (req.flags != 0u || prev_mask == 0u) {
+        uint32_t fflags = req.flags & (FXP2_DBG_FLAG_ONCE | FXP2_DBG_FLAG_COUNT_ONLY);
+        uint32_t skip_n = (req.flags >> FXP2_DBG_SKIP_SHIFT) & FXP2_DBG_SKIP_MASK;
+        uint32_t base_seq = __atomic_load_n(&bb->wp_ctrl.hit_seq, __ATOMIC_ACQUIRE);
+        __atomic_store_n(&bb->wp_ctrl.filter_flags, fflags, __ATOMIC_RELEASE);
+        __atomic_store_n(&bb->wp_ctrl.skip_hits, skip_n ? (base_seq + skip_n) : 0u, __ATOMIC_RELEASE);
+    }
     __atomic_fetch_or(&bb->wp_ctrl.active_mask, (1u << req.slot), __ATOMIC_RELEASE);
     /* Re-verify write authorization after publishing slot to close disconnect vs wp_set race */
     if (!ptp_write_is_authorized(st, st->req_session)) {
@@ -270,6 +273,10 @@ uint32_t z52_ptp_exec_wp_clear(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     /* C1: Disarm hardware DBGWCR/MDE across all online cores BEFORE clearing active_mask */
     z52_ptp_wp_sync_all_cores(bb);
     __atomic_store_n(&bb->wp_ctrl.active_mask, new_mask, __ATOMIC_RELEASE);
+    if (new_mask == 0u) {
+        __atomic_store_n(&bb->wp_ctrl.filter_flags, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&bb->wp_ctrl.skip_hits, 0u, __ATOMIC_RELEASE);
+    }
     /* Only clear hit ring & snapshot when ALL watchpoints & breakpoints are disarmed */
     if (req.reset_hits != 0u && new_mask == 0u) {
         __atomic_store_n(&bb->wp_ctrl.hit_seq, 0u, __ATOMIC_RELEASE);
@@ -380,11 +387,14 @@ uint32_t z52_ptp_exec_bp_set(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     sl->addr    = req.addr;
     sl->bcr     = bcr;
     sl->enabled = 1u;
-    uint32_t fflags = req.flags & (FXP2_DBG_FLAG_ONCE | FXP2_DBG_FLAG_COUNT_ONLY);
-    uint32_t skip_n = (req.flags >> FXP2_DBG_SKIP_SHIFT) & FXP2_DBG_SKIP_MASK;
-    uint32_t base_seq = __atomic_load_n(&bb->wp_ctrl.hit_seq, __ATOMIC_ACQUIRE);
-    __atomic_store_n(&bb->wp_ctrl.filter_flags, fflags, __ATOMIC_RELEASE);
-    __atomic_store_n(&bb->wp_ctrl.skip_hits, skip_n ? (base_seq + skip_n) : 0u, __ATOMIC_RELEASE);
+    uint32_t prev_mask = __atomic_load_n(&bb->wp_ctrl.active_mask, __ATOMIC_ACQUIRE);
+    if (req.flags != 0u || prev_mask == 0u) {
+        uint32_t fflags = req.flags & (FXP2_DBG_FLAG_ONCE | FXP2_DBG_FLAG_COUNT_ONLY);
+        uint32_t skip_n = (req.flags >> FXP2_DBG_SKIP_SHIFT) & FXP2_DBG_SKIP_MASK;
+        uint32_t base_seq = __atomic_load_n(&bb->wp_ctrl.hit_seq, __ATOMIC_ACQUIRE);
+        __atomic_store_n(&bb->wp_ctrl.filter_flags, fflags, __ATOMIC_RELEASE);
+        __atomic_store_n(&bb->wp_ctrl.skip_hits, skip_n ? (base_seq + skip_n) : 0u, __ATOMIC_RELEASE);
+    }
     __atomic_fetch_or(&bb->wp_ctrl.active_mask, (1u << (4u + req.slot)), __ATOMIC_RELEASE);
     if (!ptp_write_is_authorized(st, st->req_session)) {
         z52_ptp_wp_request_disarm(st);
@@ -430,6 +440,10 @@ uint32_t z52_ptp_exec_bp_clear(z52_ptp_debug_ram_t *st, uint32_t *out_len) {
     }
     z52_ptp_wp_sync_all_cores(bb);
     __atomic_store_n(&bb->wp_ctrl.active_mask, new_mask, __ATOMIC_RELEASE);
+    if (new_mask == 0u) {
+        __atomic_store_n(&bb->wp_ctrl.filter_flags, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&bb->wp_ctrl.skip_hits, 0u, __ATOMIC_RELEASE);
+    }
     if (req.reset_hits != 0u && new_mask == 0u) {
         __atomic_store_n(&bb->wp_ctrl.hit_seq, 0u, __ATOMIC_RELEASE);
         z52_mem_zero(bb->wp_hits, (uint32_t)sizeof(bb->wp_hits));

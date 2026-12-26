@@ -487,6 +487,8 @@ static int j_encode_422(jenc_t *e, const z52_live_preview_t *preview,
     j_build_huff(k_dc_bits, (const uint8_t *)0, 12u, e->dc_code, e->dc_size);
     j_build_huff(k_ac_bits, k_ac_vals, 162u, e->ac_code, e->ac_size);
 
+    if (quality == 0u) quality = 1u;
+    if (quality > 100u) quality = 100u;
     uint32_t scale = (quality < 50u) ? (5000u / quality) : (200u - 2u * quality);
     /* SOI + JFIF APP0 */
     j_byte(e, 0xFFu); j_byte(e, 0xD8u);
