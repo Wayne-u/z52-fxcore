@@ -16,6 +16,7 @@ Usage:
   python3 tools/z52_ctl.py lut-status | lut-set <off|1..16|slot1..slot16|rescan> [...]
   python3 tools/z52_ctl.py log-lut-status | log-lut-set <off|rec709|1..16|slot1..slot16|force=0|1|rescan> [...]
   python3 tools/z52_ctl.py nraw-status | nraw-set <normal|basic|low|fine|4k16x9|4k3x2|6k16x9|6k3x2|force=0|1> ...
+  python3 tools/z52_ctl.py h265-og-status
   python3 tools/z52_ctl.py loader-status | loader-inject <path-to-WL.PATCH>
   python3 tools/z52_ctl.py vfs-status | vfs-stage [--dir <sd_root>] [--clear] [<rel_path>=<local_file> ...]
 """
@@ -640,6 +641,27 @@ def _cmd_lut_set(ctx: _CtlCtx) -> None:
     ctx.maybe_cont()
 
 
+def _cmd_h265_og_status(ctx: _CtlCtx) -> None:
+    hv_va = resolve_feature_ram_va(ctx.manifest, "h265_opengate")
+    with ctx.qmp() as qmp:
+        w = qmp.read_words(hv_va, 26)
+        pw2 = qmp.read_words(PERSIST_WORD2_VA, 1)[0]
+    d2 = decode_persist_word(pw2)
+    mode_names = {0: "OFF (16:9 UHD)", 1: "ON (3840x2560 3:2)"}
+    _dump_json({
+        "ram_va": hex(hv_va), "magic": hex(w[0]), "magic_ok": w[0] == 0x5A353248, "version": w[1],
+        "mode": mode_names.get(w[2], f"UNKNOWN({w[2]})"), "latch": bool(w[3]),
+        "token": hex(w[4]), "force_apply": bool(w[5]), "persist_loaded": bool(w[6]),
+        "rec6_swapped": bool(w[7]), "nctg_swapped": bool(w[8]), "foreign_table": bool(w[9]),
+        "resv_fixes": w[10], "pair_fixes": w[11], "reg_fixes": w[12], "bld_fixes": w[13],
+        "stop_fixes": w[14], "readout_fixes": w[15], "rate_fixes": w[16], "nctg_fixes": w[17],
+        "sensor_fixes": w[18], "window_fixes": w[19], "window_og": bool(w[20]),
+        "replan_requests": w[21], "replan_mark": w[22], "guard_skips": w[23],
+        "stock_nctg_101_fn": hex(w[24] | (w[25] << 32)),
+        "snor_word2_bit2": ((d2["payload_int"] >> 2) & 0x1) if d2["valid"] else 0,
+    })
+
+
 def _cmd_nraw_status(ctx: _CtlCtx) -> None:
     nr_va = resolve_feature_ram_va(ctx.manifest, "nraw_opengate")
     with ctx.qmp() as qmp:
@@ -955,6 +977,7 @@ _HANDLERS: dict[str, Callable[[_CtlCtx], None]] = {
     "lut-set": _cmd_lut_set,
     "nraw-status": _cmd_nraw_status,
     "nraw-set": _cmd_nraw_set,
+    "h265-og-status": _cmd_h265_og_status,
     "log-lut-status": _cmd_log_lut_status,
     "log-lut-set": _cmd_log_lut_set,
     "loader-status": _cmd_loader_status,

@@ -269,6 +269,17 @@ FW_FUNCS: dict[str, int] = {
     "fw_key_decode":                  0x40F068E0,  # MCU key packet decoder (body[9] = REC button)
     "fw_dcf_ref_to_record":           0x406C4B84,  # void *(void *dcf_ref) -> DCF record ptr inside MovieInfo lookup
     "fw_fs_rpc":                      0x402E3CD4,  # Underlying FS request dispatcher inside fw_fs_open / fw_fs_stat
+
+    # H.265 3:2 OpenGate (3840x2560 8/10-bit 24/25/30p) verified ROM callees (--profile debug; Slots 70..77)
+    "fw_hv_resv":                     0x410272DC,  # Pool 0x50 reservation (cfg, count)
+    "fw_hv_pair":                     0x4103A784,  # Class -> {w, h} pair pointer
+    "fw_hv_writer":                   0x40C71CAC,  # HEVC encoder table writer
+    "fw_hv_stop_fallthrough":         0x40E481E4,  # Stop-path BL 0x40CC59B4 right after mov w2, wzr @ 0x40E481E0
+    "fw_hv_stop_skip":                0x40E481E4,  # Never skips (only rewrites regs[1]=2 when [x23+0x12]==0xA00)
+    "fw_hv_ead0":                     0x4103E850,  # Sensor readout pair leaf (tables 0x28F8 / 0x28A0)
+    "fw_hv_eb14":                     0x4103E894,  # Sensor RAW source pair leaf (table 0x28CC)
+    "fw_hv_rate":                     0x402FCEAC,  # H.264/H.265 36B rate-row selector (key, dst)
+    "fw_hv_nctg_101":                 0x406DB824,  # NCTG tag 0x101 getter (stock .data ptr @ 0x0A02987EF0)
 }
 for _vbar_off in range(0, 0x800, 0x80):
     FW_FUNCS[f"fw_vbar_slot_{_vbar_off:03x}"] = STOCK_VBAR_VA + _vbar_off
@@ -422,6 +433,30 @@ FW_HOOKS: dict[
     "og_budget_1":      (0x40E54DE8, FW_FUNCS["fw_og_nraw_budget"], "bl"),
     "og_nraw_hdr_0":    (0x40E66FD8, FW_FUNCS["fw_og_nraw_header"], "bl"),
     "og_nraw_hdr_1":    (0x40E67040, FW_FUNCS["fw_og_nraw_header"], "bl"),
+    # Verified H.265 3:2 OpenGate hook sites (--profile debug; Slots 70..77; 23 physical sites)
+    "hv_resv":          (0x40E5D6D4, FW_FUNCS["fw_hv_resv"], "bl"),
+    "hv_pair_0":        (0x4040B6B0, FW_FUNCS["fw_hv_pair"], "b_call"),
+    "hv_pair_1":        (0x40E6B924, FW_FUNCS["fw_hv_pair"], "bl"),
+    "hv_pair_2":        (0x41024DD4, FW_FUNCS["fw_hv_pair"], "bl"),
+    "hv_pair_3":        (0x41038D2C, FW_FUNCS["fw_hv_pair"], "bl"),
+    "hv_pair_4":        (0x41038EA8, FW_FUNCS["fw_hv_pair"], "bl"),
+    "hv_pair_5":        (0x4103A3D4, FW_FUNCS["fw_hv_pair"], "bl"),
+    "hv_pair_6":        (0x4103EBA4, FW_FUNCS["fw_hv_pair"], "bl"),
+    "hv_pair_7":        (0x4103EEDC, FW_FUNCS["fw_hv_pair"], "bl"),
+    "hv_reg":           (0x40CC67E0, FW_FUNCS["fw_hv_writer"], "bl"),
+    "hv_bld":           (0x40CC6050, FW_FUNCS["fw_hv_writer"], "bl"),
+    "hv_stop":          (0x40E481E0, FW_FUNCS["fw_hv_stop_fallthrough"], "b_cond_skip", FW_FUNCS["fw_hv_stop_skip"], 0x2A1F03E2),
+    "hv_ead0_0":        (0x41034770, FW_FUNCS["fw_hv_ead0"], "bl"),
+    "hv_ead0_1":        (0x410350A0, FW_FUNCS["fw_hv_ead0"], "bl"),
+    "hv_ead0_2":        (0x41035164, FW_FUNCS["fw_hv_ead0"], "bl"),
+    "hv_ead0_3":        (0x4103556C, FW_FUNCS["fw_hv_ead0"], "bl"),
+    "hv_ead0_4":        (0x410357C8, FW_FUNCS["fw_hv_ead0"], "bl"),
+    "hv_eb14_0":        (0x41034FB8, FW_FUNCS["fw_hv_eb14"], "bl"),
+    "hv_eb14_1":        (0x41035078, FW_FUNCS["fw_hv_eb14"], "bl"),
+    "hv_rate_0":        (0x402FC99C, FW_FUNCS["fw_hv_rate"], "b_call"),
+    "hv_rate_1":        (0x402FDCA8, FW_FUNCS["fw_hv_rate"], "bl"),
+    "hv_rate_2":        (0x402FE454, FW_FUNCS["fw_hv_rate"], "bl"),
+    "hv_rate_3":        (0x40300A58, FW_FUNCS["fw_hv_rate"], "bl"),
 }
 
 OG_PLAN_EXTRA_SITES: tuple[tuple[int, str], ...] = ((FW_HOOKS["og_plan_1"][0], "b_call"),)

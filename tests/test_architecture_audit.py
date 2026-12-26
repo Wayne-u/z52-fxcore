@@ -46,16 +46,16 @@ class TestLoaderBoundary(unittest.TestCase):
         self.assertEqual(LOADER_MAX_SLOTS, 128)
         self.assertEqual(len(rel_slots), 62)
         self.assertEqual(len(rel_sites), 109)
-        self.assertEqual(len(dbg_slots), 68)
-        self.assertEqual(len(dbg_sites), 121)
-        self.assertEqual(len(LOADER_HOOK_SLOTS), 68)
-        self.assertEqual(len(LOADER_CALL_SITES), 121)
+        self.assertEqual(len(dbg_slots), 76)
+        self.assertEqual(len(dbg_sites), 144)
+        self.assertEqual(len(LOADER_HOOK_SLOTS), 76)
+        self.assertEqual(len(LOADER_CALL_SITES), 144)
 
         ids = [s.id for s in rel_slots]
         self.assertEqual(ids, sorted(ids))
         self.assertEqual(len(set(ids)), 62)
         self.assertEqual(compute_slot_valid_mask(rel_slots).bit_count(), 62)
-        self.assertEqual(LOADER_VALID_SLOT_MASK.bit_count(), 68)
+        self.assertEqual(LOADER_VALID_SLOT_MASK.bit_count(), 76)
 
         # Slot 19 must call stock og_plan_type_mov directly (no resident 6K fallback)
         slot19 = LOADER_SLOT_BY_ID[19]
@@ -128,11 +128,11 @@ class TestLoaderBoundary(unittest.TestCase):
             self.assertEqual(s.tramp_kind, exp_kind)
             self.assertEqual(len(s.sites), exp_sites)
 
-        # Verify before_only_mask covers exactly tail_regs (26, 27, 59, 60) + cond_skip (30, 31, 37, 39, 40)
+        # Verify before_only_mask covers exactly tail_regs (26, 27, 59, 60) + cond_skip (30, 31, 37, 39, 40, 74)
         expected_bom = (
             (1 << 26) | (1 << 27) | (1 << 30) | (1 << 31)
             | (1 << 37) | (1 << 39) | (1 << 40)
-            | (1 << 59) | (1 << 60)
+            | (1 << 59) | (1 << 60) | (1 << 74)
         )
         self.assertEqual(LOADER_BEFORE_ONLY_MASK, expected_bom)
 
