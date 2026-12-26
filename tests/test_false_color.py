@@ -50,7 +50,7 @@ class TestFalseColorFeature(unittest.TestCase):
     def test_menu_spec(self) -> None:
         feat = FalseColorFeature()
         items = feat.menu_items()
-        self.assertEqual(len(items), 1)
+        self.assertEqual(len(items), 2)
         spec = items[0]
         self.assertEqual(spec.id, "false_color")
         self.assertEqual(spec.title.en, "False color")
@@ -64,11 +64,13 @@ class TestFalseColorFeature(unittest.TestCase):
         self.assertEqual(spec.widget_kind, "choice")
 
         alloc = allocate_menu_items(items)
-        self.assertEqual(len(alloc), 1)
+        self.assertEqual(len(alloc), 2)
         self.assertEqual(alloc[0]["title"], "False color")
         self.assertEqual(alloc[0]["title_zh"], "曝光色彩")
         self.assertEqual(alloc[0]["capacity"], 3)
         self.assertEqual(alloc[0]["sub_domain"], "video")
+        self.assertEqual(alloc[1]["title"], "Photo false color")
+        self.assertEqual(alloc[1]["sub_domain"], "photo")
 
 
 class TestFalseColorLUTs(unittest.TestCase):

@@ -13,7 +13,7 @@ from pathlib import Path
 from z52patch.builder import Feature, LvPipeRequest, PngOverride, SettingSpec
 from z52patch.hooks import HookSpec
 from z52patch.image import ROOT
-from z52patch.menu_gen import AssetManagerWidget, ListWidget, PageSpec, PanelRowSpec, PanelWidget, Text
+from z52patch.menu_gen import AssetManagerWidget, ChoiceWidget, ListWidget, PageSpec, PanelRowSpec, PanelWidget, Text
 from z52patch.target import TargetProfile, load_target
 
 FEAT_DIR = Path(__file__).resolve().parent
@@ -118,6 +118,26 @@ class PhotoLutFeature(Feature):
                 target="photo",
             ),
             PageSpec(
+                id="photo_lut_base",
+                title=Text("底片色彩基线", "LUT base PC"),
+                widget=ChoiceWidget(
+                    options=(
+                        Text("Neutral/自定义", "Neutral/.ZPC"),
+                        Text("跟随机身PC", "Stock PC"),
+                    ),
+                    short_options=(
+                        Text("中性", "Neut"),
+                        Text("机身", "Stock"),
+                    ),
+                    get_fn="z52_photo_lut_base_menu_get",
+                    pick_fn="z52_photo_lut_base_menu_pick",
+                    setting_key="photo_lut.base_mode",
+                ),
+                after_stock_row=16,
+                category="photo",
+                target="photo",
+            ),
+            PageSpec(
                 id="photo_lut_mgr",
                 title=Text("导入照片 LUT", "Import Photo LUT"),
                 widget=AssetManagerWidget(
@@ -167,6 +187,16 @@ class PhotoLutFeature(Feature):
                 default=0,
                 min_val=0,
                 max_val=3,
+            ),
+            SettingSpec(
+                key_id=0x0503,
+                key="photo_lut.base_mode",
+                c_name="photo_lut_base_mode",
+                value_type="u8",
+                storage="snor",
+                default=0,
+                min_val=0,
+                max_val=1,
             ),
         )
 

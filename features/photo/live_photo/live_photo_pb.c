@@ -127,10 +127,19 @@ int z52_lp_pb_tail_seek_calc(uint32_t cur_pos, uint32_t mp_len, int64_t off,
                              uint32_t whence, uint32_t *out_new_pos) {
     if (!out_new_pos) return 0;
     int64_t np = 0;
-    if (whence == 0u)      np = off;
-    else if (whence == 1u) np = (int64_t)cur_pos + off;
-    else if (whence == 2u) np = (int64_t)mp_len + off;
-    else return 0;
+    if (whence == 0u) {
+        np = off;
+    } else if (whence == 1u) {
+        if ((off > 0 && off > INT64_MAX - (int64_t)cur_pos) ||
+            (off < 0 && off < -(int64_t)cur_pos)) return 0;
+        np = (int64_t)cur_pos + off;
+    } else if (whence == 2u) {
+        if ((off > 0 && off > INT64_MAX - (int64_t)mp_len) ||
+            (off < 0 && off < -(int64_t)mp_len)) return 0;
+        np = (int64_t)mp_len + off;
+    } else {
+        return 0;
+    }
     if (np < 0 || np > (int64_t)mp_len) return 0;
     *out_new_pos = (uint32_t)np;
     return 1;
@@ -196,7 +205,8 @@ int z52_lp_pb_trim_moov_buf(uint8_t *b, uint32_t got, uint32_t moov_sz, uint16_t
         m_idx++;
     }
     while (m_idx + 8u <= m_end) {
-        uint64_t v = *(const uint64_t *)(const void *)(b + m_idx);
+        typedef uint64_t __attribute__((__may_alias__)) lp_u64_a_t;
+        uint64_t v = *(const lp_u64_a_t *)(const void *)(b + m_idx);
         uint64_t x = v ^ 0x6D6D6D6D6D6D6D6DULL;
         if (((x - 0x0101010101010101ULL) & ~x & 0x8080808080808080ULL) != 0ULL) {
             for (uint32_t k = 0u; k < 8u; k++) {
@@ -254,6 +264,7 @@ int z52_lp_pb_cache_lookup(const z52_lp_pb_state_t *pb, uint32_t fid, uint32_t m
         if (!__atomic_load_n(&e->valid, __ATOMIC_ACQUIRE)) continue;
         if (e->fid == fid && e->mount_gen == mgen) {
             z52_lp_pb_cache_entry_t snap = *e;
+            __atomic_thread_fence(__ATOMIC_ACQUIRE);
             /* Re-verify valid+key after copy to reject concurrent eviction/overwrite */
             if (__atomic_load_n(&e->valid, __ATOMIC_ACQUIRE) &&
                 e->fid == fid && e->mount_gen == mgen) {
@@ -273,7 +284,8 @@ void z52_lp_pb_cache_store(z52_lp_pb_state_t *pb, const z52_lp_pb_cache_entry_t 
     pb->cache_clock = clk;
 
     uint32_t slot = 0u;
-    uint16_t best_age = 0xFFFFu;
+    uint16_t best_age = 0u;
+    int have_best = 0;
     int found_empty = 0;
     for (uint32_t i = 0u; i < Z52_LP_PB_CACHE_SLOTS; i++) {
         z52_lp_pb_cache_entry_t *e = &pb->cache[i];
@@ -289,8 +301,9 @@ void z52_lp_pb_cache_store(z52_lp_pb_state_t *pb, const z52_lp_pb_cache_entry_t 
             }
         } else if (!found_empty) {
             uint16_t dist = (uint16_t)(clk - e->age);
-            if (best_age == 0xFFFFu || dist > best_age) {
+            if (!have_best || dist > best_age) {
                 best_age = dist;
+                have_best = 1;
                 slot = i;
             }
         }
@@ -486,8 +499,9 @@ static int lp_pb_probe_box_range(z52_lp_pb_state_t *pb, int32_t fd,
             uint32_t q = at + head;
             if (lp_pb_read_at(pb, fd, base + q, 8u) && lp_pb_be32(pb->probe_buf + 4) == 0x746B6864u) {
                 uint32_t tk_sz = lp_pb_be32(pb->probe_buf);
-                uint32_t e = q + tk_sz - 8u;
-                if (tk_sz >= 92u && e + 8u <= at + n && lp_pb_read_at(pb, fd, base + e, 8u)) {
+                if (tk_sz >= 92u && tk_sz <= n - head) {
+                    uint32_t e = q + tk_sz - 8u;
+                    if (lp_pb_read_at(pb, fd, base + e, 8u)) {
                     uint32_t tw = lp_pb_be32(pb->probe_buf) >> 16;
                     uint32_t th = lp_pb_be32(pb->probe_buf + 4) >> 16;
                     if (w == 0u && tw != 0u && th != 0u) {
@@ -497,6 +511,7 @@ static int lp_pb_probe_box_range(z52_lp_pb_state_t *pb, int32_t fd,
                                at + n == lim && n <= 4096u) {
                         /* Trailing Apple metadata trak(mebx) after udta at end of moov */
                         mebx_trim = n;
+                    }
                     }
                 }
             }
@@ -883,7 +898,11 @@ static void lp_pb_restore_redirect(z52_live_photo_state_t *st) {
                                      0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         return;
     }
-    __atomic_store_n(&st->preempt_until_us, z52_mem_now_us() + 1000000ULL, __ATOMIC_RELEASE);
+    {
+        uint64_t want = z52_mem_now_us() + 1000000ULL;
+        uint64_t cur = __atomic_load_n(&st->preempt_until_us, __ATOMIC_ACQUIRE);
+        while (want > cur && !__atomic_compare_exchange_n(&st->preempt_until_us, &cur, want, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {}
+    }
 
     /* Restore pure-RAM Wave5 decoder callback & NCTG/MP/MOVFS_P vtable pointers first */
     if (pb->w5_dec_hook_installed) {
@@ -932,7 +951,11 @@ static void lp_pb_restore_redirect(z52_live_photo_state_t *st) {
     pb->is_mp4  = 0u;
 
     lp_pb_restore_fid_now(pb);
-    __atomic_store_n(&st->preempt_until_us, z52_mem_now_us() + 1000000ULL, __ATOMIC_RELEASE);
+    {
+        uint64_t want = z52_mem_now_us() + 1000000ULL;
+        uint64_t cur = __atomic_load_n(&st->preempt_until_us, __ATOMIC_ACQUIRE);
+        while (want > cur && !__atomic_compare_exchange_n(&st->preempt_until_us, &cur, want, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {}
+    }
     __atomic_store_n(&pb->redirect_active, Z52_LP_PB_REDIR_IDLE, __ATOMIC_RELEASE);
 }
 

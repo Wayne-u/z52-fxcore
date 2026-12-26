@@ -710,6 +710,6 @@ void z52_og_apply_before(uint64_t *regs) {
         rd32(ctx + 0x37Cu) == 6u && fmt == Z52_NRAW_FMT_4K_16_9) st->plan_fallbacks++;
     og_apply_format(st, fmt);
     st->replan_mark = 0u;
-    st->lv_applies++;
+    if (st->lv_applies < 255u) st->lv_applies++;
 }
 

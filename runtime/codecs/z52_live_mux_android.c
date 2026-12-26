@@ -156,18 +156,18 @@ static uint32_t patch_exif_android_oppo(uint8_t *seg, uint32_t seg_len) {
     if (big < 0) return 1u;
     uint32_t ifd = mux_get_u(t + 4u, 4u, big), sub = 0u, turn = 1u;
     for (uint32_t pass = 0u; pass < 2u; pass++) {
-        if (ifd + 2u > n) break;
+        if (n < 2u || ifd > n - 2u) break;
         uint32_t cnt = mux_get_u(t + ifd, 2u, big);
         for (uint32_t i = 0u; i < cnt && i < 128u; i++) {
             uint32_t e = ifd + 2u + i * 12u;
-            if (e + 12u > n) break;
+            if (n < 12u || e > n - 12u) break;
             uint32_t tag = mux_get_u(t + e, 2u, big);
             if (pass == 0u && tag == 0x0112u) turn = mux_get_u(t + e + 8u, 2u, big);
             else if (pass == 0u && tag == 0x8769u) sub = mux_get_u(t + e + 8u, 4u, big);
             else if (pass == 1u && tag == 0x9286u) {
                 uint32_t sz = mux_get_u(t + e + 4u, 4u, big);
                 uint32_t at = mux_get_u(t + e + 8u, 4u, big);
-                if (sz >= 21u && at + sz <= n) {
+                if (sz >= 21u && at <= n && sz <= n - at) {
                     int blank = 1;
                     for (uint32_t k = 8u; k < sz; k++) {
                         if (t[at + k] != 0u && t[at + k] != ' ') { blank = 0; break; }
@@ -296,14 +296,23 @@ int z52_live_mux_android_jpeg(const z52_live_io_ops_t *io,
 
     /* Scan header segments inside first read window for EXIF orientation & SOS offset */
     uint32_t off = 2u, scan_off = 0u, turn = 1u;
-    while (off + 4u <= got && rbuf[off] == 0xFFu) {
+    while (off + 2u <= got && rbuf[off] == 0xFFu) {
+        while (off + 1u < got && rbuf[off + 1u] == 0xFFu) off++;
+        if (off + 2u > got) break;
         uint8_t mk = rbuf[off + 1u];
         if (mk == 0xDAu) { scan_off = off; break; }
+        if (mk == 0xD9u) break;
+        if (mk == 0x01u || (mk >= 0xD0u && mk <= 0xD8u)) {
+            off += 2u;
+            continue;
+        }
+        if (off + 4u > got) break;
         uint32_t seglen = 2u + mux_get_u(rbuf + off + 2u, 2u, 1);
-        if (off + seglen > got) break;
+        if (seglen < 4u || seglen > got - off) break;
         if (mk == 0xE1u && seglen >= 32u &&
             rbuf[off + 4u] == 'E' && rbuf[off + 5u] == 'x' &&
-            rbuf[off + 6u] == 'i' && rbuf[off + 7u] == 'f') {
+            rbuf[off + 6u] == 'i' && rbuf[off + 7u] == 'f' &&
+            rbuf[off + 8u] == 0u && rbuf[off + 9u] == 0u) {
             turn = patch_exif_android_oppo(rbuf + off, seglen);
         }
         off += seglen;
@@ -365,8 +374,17 @@ int z52_live_mux_android_jpeg(const z52_live_io_ops_t *io,
 
     /* Copy stock segments before SOS, skipping duplicate XMP and stale MPF */
     for (off = 2u; off < scan_off && o.ok; ) {
+        while (off + 1u < scan_off && rbuf[off + 1u] == 0xFFu) off++;
+        if (off + 2u > scan_off) break;
         uint8_t mk = rbuf[off + 1u];
+        if (mk == 0x01u || (mk >= 0xD0u && mk <= 0xD8u)) {
+            z52_live_mux_out_write(&o, rbuf + off, 2u);
+            off += 2u;
+            continue;
+        }
+        if (off + 4u > scan_off) break;
         uint32_t seglen = 2u + mux_get_u(rbuf + off + 2u, 2u, 1);
+        if (seglen < 4u || seglen > scan_off - off) break;
         uint32_t tag = (seglen >= 8u) ? mux_get_u(rbuf + off + 4u, 4u, 1) : 0u;
         int skip = (mk == 0xE1u && tag == MUX_TAG('h', 't', 't', 'p')) ||
                    (mk == 0xE2u && tag == MUX_TAG('M', 'P', 'F', 0));

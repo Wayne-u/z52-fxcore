@@ -61,5 +61,7 @@ void     z52_false_color_tick(void);
 void     z52_false_color_sync_from_persist(void);
 uint32_t z52_false_color_menu_get(void);
 void     z52_false_color_menu_pick(uint32_t mode);
+uint32_t z52_false_color_photo_menu_get(void);
+void     z52_false_color_photo_menu_pick(uint32_t en);
 
 #endif /* Z52_FEAT_FALSE_COLOR_H */

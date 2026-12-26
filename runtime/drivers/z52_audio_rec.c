@@ -224,6 +224,7 @@ int z52_audio_rec_stop(z52_audio_rec_t *r) {
     if (!AUD_LOAD(&r->stop_ack)) {
         if (now - r->stop_t_us >= 2000000ULL) {
             r->stop_timeouts++;
+            r->stop_posted = 0u; /* Allow retry instead of wedging in STOPPING forever */
             r->stop_t_us = now;
         }
         return 1;
@@ -328,8 +329,9 @@ void z52_audio_rec_poll(z52_audio_rec_t *r) {
     if (!r->unmuted) return;
 
     if (AUD_LOAD(&r->overrun)) {
-        AUD_STORE(&r->tail, h);
         AUD_STORE(&r->overrun, 0u);
+        h = AUD_LOAD(&r->head);
+        AUD_STORE(&r->tail, h);
         r->total_frames = 0ULL;
         r->anchor_us = z52_mem_now_us();
         r->ring_valid_frames = 0u;

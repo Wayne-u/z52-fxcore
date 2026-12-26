@@ -43,7 +43,7 @@ PRESETS: dict[str, tuple[str, ...]] = {
     "base":    ("gate",),
     "log":     ("gate", "log"),
     "default": ("gate", "log", "ui_zh"),
-    "full":    ("gate", "log", "false_color", "log_lut", "ui_zh", "shutter_sound", "photo_lut", "photo_fx", "live_photo", "nraw_opengate", "raw_precapture"),
+    "full":        ("gate", "log", "false_color", "log_lut", "ui_zh", "shutter_sound", "photo_lut", "photo_fx", "live_photo", "nraw_opengate", "raw_precapture"),
 }
 
 

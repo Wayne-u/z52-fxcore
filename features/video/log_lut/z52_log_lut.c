@@ -196,6 +196,8 @@ static int log_lut_ensure_v3d_ready(volatile z52_log_lut_state_t *st, uint32_t s
     if (z52_fs_is_recording_active()) {
         return 0;
     }
+    /* Detach live Video 3D LUT pointer before reloading so display task never reads torn table */
+    z52_lv_pipe_clear_video_3dlut();
     if (z52_zvl_load_slot(slot, NULL, v3d) == Z52_CUBE_OK) {
         st->v3d_loaded_slot = slot;
         st->v3d_loaded_crc  = v3d->crc32;
@@ -464,6 +466,9 @@ static int32_t log_lut_mgr_import_file(const z52_fs_dir_item_t *item, char drive
     z52_video_3dlut_t *dst_v3d = (st->mode == slot)
         ? (z52_video_3dlut_t *)(uintptr_t)Z52_LUT_VIDEO_3D_VA
         : NULL;
+    if (dst_v3d) {
+        z52_lv_pipe_clear_video_3dlut();
+    }
     int32_t rc = z52_zvl_import_cube(item, drive, slot, &hdr, dst_v3d);
     if (rc == Z52_CUBE_OK && slot >= Z52_LOG_LUT_USER_MIN && slot <= Z52_LOG_LUT_USER_MAX) {
         uint32_t idx = slot - 1u;

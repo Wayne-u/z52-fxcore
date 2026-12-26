@@ -68,15 +68,17 @@ static uint32_t amw_populate_slots(const z52_asset_mgr_desc_t *d, int for_import
     z52_ui_shared_ram_t *r = z52_ui_ram();
     r->count = 0u;
     r->new_slot = 0u;
+    int have_new = 0;
     if (!d) return 0u;
     for (uint32_t s = d->slot_min; s <= d->slot_max && s <= 16u; ++s) {
         if (d->get_slot_info && d->get_slot_info(s, NULL, 0u)) {
             r->slots[r->count++] = (uint8_t)s;
-        } else if (for_import && r->new_slot == 0u) {
+        } else if (for_import && !have_new) {
             r->new_slot = s;
+            have_new = 1;
         }
     }
-    if (for_import && r->new_slot != 0u) {
+    if (for_import && have_new) {
         for (uint32_t i = r->count; i > 0u; --i) {
             r->slots[i] = r->slots[i - 1u];
         }
@@ -128,6 +130,19 @@ static z52_view_result_t amw_home_on_event(
         r->home_row = frame->row;
         if (frame->row == 1u) {
             if (amw_populate_slots(w->desc, 0) > 0u) {
+                /* Bind delete-slot ViewStack session to currently mounted library volume */
+                z52_view_stack_t *vs = z52_ui_view_stack();
+                if (vs->magic == Z52_VIEW_STACK_MAGIC) {
+                    static const char k_lib_drvs[3] = { 'Q', 'A', 'B' };
+                    for (uint32_t di = 0u; di < 3u; di++) {
+                        uint32_t dg = z52_fs_mount_gen(k_lib_drvs[di]);
+                        if ((dg & 1u) != 0u) {
+                            vs->bound_drive = (uint8_t)k_lib_drvs[di];
+                            vs->bound_mount_gen = dg;
+                            break;
+                        }
+                    }
+                }
                 res.op = Z52_VIEW_RES_PUSH;
                 res.next_page = &k_am_delete_slots_page.base;
                 res.dirty_mask = Z52_VIEW_DIRTY_FULL | Z52_VIEW_DIRTY_TITLE;

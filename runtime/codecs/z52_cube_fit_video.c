@@ -109,18 +109,19 @@ int32_t z52_zvl_import_cube(
     }
 
     uint8_t *file_buf = (uint8_t *)(uintptr_t)Z52_LUT_VIDEO_3D_STAGE_VA;
-    for (uint32_t i = 0u; i < Z52_ZVL_HDR_SIZE; i++) file_buf[i] = 0u;
-    z52_zvl_header_t  *hdr = (z52_zvl_header_t *)file_buf;
+    z52_zvl_header_t hdr;
+    for (uint32_t i = 0u; i < (uint32_t)sizeof(hdr); i++) ((uint8_t *)&hdr)[i] = 0u;
     z52_video_3dlut_t *v3d = (z52_video_3dlut_t *)(file_buf + Z52_ZVL_HDR_SIZE);
 
     z52_cube_bake_video_3dlut(rgb17, slot, v3d);
 
-    hdr->magic     = Z52_ZVL_MAGIC;
-    hdr->version   = Z52_ZVL_VERSION;
-    hdr->cube_size = cube_sz;
-    hdr->va_crc32  = v3d->crc32;
-    hdr->flags     = 0u;
-    z52_cf_choose_name(title, item->name, hdr->name, sizeof(hdr->name), hdr->short_name, sizeof(hdr->short_name));
+    hdr.magic     = Z52_ZVL_MAGIC;
+    hdr.version   = Z52_ZVL_VERSION;
+    hdr.cube_size = cube_sz;
+    hdr.va_crc32  = v3d->crc32;
+    hdr.flags     = 0u;
+    z52_cf_choose_name(title, item->name, hdr.name, sizeof(hdr.name), hdr.short_name, sizeof(hdr.short_name));
+    z52_cf_copy_bytes(file_buf, &hdr, sizeof(hdr));
 
     char dst_path[48];
     z52_zvl_slot_path(slot, dst_path, sizeof(dst_path));
@@ -128,8 +129,16 @@ int32_t z52_zvl_import_cube(
     int32_t wrc = z52_fs_replace_file(dst_path, file_buf, (uint32_t)Z52_ZVL_FILE_SIZE, src_drive);
 
     if (wrc == Z52_FS_OK) {
-        if (out_hdr) z52_cf_copy_bytes(out_hdr, hdr, sizeof(*hdr));
-        if (out_v3d) z52_cf_copy_bytes(out_v3d, v3d, sizeof(*v3d));
+        if (out_hdr) z52_cf_copy_bytes(out_hdr, &hdr, sizeof(hdr));
+        if (out_v3d) {
+            /* Clear magic before overwriting so concurrent LV task never sees torn LUT */
+            out_v3d->magic = 0u;
+            __atomic_thread_fence(__ATOMIC_RELEASE);
+            z52_cf_copy_bytes(((uint8_t *)out_v3d) + 4u, ((const uint8_t *)v3d) + 4u, sizeof(*v3d) - 4u);
+            __atomic_thread_fence(__ATOMIC_RELEASE);
+            out_v3d->magic = v3d->magic;
+            __atomic_thread_fence(__ATOMIC_RELEASE);
+        }
     }
     z52_lut_scratch_unlock();
     return (wrc == Z52_FS_OK) ? Z52_CUBE_OK : Z52_CUBE_ERR_WRITE;
@@ -148,26 +157,43 @@ int32_t z52_zvl_load_slot(uint32_t slot, z52_zvl_header_t *out_hdr, z52_video_3d
         z52_lut_scratch_unlock();
         return (rc == Z52_FS_OK) ? Z52_CUBE_ERR_FORMAT : Z52_CUBE_ERR_OPEN;
     }
-    const z52_zvl_header_t  *h   = (const z52_zvl_header_t *)buf;
-    const z52_video_3dlut_t *v3d = (const z52_video_3dlut_t *)(buf + Z52_ZVL_HDR_SIZE);
-    if (h->magic != Z52_ZVL_MAGIC || h->version != Z52_ZVL_VERSION ||
-        v3d->magic != Z52_V3D_MAGIC || v3d->grid != Z52_V3D_GRID || v3d->c_hi <= v3d->c_lo) {
+    z52_zvl_header_t h;
+    z52_cf_copy_bytes(&h, buf, sizeof(h));
+    const uint8_t *v3d_raw = buf + Z52_ZVL_HDR_SIZE;
+    uint8_t v3d_hdr[64];
+    z52_cf_copy_bytes(v3d_hdr, v3d_raw, sizeof(v3d_hdr));
+    uint32_t v3d_magic = (uint32_t)v3d_hdr[0] | ((uint32_t)v3d_hdr[1] << 8u) |
+                         ((uint32_t)v3d_hdr[2] << 16u) | ((uint32_t)v3d_hdr[3] << 24u);
+    uint32_t v3d_crc   = (uint32_t)v3d_hdr[4] | ((uint32_t)v3d_hdr[5] << 8u) |
+                         ((uint32_t)v3d_hdr[6] << 16u) | ((uint32_t)v3d_hdr[7] << 24u);
+    uint16_t v3d_grid  = (uint16_t)v3d_hdr[8] | ((uint16_t)v3d_hdr[9] << 8u);
+    uint8_t  v3d_clo   = v3d_hdr[10];
+    uint8_t  v3d_chi   = v3d_hdr[11];
+    if (h.magic != Z52_ZVL_MAGIC || h.version != Z52_ZVL_VERSION ||
+        v3d_magic != Z52_V3D_MAGIC || v3d_grid != Z52_V3D_GRID || v3d_chi <= v3d_clo) {
         z52_lut_scratch_unlock();
         return Z52_CUBE_ERR_FORMAT;
     }
-    uint32_t calc = z52_crc32(v3d->y1d, sizeof(v3d->y1d) + sizeof(v3d->table));
-    if (calc != v3d->crc32 || calc != h->va_crc32) {
+    uint32_t calc = z52_crc32(v3d_raw + offsetof(z52_video_3dlut_t, y1d),
+                              sizeof(out_v3d->y1d) + sizeof(out_v3d->table));
+    if (calc != v3d_crc || calc != h.va_crc32) {
         z52_lut_scratch_unlock();
         return Z52_CUBE_ERR_CRC;
     }
     if (out_hdr) {
-        z52_cf_copy_bytes(out_hdr, h, sizeof(*h));
+        z52_cf_copy_bytes(out_hdr, &h, sizeof(h));
         out_hdr->name[Z52_CUBE_NAME_MAX - 1u] = '\0';
         out_hdr->short_name[Z52_CUBE_SHORT_MAX - 1u] = '\0';
     }
     if (out_v3d) {
-        z52_cf_copy_bytes(out_v3d, v3d, sizeof(*v3d));
+        /* Clear magic before overwriting so concurrent LV task never reads a torn 3D LUT */
+        out_v3d->magic = 0u;
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        z52_cf_copy_bytes(((uint8_t *)out_v3d) + 4u, v3d_raw + 4u, sizeof(*out_v3d) - 4u);
         out_v3d->slot = slot;
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        out_v3d->magic = v3d_magic;
+        __atomic_thread_fence(__ATOMIC_RELEASE);
     }
     z52_lut_scratch_unlock();
     return Z52_CUBE_OK;

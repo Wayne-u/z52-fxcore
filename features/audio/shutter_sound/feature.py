@@ -5,7 +5,7 @@ from pathlib import Path
 
 from z52patch.builder import Feature, SettingSpec
 from z52patch.image import ROOT
-from z52patch.menu_gen import AssetManagerWidget, ListWidget, PageSpec, Text
+from z52patch.menu_gen import AssetManagerWidget, ChoiceWidget, ListWidget, PageSpec, Text
 
 FEAT_DIR = Path(__file__).resolve().parent
 
@@ -41,6 +41,16 @@ class ShutterSoundFeature(Feature):
                 min_val=0,
                 max_val=16,
                 snor_bias=1,
+            ),
+            SettingSpec(
+                key_id=0x0402,
+                key="shutter_sound.volume",
+                c_name="shutter_sound_volume",
+                value_type="u8",
+                storage="snor",
+                default=0,
+                min_val=0,
+                max_val=5,
             ),
         )
 
@@ -78,6 +88,32 @@ class ShutterSoundFeature(Feature):
                     on_open_fn="z52_shutter_sound_menu_open",
                     get_option_label_fn="z52_shutter_sound_menu_option_label",
                     get_short_label_fn="z52_shutter_sound_menu_short_label",
+                ),
+                after_stock_row=2,
+                category="audio",
+                target="camera_sounds",
+            ),
+            PageSpec(
+                id="shutter_sound_vol",
+                title=Text("快门音量", "Shutter volume"),
+                widget=ChoiceWidget(
+                    options=(
+                        Text("1", "1"),
+                        Text("2", "2"),
+                        Text("3", "3"),
+                        Text("4", "4"),
+                        Text("5", "5"),
+                    ),
+                    short_options=(
+                        Text("1", "1"),
+                        Text("2", "2"),
+                        Text("3", "3"),
+                        Text("4", "4"),
+                        Text("5", "5"),
+                    ),
+                    get_fn="z52_shutter_vol_menu_get",
+                    pick_fn="z52_shutter_vol_menu_pick",
+                    setting_key="shutter_sound.volume",
                 ),
                 after_stock_row=2,
                 category="audio",
