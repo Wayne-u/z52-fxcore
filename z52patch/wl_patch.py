@@ -162,6 +162,7 @@ def emit_wl_entry_source(
                 "    /* Disarm hot Slot 37 (flag_pred_eval) by default; owners arm it on demand via z52_slot37_set_demand(). */",
                 f"    z52_gate_state()->slot37_entry_va = (uint64_t)(uintptr_t){efn};",
                 "    z52_gate_state()->slot37_demand_mask = 0u;",
+                "    z52_gate_state()->slot37_pub_state = 0u;",
                 "    *(volatile uint64_t *)(uintptr_t)(Z52_RAM_LOADER_VA + 0x0C0u + 37u * 16u) = 0ULL;",
                 '    __asm__ volatile("dmb ishst" ::: "memory");',
             ])

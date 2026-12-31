@@ -300,6 +300,11 @@ void z52_lv_pipe_apply_video_3dlut(
     uint32_t ystride, uint32_t uvstride,
     int is_nv12,
     const z52_video_3dlut_t *v3d) {
+    if (!y_crop || !uv_crop || !v3d ||
+        w < 2u || w > 2048u || (w & 1u) != 0u || h == 0u ||
+        ystride < w || uvstride < w) {
+        return;
+    }
     int8_t  dy_buf[1024];  /* up to w <= 2048 -> 1024 chroma pairs (1 KB stack) */
     uint8_t y1d_b[4][256]; /* 4 pre-baked 2x2 Bayer y1d tables (1 KB stack) */
 
@@ -332,142 +337,179 @@ void z52_lv_pipe_apply_video_3dlut(
     }
 
     if (is_nv12) {
-        for (uint32_t y = 0u; y + 1u < h; y += 2u) {
-            uint8_t *yr0 = y_crop + (uint64_t)y * ystride;
-            uint8_t *yr1 = yr0 + ystride;
-            uint8_t *uvr = uv_crop + (uint64_t)(y >> 1) * uvstride;
+        uint32_t h_even = h & ~1u;
+        for (uint32_t y0 = 0u; y0 < h_even; ) {
+            uint32_t rem  = h_even - y0;
+            uint32_t step = (rem > 8u) ? 8u : rem;
+            uint32_t y1   = y0 + step;
 #if defined(__aarch64__) && defined(__ARM_NEON)
-            z52_mem_dcache_inv_nodsb(yr0, w);
-            z52_mem_dcache_inv_nodsb(yr1, w);
-            z52_mem_dcache_inv_nodsb(uvr, w);
+            /* 8-row L1D-hot strip: batch dc ivac -> 1 dsb sy per 8 rows (4x fewer barriers). */
+            for (uint32_t y = y0; y < y1; y += 2u) {
+                uint8_t *yr0 = y_crop + (uint64_t)y * ystride;
+                uint8_t *yr1 = yr0 + ystride;
+                uint8_t *uvr = uv_crop + (uint64_t)(y >> 1) * uvstride;
+                z52_mem_dcache_inv_nodsb(yr0, w);
+                z52_mem_dcache_inv_nodsb(yr1, w);
+                z52_mem_dcache_inv_nodsb(uvr, w);
+            }
             z52_mem_dsb_sy();
 #endif
-            /* 4x2 chroma sub-grid (1/8 pixel 3D LUT lookups + horizontal interpolation)
-             * keeps total frame time ~1.2-1.5 ms (60/120fps safe) while Y stays full-res. */
-            uint32_t x = 0u;
-            int8_t  prev_dy = 0;
-            uint8_t prev_cb = 128u, prev_cr = 128u;
-            if (w >= 2u) {
-                lv_v3d_eval_tetra(v3d->table, yr0[0], uvr[0], uvr[1], win_mode, &prev_dy, &prev_cb, &prev_cr);
-                uvr[0] = prev_cb;
-                uvr[1] = prev_cr;
-                dy_buf[0] = prev_dy;
-                x = 4u;
-            }
-            for (; x + 1u < w; x += 4u) {
-                int8_t  cur_dy;
-                uint8_t cur_cb, cur_cr;
-                lv_v3d_eval_tetra(v3d->table, yr0[x], uvr[x], uvr[x + 1u], win_mode, &cur_dy, &cur_cb, &cur_cr);
-                uvr[x - 2u]            = (uint8_t)(((uint32_t)prev_cb + (uint32_t)cur_cb + 1u) >> 1u);
-                uvr[x - 1u]            = (uint8_t)(((uint32_t)prev_cr + (uint32_t)cur_cr + 1u) >> 1u);
-                dy_buf[(x >> 1u) - 1u] = (int8_t)(((int32_t)prev_dy + (int32_t)cur_dy) >> 1);
-                uvr[x]                 = cur_cb;
-                uvr[x + 1u]            = cur_cr;
-                dy_buf[x >> 1u]        = cur_dy;
-                prev_dy = cur_dy;
-                prev_cb = cur_cb;
-                prev_cr = cur_cr;
-            }
-            if (x >= 2u && x - 2u + 1u < w) {
-                uvr[x - 2u]            = prev_cb;
-                uvr[x - 1u]            = prev_cr;
-                dy_buf[(x >> 1u) - 1u] = prev_dy;
+            for (uint32_t y = y0; y < y1; y += 2u) {
+                uint8_t *yr0 = y_crop + (uint64_t)y * ystride;
+                uint8_t *yr1 = yr0 + ystride;
+                uint8_t *uvr = uv_crop + (uint64_t)(y >> 1) * uvstride;
+
+                /* 4x2 chroma sub-grid (1/8 pixel 3D LUT lookups + horizontal interpolation)
+                 * keeps total frame time ~1.2-1.5 ms (60/120fps safe) while Y stays full-res. */
+                uint32_t x = 0u;
+                int8_t  prev_dy = 0;
+                uint8_t prev_cb = 128u, prev_cr = 128u;
+                if (w >= 2u) {
+                    lv_v3d_eval_tetra(v3d->table, yr0[0], uvr[0], uvr[1], win_mode, &prev_dy, &prev_cb, &prev_cr);
+                    uvr[0] = prev_cb;
+                    uvr[1] = prev_cr;
+                    dy_buf[0] = prev_dy;
+                    x = 4u;
+                }
+                for (; x + 1u < w; x += 4u) {
+                    int8_t  cur_dy;
+                    uint8_t cur_cb, cur_cr;
+                    lv_v3d_eval_tetra(v3d->table, yr0[x], uvr[x], uvr[x + 1u], win_mode, &cur_dy, &cur_cb, &cur_cr);
+                    uvr[x - 2u]            = (uint8_t)(((uint32_t)prev_cb + (uint32_t)cur_cb + 1u) >> 1u);
+                    uvr[x - 1u]            = (uint8_t)(((uint32_t)prev_cr + (uint32_t)cur_cr + 1u) >> 1u);
+                    dy_buf[(x >> 1u) - 1u] = (int8_t)(((int32_t)prev_dy + (int32_t)cur_dy) >> 1);
+                    uvr[x]                 = cur_cb;
+                    uvr[x + 1u]            = cur_cr;
+                    dy_buf[x >> 1u]        = cur_dy;
+                    prev_dy = cur_dy;
+                    prev_cb = cur_cb;
+                    prev_cr = cur_cr;
+                }
+                if (x >= 2u && x - 2u + 1u < w) {
+                    uvr[x - 2u]            = prev_cb;
+                    uvr[x - 1u]            = prev_cr;
+                    dy_buf[(x >> 1u) - 1u] = prev_dy;
+                }
+#if defined(__aarch64__) && defined(__ARM_NEON)
+                if (has_dither) {
+                    lv_v3d_y_row_neon_dither(yr0, w, y1d_b[0], y1d_b[1], dy_buf);
+                    lv_v3d_y_row_neon_dither(yr1, w, y1d_b[2], y1d_b[3], dy_buf);
+                } else {
+                    lv_v3d_y_pair_neon(yr0, yr1, w, v3d->y1d, dy_buf);
+                }
+#else
+                if (has_dither) {
+                    for (uint32_t xi = 0u; xi + 1u < w; xi += 2u) {
+                        int8_t d = dy_buf[xi >> 1u];
+                        yr0[xi]      = lv_v3d_add_sat_u8(y1d_b[0][yr0[xi]], d);
+                        yr0[xi + 1u] = lv_v3d_add_sat_u8(y1d_b[1][yr0[xi + 1u]], d);
+                        yr1[xi]      = lv_v3d_add_sat_u8(y1d_b[2][yr1[xi]], d);
+                        yr1[xi + 1u] = lv_v3d_add_sat_u8(y1d_b[3][yr1[xi + 1u]], d);
+                    }
+                } else {
+                    for (uint32_t xi = 0u; xi + 1u < w; xi += 2u) {
+                        int8_t d = dy_buf[xi >> 1u];
+                        yr0[xi]      = lv_v3d_add_sat_u8(v3d->y1d[yr0[xi]], d);
+                        yr0[xi + 1u] = lv_v3d_add_sat_u8(v3d->y1d[yr0[xi + 1u]], d);
+                        yr1[xi]      = lv_v3d_add_sat_u8(v3d->y1d[yr1[xi]], d);
+                        yr1[xi + 1u] = lv_v3d_add_sat_u8(v3d->y1d[yr1[xi + 1u]], d);
+                    }
+                }
+#endif
             }
 #if defined(__aarch64__) && defined(__ARM_NEON)
-            if (has_dither) {
-                lv_v3d_y_row_neon_dither(yr0, w, y1d_b[0], y1d_b[1], dy_buf);
-                lv_v3d_y_row_neon_dither(yr1, w, y1d_b[2], y1d_b[3], dy_buf);
-            } else {
-                lv_v3d_y_pair_neon(yr0, yr1, w, v3d->y1d, dy_buf);
-            }
-            z52_mem_dcache_clean_inv_nodsb(yr0, w);
-            z52_mem_dcache_clean_inv_nodsb(yr1, w);
-            z52_mem_dcache_clean_inv_nodsb(uvr, w);
-#else
-            if (has_dither) {
-                for (uint32_t xi = 0u; xi + 1u < w; xi += 2u) {
-                    int8_t d = dy_buf[xi >> 1u];
-                    yr0[xi]      = lv_v3d_add_sat_u8(y1d_b[0][yr0[xi]], d);
-                    yr0[xi + 1u] = lv_v3d_add_sat_u8(y1d_b[1][yr0[xi + 1u]], d);
-                    yr1[xi]      = lv_v3d_add_sat_u8(y1d_b[2][yr1[xi]], d);
-                    yr1[xi + 1u] = lv_v3d_add_sat_u8(y1d_b[3][yr1[xi + 1u]], d);
-                }
-            } else {
-                for (uint32_t xi = 0u; xi + 1u < w; xi += 2u) {
-                    int8_t d = dy_buf[xi >> 1u];
-                    yr0[xi]      = lv_v3d_add_sat_u8(v3d->y1d[yr0[xi]], d);
-                    yr0[xi + 1u] = lv_v3d_add_sat_u8(v3d->y1d[yr0[xi + 1u]], d);
-                    yr1[xi]      = lv_v3d_add_sat_u8(v3d->y1d[yr1[xi]], d);
-                    yr1[xi + 1u] = lv_v3d_add_sat_u8(v3d->y1d[yr1[xi + 1u]], d);
-                }
+            for (uint32_t y = y0; y < y1; y += 2u) {
+                uint8_t *yr0 = y_crop + (uint64_t)y * ystride;
+                uint8_t *yr1 = yr0 + ystride;
+                uint8_t *uvr = uv_crop + (uint64_t)(y >> 1) * uvstride;
+                z52_mem_dcache_clean_inv_nodsb(yr0, w);
+                z52_mem_dcache_clean_inv_nodsb(yr1, w);
+                z52_mem_dcache_clean_inv_nodsb(uvr, w);
             }
 #endif
+            y0 = y1;
         }
     } else {
-        for (uint32_t y = 0u; y < h; y++) {
-            uint8_t *yr  = y_crop + (uint64_t)y * ystride;
-            uint8_t *uvr = uv_crop + (uint64_t)y * uvstride;
+        for (uint32_t y0 = 0u; y0 < h; ) {
+            uint32_t rem  = h - y0;
+            uint32_t step = (rem > 8u) ? 8u : rem;
+            uint32_t y1   = y0 + step;
 #if defined(__aarch64__) && defined(__ARM_NEON)
-            z52_mem_dcache_inv_nodsb(yr, w);
-            z52_mem_dcache_inv_nodsb(uvr, w);
+            for (uint32_t y = y0; y < y1; y++) {
+                uint8_t *yr  = y_crop + (uint64_t)y * ystride;
+                uint8_t *uvr = uv_crop + (uint64_t)y * uvstride;
+                z52_mem_dcache_inv_nodsb(yr, w);
+                z52_mem_dcache_inv_nodsb(uvr, w);
+            }
             z52_mem_dsb_sy();
 #endif
-            uint32_t x = 0u;
-            int8_t  prev_dy = 0;
-            uint8_t prev_cb = 128u, prev_cr = 128u;
-            if (w >= 2u) {
-                lv_v3d_eval_tetra(v3d->table, yr[0], uvr[0], uvr[1], win_mode, &prev_dy, &prev_cb, &prev_cr);
-                uvr[0] = prev_cb;
-                uvr[1] = prev_cr;
-                dy_buf[0] = prev_dy;
-                x = 4u;
-            }
-            for (; x + 1u < w; x += 4u) {
-                int8_t  cur_dy;
-                uint8_t cur_cb, cur_cr;
-                lv_v3d_eval_tetra(v3d->table, yr[x], uvr[x], uvr[x + 1u], win_mode, &cur_dy, &cur_cb, &cur_cr);
-                uvr[x - 2u]            = (uint8_t)(((uint32_t)prev_cb + (uint32_t)cur_cb + 1u) >> 1u);
-                uvr[x - 1u]            = (uint8_t)(((uint32_t)prev_cr + (uint32_t)cur_cr + 1u) >> 1u);
-                dy_buf[(x >> 1u) - 1u] = (int8_t)(((int32_t)prev_dy + (int32_t)cur_dy) >> 1);
-                uvr[x]                 = cur_cb;
-                uvr[x + 1u]            = cur_cr;
-                dy_buf[x >> 1u]        = cur_dy;
-                prev_dy = cur_dy;
-                prev_cb = cur_cb;
-                prev_cr = cur_cr;
-            }
-            if (x >= 2u && x - 2u + 1u < w) {
-                uvr[x - 2u]            = prev_cb;
-                uvr[x - 1u]            = prev_cr;
-                dy_buf[(x >> 1u) - 1u] = prev_dy;
+            for (uint32_t y = y0; y < y1; y++) {
+                uint8_t *yr  = y_crop + (uint64_t)y * ystride;
+                uint8_t *uvr = uv_crop + (uint64_t)y * uvstride;
+                uint32_t x = 0u;
+                int8_t  prev_dy = 0;
+                uint8_t prev_cb = 128u, prev_cr = 128u;
+                if (w >= 2u) {
+                    lv_v3d_eval_tetra(v3d->table, yr[0], uvr[0], uvr[1], win_mode, &prev_dy, &prev_cb, &prev_cr);
+                    uvr[0] = prev_cb;
+                    uvr[1] = prev_cr;
+                    dy_buf[0] = prev_dy;
+                    x = 4u;
+                }
+                for (; x + 1u < w; x += 4u) {
+                    int8_t  cur_dy;
+                    uint8_t cur_cb, cur_cr;
+                    lv_v3d_eval_tetra(v3d->table, yr[x], uvr[x], uvr[x + 1u], win_mode, &cur_dy, &cur_cb, &cur_cr);
+                    uvr[x - 2u]            = (uint8_t)(((uint32_t)prev_cb + (uint32_t)cur_cb + 1u) >> 1u);
+                    uvr[x - 1u]            = (uint8_t)(((uint32_t)prev_cr + (uint32_t)cur_cr + 1u) >> 1u);
+                    dy_buf[(x >> 1u) - 1u] = (int8_t)(((int32_t)prev_dy + (int32_t)cur_dy) >> 1);
+                    uvr[x]                 = cur_cb;
+                    uvr[x + 1u]            = cur_cr;
+                    dy_buf[x >> 1u]        = cur_dy;
+                    prev_dy = cur_dy;
+                    prev_cb = cur_cb;
+                    prev_cr = cur_cr;
+                }
+                if (x >= 2u && x - 2u + 1u < w) {
+                    uvr[x - 2u]            = prev_cb;
+                    uvr[x - 1u]            = prev_cr;
+                    dy_buf[(x >> 1u) - 1u] = prev_dy;
+                }
+#if defined(__aarch64__) && defined(__ARM_NEON)
+                if (has_dither) {
+                    const uint8_t *ye = y1d_b[(y & 1u) ? 2u : 0u];
+                    const uint8_t *yo = y1d_b[(y & 1u) ? 3u : 1u];
+                    lv_v3d_y_row_neon_dither(yr, w, ye, yo, dy_buf);
+                } else {
+                    lv_v3d_y_row_neon(yr, w, v3d->y1d, dy_buf);
+                }
+#else
+                if (has_dither) {
+                    const uint8_t *ye = y1d_b[(y & 1u) ? 2u : 0u];
+                    const uint8_t *yo = y1d_b[(y & 1u) ? 3u : 1u];
+                    for (uint32_t xi = 0u; xi + 1u < w; xi += 2u) {
+                        int8_t d = dy_buf[xi >> 1u];
+                        yr[xi]      = lv_v3d_add_sat_u8(ye[yr[xi]], d);
+                        yr[xi + 1u] = lv_v3d_add_sat_u8(yo[yr[xi + 1u]], d);
+                    }
+                } else {
+                    for (uint32_t xi = 0u; xi + 1u < w; xi += 2u) {
+                        int8_t d = dy_buf[xi >> 1u];
+                        yr[xi]      = lv_v3d_add_sat_u8(v3d->y1d[yr[xi]], d);
+                        yr[xi + 1u] = lv_v3d_add_sat_u8(v3d->y1d[yr[xi + 1u]], d);
+                    }
+                }
+#endif
             }
 #if defined(__aarch64__) && defined(__ARM_NEON)
-            if (has_dither) {
-                const uint8_t *ye = y1d_b[(y & 1u) ? 2u : 0u];
-                const uint8_t *yo = y1d_b[(y & 1u) ? 3u : 1u];
-                lv_v3d_y_row_neon_dither(yr, w, ye, yo, dy_buf);
-            } else {
-                lv_v3d_y_row_neon(yr, w, v3d->y1d, dy_buf);
-            }
-            z52_mem_dcache_clean_inv_nodsb(yr, w);
-            z52_mem_dcache_clean_inv_nodsb(uvr, w);
-#else
-            if (has_dither) {
-                const uint8_t *ye = y1d_b[(y & 1u) ? 2u : 0u];
-                const uint8_t *yo = y1d_b[(y & 1u) ? 3u : 1u];
-                for (uint32_t xi = 0u; xi + 1u < w; xi += 2u) {
-                    int8_t d = dy_buf[xi >> 1u];
-                    yr[xi]      = lv_v3d_add_sat_u8(ye[yr[xi]], d);
-                    yr[xi + 1u] = lv_v3d_add_sat_u8(yo[yr[xi + 1u]], d);
-                }
-            } else {
-                for (uint32_t xi = 0u; xi + 1u < w; xi += 2u) {
-                    int8_t d = dy_buf[xi >> 1u];
-                    yr[xi]      = lv_v3d_add_sat_u8(v3d->y1d[yr[xi]], d);
-                    yr[xi + 1u] = lv_v3d_add_sat_u8(v3d->y1d[yr[xi + 1u]], d);
-                }
+            for (uint32_t y = y0; y < y1; y++) {
+                uint8_t *yr  = y_crop + (uint64_t)y * ystride;
+                uint8_t *uvr = uv_crop + (uint64_t)y * uvstride;
+                z52_mem_dcache_clean_inv_nodsb(yr, w);
+                z52_mem_dcache_clean_inv_nodsb(uvr, w);
             }
 #endif
+            y0 = y1;
         }
     }
 #if defined(__aarch64__) && defined(__ARM_NEON)

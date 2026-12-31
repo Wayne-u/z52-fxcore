@@ -841,7 +841,44 @@ static int lv_pipe_grade_frame(
      *   - Live Photo borrowed-shell MoviePlay (pb_lut_inhibit_mask != 0) is 100% bypassed.
      *   - Video 3D LUT in active MoviePlay grades ONLY verified Log clips
      *     (N-Log / S-Log3 / Log3G10); SDR and HLG clips are bypassed. */
-    if (z52_cam_is_playback_active()) {
+    /* Fail-closed atomic 3-state menu-exit Frame 0 transition FSM (0=IDLE, 1=ARMED, 2=CONSUMED):
+     *   - Default on init/cold-cache/playback is 0 (disarmed -> SCANOUT_PROTECT enforced).
+     *   - Only an affirmative non-playback video-mode menu frame (g->disp_state == 2 &&
+     *     committed_disp_state == 2) transitions 0 -> 1 (ARMED).
+     *   - The VERY FIRST pre-commit LiveView Slot 53 request (g->disp_state <= 1 &&
+     *     committed_disp_state == 2) atomically transitions 1 -> 2 (CONSUMED) BEFORE any
+     *     format/geometry/shoot-mode bypass, so bypassed requests or background frames cannot
+     *     extend or re-arm the exemption until firmware commits committed_disp_state != 2. */
+    int in_playback = z52_cam_is_playback_active();
+    uint32_t committed_disp_state = z52_cam_disp_state();
+    int menu_exit_token = 0;
+    if (cache->magic == Z52_LV_CACHE_MAGIC) {
+        if (in_playback) {
+            __atomic_store_n(&cache->menu_exit_state,
+                             (committed_disp_state == 2u) ? 2u : 0u,
+                             __ATOMIC_RELEASE);
+        } else if (committed_disp_state != 2u) {
+            if (__atomic_load_n(&cache->menu_exit_state, __ATOMIC_ACQUIRE) != 0u) {
+                __atomic_store_n(&cache->menu_exit_state, 0u, __ATOMIC_RELEASE);
+            }
+        } else if (task_submit) {
+            if (g->disp_state == 2u && z52_cam_is_video_mode()) {
+                uint32_t idle = 0u;
+                (void)__atomic_compare_exchange_n(
+                    &cache->menu_exit_state, &idle, 1u,
+                    0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+            } else if (g->disp_state <= 1u) {
+                uint32_t armed = 1u;
+                if (__atomic_compare_exchange_n(
+                        &cache->menu_exit_state, &armed, 2u,
+                        0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                    menu_exit_token = 1;
+                }
+            }
+        }
+    }
+
+    if (in_playback) {
         int allow_mp_lut = (owner == Z52_LV_OWNER_LOG_LUT &&
                             !z52_lv_pipe_pb_lut_inhibited() &&
                             z52_cam_is_movieplay_active() &&
@@ -1066,10 +1103,14 @@ static int lv_pipe_grade_frame(
         }
     }
 
-    /* Never write in-place to a retained buffer currently being scanned out by DISP0/DISP1.
-     * On Frame 0 of Video 3D LUT (!has_retained), allow grading even if DISP still holds
-     * the pre-menu buffer PA so the first returning frame is never left raw Log gray. */
-    if ((owner == Z52_LV_OWNER_FC || has_retained) &&
+    /* Never write in-place to a buffer currently being scanned out by DISP0/DISP1.
+     * Only a verified, one-shot menu-exit token consumed above for Video 3D LUT without
+     * a retained frame may bypass SCANOUT_PROTECT; all MoviePlay frames, EVF/LCD geometry
+     * switches, Slot 17 fallbacks, and subsequent pre-commit frames enforce protection. */
+    int allow_menu_exit_frame0 = (menu_exit_token != 0 &&
+                                  owner == Z52_LV_OWNER_LOG_LUT &&
+                                  !has_retained);
+    if (!allow_menu_exit_frame0 &&
         (y_pa == z52_lv_direct_y_pa(FW_DISP0_BASE) ||
          y_pa == z52_lv_direct_y_pa(FW_DISP1_BASE))) {
         cache->last_bypass_reason = Z52_LV_BYPASS_SCANOUT_PROTECT;

@@ -49,27 +49,84 @@ static inline volatile z52_gate_state_t *z52_gate_state(void) {
 #define Z52_SLOT37_OWNER_NRAW       (1u << 0)
 #define Z52_SLOT37_OWNER_RAW_PRECAP (1u << 1)
 
+#define Z52_SLOT37_PUB_LOCKED       (1u << 0)
+#define Z52_SLOT37_PUB_DIRTY        (1u << 1)
+
 /*
  * Dynamically arm/disarm hot Slot 37 (flag_pred_eval, 0x403A8D98) on demand.
  *
  * Keeping loader hooks[37][0] == NULL whenever no owner needs it lets the resident
  * b_cond_skip trampoline take its 8-instruction zero-FP fast path instead of saving/restoring
  * 416 B + q0..q8 thousands of times/sec during LiveView AF/HUD updates.
+ *
+ * Synchronization contract:
+ *   - Writers update slot37_demand_mask atomically first, then coordinate hooks[37][0]
+ *     publication via a lock+dirty single-publisher flat-combining handshake in
+ *     slot37_pub_state (non-blocking for contenders; converges once the active publisher
+ *     completes under finite contention): ONLY the unique holder of Z52_SLOT37_PUB_LOCKED
+ *     ever writes hooks[37][0], and re-checks Z52_SLOT37_PUB_DIRTY before releasing so a
+ *     stale value can never overwrite a newer publication.
+ *   - Under frozen ABI v3, resident readers perform naturally aligned 64-bit loads of
+ *     hooks[37][0], which only ever transitions between 0 and the immutable Pure-RO
+ *     slot37_entry_va (best-effort dynamic activation; no resident loader changes).
  */
 static inline void z52_slot37_set_demand(uint32_t owner_bit, int active) {
-#if defined(__aarch64__) && !defined(__linux__) && !defined(__APPLE__) && !defined(_WIN32)
+#if (defined(__aarch64__) && !defined(__linux__) && !defined(__APPLE__) && !defined(_WIN32)) || defined(Z52_GATE_HOST_SLOT37_TEST)
     volatile z52_gate_state_t *gst = z52_gate_state();
-    uint32_t prev = active
-        ? __atomic_fetch_or(&gst->slot37_demand_mask, owner_bit, __ATOMIC_ACQ_REL)
-        : __atomic_fetch_and(&gst->slot37_demand_mask, ~owner_bit, __ATOMIC_ACQ_REL);
-    uint32_t cur = active ? (prev | owner_bit) : (prev & ~owner_bit);
-    if ((cur != 0u) == (prev != 0u)) {
-        return;
-    }
-    uint64_t target = (cur != 0u) ? gst->slot37_entry_va : 0ULL;
     volatile uint64_t *slot37_before =
         (volatile uint64_t *)(uintptr_t)(Z52_RAM_LOADER_VA + 0x0C0u + 37u * 16u);
-    __atomic_store_n(slot37_before, target, __ATOMIC_RELEASE);
+    uint32_t cur_mask = __atomic_load_n(&gst->slot37_demand_mask, __ATOMIC_ACQUIRE);
+    uint64_t cur_hook = __atomic_load_n(slot37_before, __ATOMIC_ACQUIRE);
+    uint64_t entry_va = __atomic_load_n(&gst->slot37_entry_va, __ATOMIC_ACQUIRE);
+    uint32_t want_mask = active ? (cur_mask | owner_bit) : (cur_mask & ~owner_bit);
+    uint64_t want_hook = (want_mask != 0u) ? entry_va : 0ULL;
+    if (want_mask == cur_mask &&
+        cur_hook == want_hook &&
+        __atomic_load_n(&gst->slot37_pub_state, __ATOMIC_ACQUIRE) == 0u) {
+        return;
+    }
+
+    uint32_t prev_mask = active
+        ? __atomic_fetch_or(&gst->slot37_demand_mask, owner_bit, __ATOMIC_SEQ_CST)
+        : __atomic_fetch_and(&gst->slot37_demand_mask, ~owner_bit, __ATOMIC_SEQ_CST);
+    uint32_t next_mask = active ? (prev_mask | owner_bit) : (prev_mask & ~owner_bit);
+
+    /* Avoid redundantly setting DIRTY when our bit did not change and a publisher
+     * already owns LOCKED (prevents redundant no-op calls from extending its loop). */
+    if (next_mask == prev_mask &&
+        (__atomic_load_n(&gst->slot37_pub_state, __ATOMIC_ACQUIRE) & Z52_SLOT37_PUB_LOCKED) != 0u) {
+        return;
+    }
+
+    /* Publish DIRTY and attempt non-blocking ownership of LOCKED. If another writer
+     * already owns LOCKED, it is guaranteed to observe DIRTY before releasing and
+     * republish the latest slot37_demand_mask. */
+    uint32_t prev_pub = __atomic_fetch_or(
+        &gst->slot37_pub_state,
+        Z52_SLOT37_PUB_LOCKED | Z52_SLOT37_PUB_DIRTY,
+        __ATOMIC_SEQ_CST);
+    if ((prev_pub & Z52_SLOT37_PUB_LOCKED) != 0u) {
+        return;
+    }
+
+    for (;;) {
+        (void)__atomic_fetch_and(&gst->slot37_pub_state, ~Z52_SLOT37_PUB_DIRTY, __ATOMIC_SEQ_CST);
+        uint32_t final_mask = __atomic_load_n(&gst->slot37_demand_mask, __ATOMIC_SEQ_CST);
+        uint64_t target = (final_mask != 0u)
+            ? __atomic_load_n(&gst->slot37_entry_va, __ATOMIC_ACQUIRE)
+            : 0ULL;
+        __atomic_store_n(slot37_before, target, __ATOMIC_RELEASE);
+#if defined(Z52_GATE_HOST_SLOT37_TEST) && defined(Z52_GATE_HOST_SLOT37_PAUSE_HOOK)
+        Z52_GATE_HOST_SLOT37_PAUSE_HOOK();
+#endif
+
+        uint32_t expected = Z52_SLOT37_PUB_LOCKED;
+        if (__atomic_compare_exchange_n(
+                &gst->slot37_pub_state, &expected, 0u,
+                0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+            break;
+        }
+    }
 #else
     (void)owner_bit;
     (void)active;
