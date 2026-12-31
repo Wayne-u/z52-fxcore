@@ -48,7 +48,7 @@ typedef struct z52_gate_state {
     uint32_t last_probe_rc;      /* +0x20: last SD .arm probe status */
     uint32_t slot37_demand_mask; /* +0x24: active owners requiring Slot 37 (flag_pred_eval) */
     uint64_t slot37_entry_va;    /* +0x28: Pure-RO Slot 37 dispatcher VA (armed on demand only) */
-    uint32_t slot37_pub_state;   /* +0x30: bit0=LOCKED, bit1=DIRTY for wait-free Slot 37 publish */
+    uint32_t slot37_pub_state;   /* +0x30: bit0=LOCKED, bit1=DIRTY for single-publisher Slot 37 sync */
     uint32_t reserved[3];        /* +0x34..+0x3F: padded to 64 bytes */
 } z52_gate_state_t;
 

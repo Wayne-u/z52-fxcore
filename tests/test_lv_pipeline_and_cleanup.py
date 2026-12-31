@@ -476,14 +476,34 @@ int main(void) {
     assert(st.log_lut_frames == 2u && st.last_bypass_reason == Z52_LV_BYPASS_SCANOUT_PROTECT);
     assert(ybuf[2][0] == 0x20u);
 
-    /* True menu-exit Frame 0: global disp_state == 2 while req+0x0C == 1 -> allowed */
+    /* True menu-exit Frame 0: global disp_state == 2 while req+0x0C == 1 -> allowed ONCE */
     g_disp_state = 2u;
     z52_lv_pipe_task_submit_before(r53);
     z52_lv_pipe_get_stats(&st);
     assert(st.log_lut_frames == 3u && st.last_bypass_reason == Z52_LV_BYPASS_NONE);
     assert(ybuf[2][0] == 0x55u);
-    g_disp0[FW_DISP_DIRECT_CTRL / 4] = 0u;
+
+    /* Second Slot 53 frame BEFORE firmware commits disp_state (still 2) MUST enforce
+     * SCANOUT_PROTECT because menu_exit_f0_used is strictly one-shot (N-02). */
+    memset(ybuf[2], 0x20, sizeof(ybuf[2]));
+    z52_lv_pipe_task_submit_before(r53);
+    z52_lv_pipe_get_stats(&st);
+    assert(st.log_lut_frames == 3u && st.last_bypass_reason == Z52_LV_BYPASS_SCANOUT_PROTECT);
+    assert(ybuf[2][0] == 0x20u);
+
+    /* Post-commit Frame 1 (global disp_state == 1) and DISP1 scanout also enforce protection. */
     g_disp_state = 1u;
+    z52_lv_pipe_task_submit_before(r53);
+    z52_lv_pipe_get_stats(&st);
+    assert(st.log_lut_frames == 3u && st.last_bypass_reason == Z52_LV_BYPASS_SCANOUT_PROTECT);
+    g_disp0[FW_DISP_DIRECT_CTRL / 4]  = 0u;
+    g_disp1[FW_DISP_DIRECT_CTRL / 4]  = 3u;
+    g_disp1[FW_DISP_DIRECT_Y / 4]     = (uint32_t)((uintptr_t)ybuf[2] & 0xFFFFFFFFULL);
+    g_disp1[FW_DISP_DIRECT_Y / 4 + 1] = (uint32_t)(((uint64_t)(uintptr_t)ybuf[2] >> 32) & 15ULL);
+    z52_lv_pipe_task_submit_before(r53);
+    z52_lv_pipe_get_stats(&st);
+    assert(st.log_lut_frames == 3u && st.last_bypass_reason == Z52_LV_BYPASS_SCANOUT_PROTECT);
+    g_disp1[FW_DISP_DIRECT_CTRL / 4] = 0u;
     g_drv_dim    = (64u << 16) | 64u;
     g_drv_cx1    = 64u;
     g_pb_active  = 1u;
@@ -781,7 +801,16 @@ int main(void) {
         z52_lv_pipe_apply_video_3dlut(y_guard, uv_guard, 2050u, 2u, 2050u, 2050u, 1, &v3d);
         z52_lv_pipe_apply_video_3dlut(y_guard, uv_guard, 31u, 2u, 32u, 32u, 1, &v3d);
         z52_lv_pipe_apply_video_3dlut(y_guard, uv_guard, 32u, 2u, 16u, 32u, 1, &v3d);
-        assert(y_guard[0] == 0x33u && uv_guard[0] == 0x44u);
+        z52_lv_pipe_apply_video_3dlut(y_guard, uv_guard, 32u, 2u, 32u, 16u, 0, &v3d);
+        for (size_t i = 0; i < sizeof(y_guard); i++) {
+            assert(y_guard[i] == 0x33u && uv_guard[i] == 0x44u);
+        }
+        /* Positive max-width (w == 2048) check: must process cleanly without OOB. */
+        memset(y_guard, 11u, 2048u * 2u);
+        memset(uv_guard, 128u, 2048u);
+        z52_lv_pipe_apply_video_3dlut(y_guard, uv_guard, 2048u, 2u, 2048u, 2048u, 1, &v3d);
+        uint32_t last_blk = (uint32_t)y_guard[2046] + y_guard[2047] + y_guard[2048 + 2046] + y_guard[2048 + 2047];
+        assert(last_blk == 402u);
     }
 
     printf("VIDEO_3DLUT_PW_DITHER_LEGACY_OK\n");
@@ -850,9 +879,25 @@ static inline void z52_osd_clear_rect(const z52_osd_surface_t *s, uint32_t x, ui
 static inline void z52_osd_fill_box(const z52_osd_surface_t *s, uint32_t x, uint32_t y, uint32_t w, uint32_t h, z52_yuva_t bg, z52_yuva_t fg) { (void)s; (void)x; (void)y; (void)w; (void)h; (void)bg; (void)fg; }
 static inline void z52_osd_draw_text_2x(const z52_osd_surface_t *s, uint32_t x, uint32_t y, const char *txt, z52_yuva_t fg) { (void)s; (void)x; (void)y; (void)txt; (void)fg; }
 
+static volatile int g_inject_peer_on_pause = 0;
+static volatile int g_pause_reconciles = 0;
+
+static void slot37_pause_hook(void);
 #define Z52_GATE_HOST_SLOT37_TEST
+#define Z52_GATE_HOST_SLOT37_PAUSE_HOOK() slot37_pause_hook()
 #include "z52_gate.h"
 #include "z52_osd_badge.c"
+
+static void slot37_pause_hook(void) {
+    if (__atomic_exchange_n(&g_inject_peer_on_pause, 0, __ATOMIC_SEQ_CST)) {
+        /* Simulate a peer arming RAW_PRECAP right after the owner wrote 0ULL and
+         * BEFORE the owner executes its release CAS(LOCKED -> 0). The peer must NOT
+         * write hooks[37][0] directly; instead it sets DIRTY, forcing the real owner
+         * to fail CAS, loop once more, and publish k_entry itself! */
+        z52_slot37_set_demand(Z52_SLOT37_OWNER_RAW_PRECAP, 1);
+        __atomic_add_fetch(&g_pause_reconciles, 1, __ATOMIC_SEQ_CST);
+    }
+}
 
 static void dummy_refresh_0(void *ctx) { (void)ctx; }
 static void dummy_refresh_1(void *ctx) { (void)ctx; }
@@ -925,21 +970,20 @@ int main(void) {
     assert(*slot37_before == k_entry);
     assert(gst->slot37_pub_state == 0u);
 
-    /* Deterministic wait-free handshake check (F-01): while another writer holds
-     * Z52_SLOT37_PUB_LOCKED, a peer updates slot37_demand_mask and sets DIRTY without
-     * racing hooks[37][0]; once the holder releases/reconciles, hooks[37][0] reflects it. */
+    /* Deterministic real-owner reconciliation check (F-01/F-10):
+     * Owner clears NRAW (writes 0ULL), pause hook injects peer setting RAW_PRECAP
+     * BEFORE owner's release CAS(LOCKED -> 0). Real owner MUST fail CAS, retry,
+     * and publish k_entry without any external follow-up call. */
     z52_slot37_set_demand(Z52_SLOT37_OWNER_RAW_PRECAP, 0);
-    assert(gst->slot37_demand_mask == 0u && *slot37_before == 0ULL && gst->slot37_pub_state == 0u);
-    __atomic_store_n(&gst->slot37_pub_state, Z52_SLOT37_PUB_LOCKED, __ATOMIC_SEQ_CST);
-    z52_slot37_set_demand(Z52_SLOT37_OWNER_RAW_PRECAP, 1);
+    z52_slot37_set_demand(Z52_SLOT37_OWNER_NRAW, 1);
+    assert(gst->slot37_demand_mask == Z52_SLOT37_OWNER_NRAW && *slot37_before == k_entry);
+    g_pause_reconciles = 0;
+    __atomic_store_n(&g_inject_peer_on_pause, 1, __ATOMIC_SEQ_CST);
+    z52_slot37_set_demand(Z52_SLOT37_OWNER_NRAW, 0);
+    assert(g_pause_reconciles == 1);
     assert(gst->slot37_demand_mask == Z52_SLOT37_OWNER_RAW_PRECAP);
-    assert((gst->slot37_pub_state & (Z52_SLOT37_PUB_LOCKED | Z52_SLOT37_PUB_DIRTY)) ==
-           (Z52_SLOT37_PUB_LOCKED | Z52_SLOT37_PUB_DIRTY));
-    assert(*slot37_before == 0ULL); /* peer did NOT publish without lock ownership */
-    __atomic_store_n(&gst->slot37_pub_state, 0u, __ATOMIC_SEQ_CST);
-    /* Next steady-state call sees hook/mask mismatch and self-heals immediately. */
-    z52_slot37_set_demand(Z52_SLOT37_OWNER_RAW_PRECAP, 1);
-    assert(*slot37_before == k_entry && gst->slot37_pub_state == 0u);
+    assert(*slot37_before == k_entry);
+    assert(gst->slot37_pub_state == 0u);
 
     /* Clearing the final owner disarms Slot 37 cleanly. */
     z52_slot37_set_demand(Z52_SLOT37_OWNER_RAW_PRECAP, 0);

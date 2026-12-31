@@ -843,6 +843,9 @@ static int lv_pipe_grade_frame(
      *     (N-Log / S-Log3 / Log3G10); SDR and HLG clips are bypassed. */
     int in_playback = z52_cam_is_playback_active();
     if (in_playback) {
+        if (cache->magic == Z52_LV_CACHE_MAGIC) {
+            cache->menu_exit_f0_used = 1u;
+        }
         int allow_mp_lut = (owner == Z52_LV_OWNER_LOG_LUT &&
                             !z52_lv_pipe_pb_lut_inhibited() &&
                             z52_cam_is_movieplay_active() &&
@@ -1068,16 +1071,25 @@ static int lv_pipe_grade_frame(
     }
 
     /* Never write in-place to a buffer currently being scanned out by DISP0/DISP1.
-     * The sole permitted exemption is the exact menu-exit transition Frame 0 in Slot 53
-     * (committed global FW_DISP_VA_STATE_VA is still 2=menu while incoming req+0x0C is
-     * <= 1=LiveView, before 0x402D5D54 commits it). Geometry/EVF-LCD switches, Slot 17
-     * fallbacks, and all MoviePlay (in_playback) frames always enforce SCANOUT_PROTECT. */
+     * The sole permitted exemption is a driver-enforced one-shot menu-exit Frame 0 in
+     * Slot 53 (committed global FW_DISP_VA_STATE_VA is still 2=menu while incoming
+     * req+0x0C is <= 1=LiveView, before 0x402D5D54 commits it). A second Slot 53 frame
+     * before commit, EVF/LCD geometry switches, Slot 17 fallbacks, and all MoviePlay
+     * frames strictly enforce SCANOUT_PROTECT. */
+    uint32_t committed_disp_state = z52_cam_disp_state();
+    if (!in_playback && (committed_disp_state != 2u || g->disp_state == 2u)) {
+        cache->menu_exit_f0_used = 0u;
+    }
     int allow_menu_exit_frame0 = (task_submit &&
                                   !in_playback &&
                                   owner == Z52_LV_OWNER_LOG_LUT &&
                                   !has_retained &&
                                   g->disp_state <= 1u &&
-                                  z52_cam_disp_state() == 2u);
+                                  committed_disp_state == 2u &&
+                                  cache->menu_exit_f0_used == 0u);
+    if (allow_menu_exit_frame0) {
+        cache->menu_exit_f0_used = 1u;
+    }
     if (!allow_menu_exit_frame0 &&
         (y_pa == z52_lv_direct_y_pa(FW_DISP0_BASE) ||
          y_pa == z52_lv_direct_y_pa(FW_DISP1_BASE))) {

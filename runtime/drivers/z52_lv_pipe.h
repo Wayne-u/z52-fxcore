@@ -134,7 +134,8 @@ typedef struct z52_lv_pipe_cache {
     uint32_t last_owner;                        /* +0x62C: last resolved Z52_LV_OWNER_* */
     uint32_t last_bypass_reason;                /* +0x630: Z52_LV_BYPASS_* for latest frame */
     uint32_t pb_lut_inhibit_mask;               /* +0x634: bitmask suppressing Playback/MoviePlay LUT (e.g. Live Photo) */
-    uint32_t _reserved[2];                      /* +0x638..+0x63F: pad to 1,600 B (0x640) */
+    uint32_t menu_exit_f0_used;                 /* +0x638: one-shot latch for menu-exit Frame 0 scanout exemption */
+    uint32_t _reserved[1];                      /* +0x63C..+0x63F: pad to 1,600 B (0x640) */
 } z52_lv_pipe_cache_t;
 
 _Static_assert(sizeof(z52_lv_pipe_cache_t) == 1600u, "z52_lv_pipe_cache_t must be 1600 bytes");
@@ -349,6 +350,7 @@ static inline void z52_lv_guard_init(z52_lv_pipe_cache_t *c) {
     c->last_owner          = Z52_LV_OWNER_NONE;
     c->last_bypass_reason  = Z52_LV_BYPASS_NONE;
     c->pb_lut_inhibit_mask = 0u;
+    c->menu_exit_f0_used   = 0u;
     z52_mem_wmb();
     c->magic = Z52_LV_CACHE_MAGIC;
 }

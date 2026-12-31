@@ -61,10 +61,11 @@ static inline volatile z52_gate_state_t *z52_gate_state(void) {
  *
  * Synchronization contract:
  *   - Writers update slot37_demand_mask atomically first, then coordinate hooks[37][0]
- *     publication via a lock+dirty flat-combining handshake (slot37_pub_state): ONLY the
- *     unique holder of Z52_SLOT37_PUB_LOCKED ever writes hooks[37][0], and re-checks
- *     Z52_SLOT37_PUB_DIRTY before releasing so concurrent callers never spin/block and
- *     a stale value can never overwrite a newer publication.
+ *     publication via a lock+dirty single-publisher flat-combining handshake in
+ *     slot37_pub_state (non-blocking for contenders; converges once the active publisher
+ *     completes under finite contention): ONLY the unique holder of Z52_SLOT37_PUB_LOCKED
+ *     ever writes hooks[37][0], and re-checks Z52_SLOT37_PUB_DIRTY before releasing so a
+ *     stale value can never overwrite a newer publication.
  *   - Under frozen ABI v3, resident readers perform naturally aligned 64-bit loads of
  *     hooks[37][0], which only ever transitions between 0 and the immutable Pure-RO
  *     slot37_entry_va (best-effort dynamic activation; no resident loader changes).
@@ -85,13 +86,19 @@ static inline void z52_slot37_set_demand(uint32_t owner_bit, int active) {
         return;
     }
 
-    if (active) {
-        (void)__atomic_fetch_or(&gst->slot37_demand_mask, owner_bit, __ATOMIC_SEQ_CST);
-    } else {
-        (void)__atomic_fetch_and(&gst->slot37_demand_mask, ~owner_bit, __ATOMIC_SEQ_CST);
+    uint32_t prev_mask = active
+        ? __atomic_fetch_or(&gst->slot37_demand_mask, owner_bit, __ATOMIC_SEQ_CST)
+        : __atomic_fetch_and(&gst->slot37_demand_mask, ~owner_bit, __ATOMIC_SEQ_CST);
+    uint32_t next_mask = active ? (prev_mask | owner_bit) : (prev_mask & ~owner_bit);
+
+    /* Avoid redundantly setting DIRTY when our bit did not change and a publisher
+     * already owns LOCKED (prevents redundant no-op calls from extending its loop). */
+    if (next_mask == prev_mask &&
+        (__atomic_load_n(&gst->slot37_pub_state, __ATOMIC_ACQUIRE) & Z52_SLOT37_PUB_LOCKED) != 0u) {
+        return;
     }
 
-    /* Publish DIRTY and attempt wait-free ownership of LOCKED. If another writer
+    /* Publish DIRTY and attempt non-blocking ownership of LOCKED. If another writer
      * already owns LOCKED, it is guaranteed to observe DIRTY before releasing and
      * republish the latest slot37_demand_mask. */
     uint32_t prev_pub = __atomic_fetch_or(
@@ -109,6 +116,9 @@ static inline void z52_slot37_set_demand(uint32_t owner_bit, int active) {
             ? __atomic_load_n(&gst->slot37_entry_va, __ATOMIC_ACQUIRE)
             : 0ULL;
         __atomic_store_n(slot37_before, target, __ATOMIC_RELEASE);
+#ifdef Z52_GATE_HOST_SLOT37_PAUSE_HOOK
+        Z52_GATE_HOST_SLOT37_PAUSE_HOOK();
+#endif
 
         uint32_t expected = Z52_SLOT37_PUB_LOCKED;
         if (__atomic_compare_exchange_n(
