@@ -49,12 +49,25 @@ static inline volatile z52_gate_state_t *z52_gate_state(void) {
 #define Z52_SLOT37_OWNER_NRAW       (1u << 0)
 #define Z52_SLOT37_OWNER_RAW_PRECAP (1u << 1)
 
+#define Z52_SLOT37_PUB_LOCKED       (1u << 0)
+#define Z52_SLOT37_PUB_DIRTY        (1u << 1)
+
 /*
  * Dynamically arm/disarm hot Slot 37 (flag_pred_eval, 0x403A8D98) on demand.
  *
  * Keeping loader hooks[37][0] == NULL whenever no owner needs it lets the resident
  * b_cond_skip trampoline take its 8-instruction zero-FP fast path instead of saving/restoring
  * 416 B + q0..q8 thousands of times/sec during LiveView AF/HUD updates.
+ *
+ * Synchronization contract:
+ *   - Writers update slot37_demand_mask atomically first, then coordinate hooks[37][0]
+ *     publication via a lock+dirty flat-combining handshake (slot37_pub_state): ONLY the
+ *     unique holder of Z52_SLOT37_PUB_LOCKED ever writes hooks[37][0], and re-checks
+ *     Z52_SLOT37_PUB_DIRTY before releasing so concurrent callers never spin/block and
+ *     a stale value can never overwrite a newer publication.
+ *   - Under frozen ABI v3, resident readers perform naturally aligned 64-bit loads of
+ *     hooks[37][0], which only ever transitions between 0 and the immutable Pure-RO
+ *     slot37_entry_va (best-effort dynamic activation; no resident loader changes).
  */
 static inline void z52_slot37_set_demand(uint32_t owner_bit, int active) {
 #if (defined(__aarch64__) && !defined(__linux__) && !defined(__APPLE__) && !defined(_WIN32)) || defined(Z52_GATE_HOST_SLOT37_TEST)
@@ -66,22 +79,10 @@ static inline void z52_slot37_set_demand(uint32_t owner_bit, int active) {
     uint64_t entry_va = __atomic_load_n(&gst->slot37_entry_va, __ATOMIC_ACQUIRE);
     uint32_t want_mask = active ? (cur_mask | owner_bit) : (cur_mask & ~owner_bit);
     uint64_t want_hook = (want_mask != 0u) ? entry_va : 0ULL;
-    if (want_mask == cur_mask && cur_hook == want_hook) {
+    if (want_mask == cur_mask &&
+        cur_hook == want_hook &&
+        __atomic_load_n(&gst->slot37_pub_state, __ATOMIC_ACQUIRE) == 0u) {
         return;
-    }
-
-    uint32_t spins = 0u;
-    int locked = 0;
-    while (__atomic_exchange_n(&gst->slot37_lock, 1u, __ATOMIC_ACQUIRE) != 0u) {
-        if (++spins >= 4096u) {
-            break;
-        }
-#if defined(__aarch64__)
-        __asm__ volatile("yield" ::: "memory");
-#endif
-    }
-    if (spins < 4096u) {
-        locked = 1;
     }
 
     if (active) {
@@ -89,14 +90,32 @@ static inline void z52_slot37_set_demand(uint32_t owner_bit, int active) {
     } else {
         (void)__atomic_fetch_and(&gst->slot37_demand_mask, ~owner_bit, __ATOMIC_SEQ_CST);
     }
-    uint32_t final_mask = __atomic_load_n(&gst->slot37_demand_mask, __ATOMIC_SEQ_CST);
-    uint64_t target = (final_mask != 0u)
-        ? __atomic_load_n(&gst->slot37_entry_va, __ATOMIC_ACQUIRE)
-        : 0ULL;
-    __atomic_store_n(slot37_before, target, __ATOMIC_RELEASE);
 
-    if (locked) {
-        __atomic_store_n(&gst->slot37_lock, 0u, __ATOMIC_RELEASE);
+    /* Publish DIRTY and attempt wait-free ownership of LOCKED. If another writer
+     * already owns LOCKED, it is guaranteed to observe DIRTY before releasing and
+     * republish the latest slot37_demand_mask. */
+    uint32_t prev_pub = __atomic_fetch_or(
+        &gst->slot37_pub_state,
+        Z52_SLOT37_PUB_LOCKED | Z52_SLOT37_PUB_DIRTY,
+        __ATOMIC_SEQ_CST);
+    if ((prev_pub & Z52_SLOT37_PUB_LOCKED) != 0u) {
+        return;
+    }
+
+    for (;;) {
+        (void)__atomic_fetch_and(&gst->slot37_pub_state, ~Z52_SLOT37_PUB_DIRTY, __ATOMIC_SEQ_CST);
+        uint32_t final_mask = __atomic_load_n(&gst->slot37_demand_mask, __ATOMIC_SEQ_CST);
+        uint64_t target = (final_mask != 0u)
+            ? __atomic_load_n(&gst->slot37_entry_va, __ATOMIC_ACQUIRE)
+            : 0ULL;
+        __atomic_store_n(slot37_before, target, __ATOMIC_RELEASE);
+
+        uint32_t expected = Z52_SLOT37_PUB_LOCKED;
+        if (__atomic_compare_exchange_n(
+                &gst->slot37_pub_state, &expected, 0u,
+                0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+            break;
+        }
     }
 #else
     (void)owner_bit;

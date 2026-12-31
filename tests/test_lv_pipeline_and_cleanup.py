@@ -457,6 +457,39 @@ int main(void) {
     assert(ybuf[2][0] == 0x20u);
     g_disp0[FW_DISP_DIRECT_CTRL / 4]     = 0u;
 
+    /* LiveView geometry/EVF-LCD switch (g_disp_state == 1, !has_retained, !same) MUST still
+     * enforce SCANOUT_PROTECT; ONLY true menu-exit Frame 0 (g_disp_state == 2 -> req == 1)
+     * is exempted from SCANOUT_PROTECT. */
+    g_mp_active = 0u;
+    g_pb_active = 0u;
+    g_disp_state = 1u;
+    g_drv_dim    = (64u << 16) | 32u;
+    g_drv_cx1    = 32u;
+    memset(ybuf[2], 0x20, sizeof(ybuf[2]));
+    memset(uvbuf[2], 0x80, sizeof(uvbuf[2]));
+    fill_req(req, FW_LV_FMT_NV12_8BIT, ybuf[2], uvbuf[2], 1u);
+    g_disp0[FW_DISP_DIRECT_CTRL / 4]     = 3u;
+    g_disp0[FW_DISP_DIRECT_Y / 4]        = (uint32_t)((uintptr_t)ybuf[2] & 0xFFFFFFFFULL);
+    g_disp0[FW_DISP_DIRECT_Y / 4 + 1]    = (uint32_t)(((uint64_t)(uintptr_t)ybuf[2] >> 32) & 15ULL);
+    z52_lv_pipe_task_submit_before(r53);
+    z52_lv_pipe_get_stats(&st);
+    assert(st.log_lut_frames == 2u && st.last_bypass_reason == Z52_LV_BYPASS_SCANOUT_PROTECT);
+    assert(ybuf[2][0] == 0x20u);
+
+    /* True menu-exit Frame 0: global disp_state == 2 while req+0x0C == 1 -> allowed */
+    g_disp_state = 2u;
+    z52_lv_pipe_task_submit_before(r53);
+    z52_lv_pipe_get_stats(&st);
+    assert(st.log_lut_frames == 3u && st.last_bypass_reason == Z52_LV_BYPASS_NONE);
+    assert(ybuf[2][0] == 0x55u);
+    g_disp0[FW_DISP_DIRECT_CTRL / 4] = 0u;
+    g_disp_state = 1u;
+    g_drv_dim    = (64u << 16) | 64u;
+    g_drv_cx1    = 64u;
+    g_pb_active  = 1u;
+    g_mp_active  = 1u;
+    fill_req(req, FW_LV_FMT_NV12_8BIT, ybuf[2], uvbuf[2], 0u);
+
     /* S-Log3 (+0xB0 == 1, +0x360 == "S-LOG3") -> GRADED */
     memset(g_nctg_buf, 0, sizeof(g_nctg_buf));
     *(uint32_t *)(g_nctg_buf + FW_NCTG_TONE_TAG_OFF) = FW_NCTG_TONE_SDR;
@@ -465,7 +498,7 @@ int main(void) {
     memset(uvbuf[2], 0x80, sizeof(uvbuf[2]));
     z52_lv_pipe_task_submit_before(r53);
     z52_lv_pipe_get_stats(&st);
-    assert(st.log_lut_frames == 3u && ybuf[2][0] == 0x55u);
+    assert(st.log_lut_frames == 4u && ybuf[2][0] == 0x55u);
 
     /* Log3G10 (+0xB0 == 1, +0x360 == "LOG3G10") -> GRADED */
     memset(g_nctg_buf, 0, sizeof(g_nctg_buf));
@@ -475,7 +508,7 @@ int main(void) {
     memset(uvbuf[2], 0x80, sizeof(uvbuf[2]));
     z52_lv_pipe_task_submit_before(r53);
     z52_lv_pipe_get_stats(&st);
-    assert(st.log_lut_frames == 4u && ybuf[2][0] == 0x55u);
+    assert(st.log_lut_frames == 5u && ybuf[2][0] == 0x55u);
 
     /* Live Photo inhibit -> 100% BYPASSED even if NCTG were N-Log */
     *(uint32_t *)(g_nctg_buf + FW_NCTG_TONE_TAG_OFF) = FW_NCTG_TONE_NLOG;
@@ -484,7 +517,7 @@ int main(void) {
     memset(ybuf[2], 0x20, sizeof(ybuf[2]));
     z52_lv_pipe_task_submit_before(r53);
     z52_lv_pipe_get_stats(&st);
-    assert(st.log_lut_frames == 4u && st.last_bypass_reason == Z52_LV_BYPASS_DISP_STATE);
+    assert(st.log_lut_frames == 5u && st.last_bypass_reason == Z52_LV_BYPASS_DISP_STATE);
     assert(ybuf[2][0] == 0x20u);
     z52_lv_pipe_clear_pb_lut_inhibit(Z52_LV_PB_INHIBIT_LIVE_PHOTO);
     assert(z52_lv_pipe_pb_lut_inhibited() == 0);
@@ -496,14 +529,14 @@ int main(void) {
     memset(ybuf[2], 0x20, sizeof(ybuf[2]));
     z52_lv_pipe_task_submit_before(r53);
     z52_lv_pipe_get_stats(&st);
-    assert(st.log_lut_frames == 4u && ybuf[2][0] == 0x20u);
+    assert(st.log_lut_frames == 5u && ybuf[2][0] == 0x20u);
 
     /* HLG video (+0xB0 == 3) -> BYPASSED */
     *(uint32_t *)(g_nctg_buf + FW_NCTG_TONE_TAG_OFF) = FW_NCTG_TONE_HLG;
     memset(ybuf[2], 0x20, sizeof(ybuf[2]));
     z52_lv_pipe_task_submit_before(r53);
     z52_lv_pipe_get_stats(&st);
-    assert(st.log_lut_frames == 4u && ybuf[2][0] == 0x20u);
+    assert(st.log_lut_frames == 5u && ybuf[2][0] == 0x20u);
 
     /* False Color during N-Log MoviePlay -> 100% BYPASSED */
     *(uint32_t *)(g_nctg_buf + FW_NCTG_TONE_TAG_OFF) = FW_NCTG_TONE_NLOG;
@@ -511,7 +544,7 @@ int main(void) {
     memset(ybuf[2], 0x20, sizeof(ybuf[2]));
     z52_lv_pipe_task_submit_before(r53);
     z52_lv_pipe_get_stats(&st);
-    assert(st.fc_frames == 1u && st.log_lut_frames == 4u && ybuf[2][0] == 0x20u);
+    assert(st.fc_frames == 1u && st.log_lut_frames == 5u && ybuf[2][0] == 0x20u);
     assert(z52_lv_pipe_clear_fc_lut() == 1);
 
     g_mp_active = 0u;
@@ -717,29 +750,37 @@ int main(void) {
         assert(uvbuf[1] == 16u * 15u);
     }
 
-    /* 4. Multi-strip (20 rows = 8 + 8 + 4) NV12/NV16 Bayer dither + width > 2048 defensive guard. */
+    /* 4. Multi-strip (32x20 = 8 + 8 + 4 rows) NV12/NV16 Bayer dither + full-column verification
+     *    + defensive guards for width > 2048, odd width, and stride < width. */
     v3d.c_lo = Z52_V3D_PW_C_LO;
     v3d.c_hi = Z52_V3D_PW_C_HI;
     v3d.y1d[11] = 100u;
     v3d.table[11][3] = 8u;
     for (int fmt = 0; fmt < 2; fmt++) {
-        uint8_t y20[8 * 20];
-        uint8_t uv20[8 * 20];
+        uint8_t y20[32 * 20];
+        uint8_t uv20_nv12[32 * 10];
+        uint8_t uv20_nv16[32 * 20];
+        uint8_t *uv20 = fmt ? uv20_nv12 : uv20_nv16;
         memset(y20, 11u, sizeof(y20));
-        memset(uv20, 128u, sizeof(uv20));
-        z52_lv_pipe_apply_video_3dlut(y20, uv20, 8u, 20u, 8u, 8u, fmt, &v3d);
+        memset(uv20_nv12, 128u, sizeof(uv20_nv12));
+        memset(uv20_nv16, 128u, sizeof(uv20_nv16));
+        z52_lv_pipe_apply_video_3dlut(y20, uv20, 32u, 20u, 32u, 32u, fmt, &v3d);
         for (uint32_t row = 0u; row < 20u; row += 2u) {
-            uint32_t sum = (uint32_t)y20[row * 8u + 0u] + y20[row * 8u + 1u] +
-                           y20[(row + 1u) * 8u + 0u] + y20[(row + 1u) * 8u + 1u];
-            assert(sum == 402u);
+            for (uint32_t col = 0u; col < 32u; col += 2u) {
+                uint32_t sum = (uint32_t)y20[row * 32u + col] + y20[row * 32u + col + 1u] +
+                               y20[(row + 1u) * 32u + col] + y20[(row + 1u) * 32u + col + 1u];
+                assert(sum == 402u);
+            }
         }
     }
     {
-        uint8_t y_guard[16];
-        uint8_t uv_guard[16];
+        static uint8_t y_guard[2050 * 2];
+        static uint8_t uv_guard[2050 * 2];
         memset(y_guard, 0x33u, sizeof(y_guard));
         memset(uv_guard, 0x44u, sizeof(uv_guard));
         z52_lv_pipe_apply_video_3dlut(y_guard, uv_guard, 2050u, 2u, 2050u, 2050u, 1, &v3d);
+        z52_lv_pipe_apply_video_3dlut(y_guard, uv_guard, 31u, 2u, 32u, 32u, 1, &v3d);
+        z52_lv_pipe_apply_video_3dlut(y_guard, uv_guard, 32u, 2u, 16u, 32u, 1, &v3d);
         assert(y_guard[0] == 0x33u && uv_guard[0] == 0x44u);
     }
 
@@ -761,8 +802,8 @@ int main(void) {
 #include <stdio.h>
 #include <string.h>
 
-static uint8_t g_state_ram[0x10000];
-static uint8_t g_badge_ram[4096];
+static _Alignas(64) uint8_t g_state_ram[0x10000];
+static _Alignas(64) uint8_t g_badge_ram[4096];
 static uint32_t g_spawn_calls = 0u;
 static uint32_t g_lv_visible  = 1u;
 
@@ -882,7 +923,23 @@ int main(void) {
 
     assert(gst->slot37_demand_mask == Z52_SLOT37_OWNER_RAW_PRECAP);
     assert(*slot37_before == k_entry);
-    assert(gst->slot37_lock == 0u);
+    assert(gst->slot37_pub_state == 0u);
+
+    /* Deterministic wait-free handshake check (F-01): while another writer holds
+     * Z52_SLOT37_PUB_LOCKED, a peer updates slot37_demand_mask and sets DIRTY without
+     * racing hooks[37][0]; once the holder releases/reconciles, hooks[37][0] reflects it. */
+    z52_slot37_set_demand(Z52_SLOT37_OWNER_RAW_PRECAP, 0);
+    assert(gst->slot37_demand_mask == 0u && *slot37_before == 0ULL && gst->slot37_pub_state == 0u);
+    __atomic_store_n(&gst->slot37_pub_state, Z52_SLOT37_PUB_LOCKED, __ATOMIC_SEQ_CST);
+    z52_slot37_set_demand(Z52_SLOT37_OWNER_RAW_PRECAP, 1);
+    assert(gst->slot37_demand_mask == Z52_SLOT37_OWNER_RAW_PRECAP);
+    assert((gst->slot37_pub_state & (Z52_SLOT37_PUB_LOCKED | Z52_SLOT37_PUB_DIRTY)) ==
+           (Z52_SLOT37_PUB_LOCKED | Z52_SLOT37_PUB_DIRTY));
+    assert(*slot37_before == 0ULL); /* peer did NOT publish without lock ownership */
+    __atomic_store_n(&gst->slot37_pub_state, 0u, __ATOMIC_SEQ_CST);
+    /* Next steady-state call sees hook/mask mismatch and self-heals immediately. */
+    z52_slot37_set_demand(Z52_SLOT37_OWNER_RAW_PRECAP, 1);
+    assert(*slot37_before == k_entry && gst->slot37_pub_state == 0u);
 
     /* Clearing the final owner disarms Slot 37 cleanly. */
     z52_slot37_set_demand(Z52_SLOT37_OWNER_RAW_PRECAP, 0);

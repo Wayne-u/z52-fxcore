@@ -1068,15 +1068,17 @@ static int lv_pipe_grade_frame(
     }
 
     /* Never write in-place to a buffer currently being scanned out by DISP0/DISP1.
-     * The only permitted exemption is LiveView Frame 0 of Video 3D LUT right after
-     * exiting the menu (!in_playback && !has_retained && fc_no_retain_streak == 0u),
-     * when DISP may still hold the pre-menu buffer PA. During MoviePlay (in_playback),
-     * has_retained is always 0, so SCANOUT_PROTECT MUST stay active on every frame. */
-    int allow_lv_frame0_scanout = (!in_playback &&
-                                   owner == Z52_LV_OWNER_LOG_LUT &&
-                                   !has_retained &&
-                                   cache->fc_no_retain_streak == 0u);
-    if (!allow_lv_frame0_scanout &&
+     * The sole permitted exemption is the exact menu-exit transition Frame 0 in Slot 53
+     * (committed global FW_DISP_VA_STATE_VA is still 2=menu while incoming req+0x0C is
+     * <= 1=LiveView, before 0x402D5D54 commits it). Geometry/EVF-LCD switches, Slot 17
+     * fallbacks, and all MoviePlay (in_playback) frames always enforce SCANOUT_PROTECT. */
+    int allow_menu_exit_frame0 = (task_submit &&
+                                  !in_playback &&
+                                  owner == Z52_LV_OWNER_LOG_LUT &&
+                                  !has_retained &&
+                                  g->disp_state <= 1u &&
+                                  z52_cam_disp_state() == 2u);
+    if (!allow_menu_exit_frame0 &&
         (y_pa == z52_lv_direct_y_pa(FW_DISP0_BASE) ||
          y_pa == z52_lv_direct_y_pa(FW_DISP1_BASE))) {
         cache->last_bypass_reason = Z52_LV_BYPASS_SCANOUT_PROTECT;

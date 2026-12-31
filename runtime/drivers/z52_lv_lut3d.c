@@ -300,7 +300,9 @@ void z52_lv_pipe_apply_video_3dlut(
     uint32_t ystride, uint32_t uvstride,
     int is_nv12,
     const z52_video_3dlut_t *v3d) {
-    if (!y_crop || !uv_crop || !v3d || w < 2u || w > 2048u || h == 0u) {
+    if (!y_crop || !uv_crop || !v3d ||
+        w < 2u || w > 2048u || (w & 1u) != 0u || h == 0u ||
+        ystride < w || uvstride < w) {
         return;
     }
     int8_t  dy_buf[1024];  /* up to w <= 2048 -> 1024 chroma pairs (1 KB stack) */
@@ -336,11 +338,10 @@ void z52_lv_pipe_apply_video_3dlut(
 
     if (is_nv12) {
         uint32_t h_even = h & ~1u;
-        for (uint32_t y0 = 0u; y0 < h_even; y0 += 8u) {
-            uint32_t y1 = y0 + 8u;
-            if (y1 > h_even) {
-                y1 = h_even;
-            }
+        for (uint32_t y0 = 0u; y0 < h_even; ) {
+            uint32_t rem  = h_even - y0;
+            uint32_t step = (rem > 8u) ? 8u : rem;
+            uint32_t y1   = y0 + step;
 #if defined(__aarch64__) && defined(__ARM_NEON)
             /* 8-row L1D-hot strip: batch dc ivac -> 1 dsb sy per 8 rows (4x fewer barriers). */
             for (uint32_t y = y0; y < y1; y += 2u) {
@@ -426,13 +427,13 @@ void z52_lv_pipe_apply_video_3dlut(
                 z52_mem_dcache_clean_inv_nodsb(uvr, w);
             }
 #endif
+            y0 = y1;
         }
     } else {
-        for (uint32_t y0 = 0u; y0 < h; y0 += 8u) {
-            uint32_t y1 = y0 + 8u;
-            if (y1 > h) {
-                y1 = h;
-            }
+        for (uint32_t y0 = 0u; y0 < h; ) {
+            uint32_t rem  = h - y0;
+            uint32_t step = (rem > 8u) ? 8u : rem;
+            uint32_t y1   = y0 + step;
 #if defined(__aarch64__) && defined(__ARM_NEON)
             for (uint32_t y = y0; y < y1; y++) {
                 uint8_t *yr  = y_crop + (uint64_t)y * ystride;
@@ -508,6 +509,7 @@ void z52_lv_pipe_apply_video_3dlut(
                 z52_mem_dcache_clean_inv_nodsb(uvr, w);
             }
 #endif
+            y0 = y1;
         }
     }
 #if defined(__aarch64__) && defined(__ARM_NEON)
