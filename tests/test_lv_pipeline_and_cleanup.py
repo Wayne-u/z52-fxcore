@@ -476,15 +476,53 @@ int main(void) {
     assert(st.log_lut_frames == 2u && st.last_bypass_reason == Z52_LV_BYPASS_SCANOUT_PROTECT);
     assert(ybuf[2][0] == 0x20u);
 
-    /* True menu-exit Frame 0: global disp_state == 2 while req+0x0C == 1 -> allowed ONCE */
+    /* Without an affirmative prior menu frame (fail-closed default: IDLE=0), global
+     * disp_state == 2 -> req == 1 MUST NOT bypass SCANOUT_PROTECT (e.g. cold cache /
+     * playback exit with LUT newly armed). */
     g_disp_state = 2u;
+    z52_lv_pipe_task_submit_before(r53);
+    z52_lv_pipe_get_stats(&st);
+    assert(st.log_lut_frames == 2u && st.last_bypass_reason == Z52_LV_BYPASS_SCANOUT_PROTECT);
+    assert(ybuf[2][0] == 0x20u);
+
+    /* Genuine menu state (g->disp_state == 2 && committed == 2) arms FSM (0 -> 1);
+     * then first returning LiveView Frame 0 (req+0x0C == 1) consumes it (1 -> 2) ONCE. */
+    fill_req(req, FW_LV_FMT_NV12_8BIT, ybuf[2], uvbuf[2], 2u);
+    z52_lv_pipe_task_submit_before(r53); /* background menu frame (non-ISP -> bypassed, arms FSM) */
+    assert(z52_lv_pipe_cache()->menu_exit_state == 1u);
+
+    /* A bypassed first pre-commit request (unsupported fmt=5) consumes the token (1 -> 2)
+     * so a later frame cannot inherit it, and a stray background menu frame cannot re-arm
+     * while committed_disp_state is still 2! */
+    fill_req(req, 5u, ybuf[2], uvbuf[2], 1u);
+    z52_lv_pipe_task_submit_before(r53);
+    assert(z52_lv_pipe_cache()->menu_exit_state == 2u);
+    fill_req(req, FW_LV_FMT_NV12_8BIT, ybuf[2], uvbuf[2], 2u);
+    z52_lv_pipe_task_submit_before(r53);
+    assert(z52_lv_pipe_cache()->menu_exit_state == 2u); /* CANNOT re-arm from CONSUMED */
+    fill_req(req, FW_LV_FMT_NV12_8BIT, ybuf[2], uvbuf[2], 1u);
+    z52_lv_pipe_task_submit_before(r53);
+    z52_lv_pipe_get_stats(&st);
+    assert(st.log_lut_frames == 2u && st.last_bypass_reason == Z52_LV_BYPASS_SCANOUT_PROTECT);
+
+    /* Once firmware commits disp_state == 1 (IDLE=0), a new genuine menu cycle can arm
+     * and allow Frame 0 ONCE, while the second pre-commit Frame enforces SCANOUT_PROTECT. */
+    g_disp_state = 1u;
+    z52_lv_pipe_task_submit_before(r53);
+    assert(z52_lv_pipe_cache()->menu_exit_state == 0u);
+    g_disp_state = 2u;
+    fill_req(req, FW_LV_FMT_NV12_8BIT, ybuf[2], uvbuf[2], 2u);
+    z52_lv_pipe_task_submit_before(r53);
+    assert(z52_lv_pipe_cache()->menu_exit_state == 1u);
+    fill_req(req, FW_LV_FMT_NV12_8BIT, ybuf[2], uvbuf[2], 1u);
     z52_lv_pipe_task_submit_before(r53);
     z52_lv_pipe_get_stats(&st);
     assert(st.log_lut_frames == 3u && st.last_bypass_reason == Z52_LV_BYPASS_NONE);
     assert(ybuf[2][0] == 0x55u);
+    assert(z52_lv_pipe_cache()->menu_exit_state == 2u);
 
     /* Second Slot 53 frame BEFORE firmware commits disp_state (still 2) MUST enforce
-     * SCANOUT_PROTECT because menu_exit_f0_used is strictly one-shot (N-02). */
+     * SCANOUT_PROTECT because menu_exit_state is already 2 (CONSUMED). */
     memset(ybuf[2], 0x20, sizeof(ybuf[2]));
     z52_lv_pipe_task_submit_before(r53);
     z52_lv_pipe_get_stats(&st);
@@ -805,12 +843,15 @@ int main(void) {
         for (size_t i = 0; i < sizeof(y_guard); i++) {
             assert(y_guard[i] == 0x33u && uv_guard[i] == 0x44u);
         }
-        /* Positive max-width (w == 2048) check: must process cleanly without OOB. */
+        /* Positive max-width (w == 2048) check with trailing canaries. */
+        memset(y_guard, 0xA5u, sizeof(y_guard));
+        memset(uv_guard, 0x5Au, sizeof(uv_guard));
         memset(y_guard, 11u, 2048u * 2u);
         memset(uv_guard, 128u, 2048u);
         z52_lv_pipe_apply_video_3dlut(y_guard, uv_guard, 2048u, 2u, 2048u, 2048u, 1, &v3d);
         uint32_t last_blk = (uint32_t)y_guard[2046] + y_guard[2047] + y_guard[2048 + 2046] + y_guard[2048 + 2047];
         assert(last_blk == 402u);
+        assert(y_guard[2048u * 2u] == 0xA5u && uv_guard[2048u] == 0x5Au);
     }
 
     printf("VIDEO_3DLUT_PW_DITHER_LEGACY_OK\n");
@@ -894,7 +935,14 @@ static void slot37_pause_hook(void) {
          * BEFORE the owner executes its release CAS(LOCKED -> 0). The peer must NOT
          * write hooks[37][0] directly; instead it sets DIRTY, forcing the real owner
          * to fail CAS, loop once more, and publish k_entry itself! */
+        volatile z52_gate_state_t *gst = z52_gate_state();
+        volatile uint64_t *slot37_before =
+            (volatile uint64_t *)(uintptr_t)(Z52_RAM_LOADER_VA + 0x0C0u + 37u * 16u);
         z52_slot37_set_demand(Z52_SLOT37_OWNER_RAW_PRECAP, 1);
+        assert(gst->slot37_demand_mask == Z52_SLOT37_OWNER_RAW_PRECAP);
+        assert((gst->slot37_pub_state & (Z52_SLOT37_PUB_LOCKED | Z52_SLOT37_PUB_DIRTY)) ==
+               (Z52_SLOT37_PUB_LOCKED | Z52_SLOT37_PUB_DIRTY));
+        assert(*slot37_before == 0ULL);
         __atomic_add_fetch(&g_pause_reconciles, 1, __ATOMIC_SEQ_CST);
     }
 }

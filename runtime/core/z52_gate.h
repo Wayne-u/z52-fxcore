@@ -116,7 +116,7 @@ static inline void z52_slot37_set_demand(uint32_t owner_bit, int active) {
             ? __atomic_load_n(&gst->slot37_entry_va, __ATOMIC_ACQUIRE)
             : 0ULL;
         __atomic_store_n(slot37_before, target, __ATOMIC_RELEASE);
-#ifdef Z52_GATE_HOST_SLOT37_PAUSE_HOOK
+#if defined(Z52_GATE_HOST_SLOT37_TEST) && defined(Z52_GATE_HOST_SLOT37_PAUSE_HOOK)
         Z52_GATE_HOST_SLOT37_PAUSE_HOOK();
 #endif
 
