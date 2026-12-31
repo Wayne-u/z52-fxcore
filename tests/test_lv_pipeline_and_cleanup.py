@@ -306,7 +306,7 @@ typedef struct {
 static inline volatile z52_core_ram_t *z52_core_ram(void) {
     return (volatile z52_core_ram_t *)(uintptr_t)Z52_STATE_RAM_VA;
 }
-static inline uint64_t z52_mem_to_pa(uint64_t addr, uint64_t len) { return (addr && len) ? addr : 0ULL; }
+static inline uint64_t z52_mem_to_pa(uint64_t addr, uint64_t len) { return (addr && len) ? (addr & 0xFFFFFFFFFULL) : 0ULL; }
 static inline uint64_t z52_mem_to_cacheable(uint64_t addr, uint64_t len) { return (addr && len) ? addr : 0ULL; }
 static inline void z52_mem_dcache_inv_nodsb(const void *a, uint64_t l) { (void)a; (void)l; }
 __attribute__((unused)) static inline void z52_mem_dcache_clean_inv_nodsb(const void *a, uint64_t l) { (void)a; (void)l; }
@@ -443,6 +443,19 @@ int main(void) {
     z52_lv_pipe_get_stats(&st);
     assert(st.log_lut_frames == 2u && st.last_bypass_reason == Z52_LV_BYPASS_NONE);
     assert(ybuf[2][0] == 0x55u);
+
+    /* MoviePlay SCANOUT_PROTECT: when DISP0 is actively scanning out ybuf[2],
+     * MoviePlay MUST skip in-place grading even though has_retained == 0 (Issue #25). */
+    memset(ybuf[2], 0x20, sizeof(ybuf[2]));
+    memset(uvbuf[2], 0x80, sizeof(uvbuf[2]));
+    g_disp0[FW_DISP_DIRECT_CTRL / 4]     = 3u;
+    g_disp0[FW_DISP_DIRECT_Y / 4]        = (uint32_t)((uintptr_t)ybuf[2] & 0xFFFFFFFFULL);
+    g_disp0[FW_DISP_DIRECT_Y / 4 + 1]    = (uint32_t)(((uint64_t)(uintptr_t)ybuf[2] >> 32) & 15ULL);
+    z52_lv_pipe_task_submit_before(r53);
+    z52_lv_pipe_get_stats(&st);
+    assert(st.log_lut_frames == 2u && st.last_bypass_reason == Z52_LV_BYPASS_SCANOUT_PROTECT);
+    assert(ybuf[2][0] == 0x20u);
+    g_disp0[FW_DISP_DIRECT_CTRL / 4]     = 0u;
 
     /* S-Log3 (+0xB0 == 1, +0x360 == "S-LOG3") -> GRADED */
     memset(g_nctg_buf, 0, sizeof(g_nctg_buf));
@@ -704,12 +717,190 @@ int main(void) {
         assert(uvbuf[1] == 16u * 15u);
     }
 
+    /* 4. Multi-strip (20 rows = 8 + 8 + 4) NV12/NV16 Bayer dither + width > 2048 defensive guard. */
+    v3d.c_lo = Z52_V3D_PW_C_LO;
+    v3d.c_hi = Z52_V3D_PW_C_HI;
+    v3d.y1d[11] = 100u;
+    v3d.table[11][3] = 8u;
+    for (int fmt = 0; fmt < 2; fmt++) {
+        uint8_t y20[8 * 20];
+        uint8_t uv20[8 * 20];
+        memset(y20, 11u, sizeof(y20));
+        memset(uv20, 128u, sizeof(uv20));
+        z52_lv_pipe_apply_video_3dlut(y20, uv20, 8u, 20u, 8u, 8u, fmt, &v3d);
+        for (uint32_t row = 0u; row < 20u; row += 2u) {
+            uint32_t sum = (uint32_t)y20[row * 8u + 0u] + y20[row * 8u + 1u] +
+                           y20[(row + 1u) * 8u + 0u] + y20[(row + 1u) * 8u + 1u];
+            assert(sum == 402u);
+        }
+    }
+    {
+        uint8_t y_guard[16];
+        uint8_t uv_guard[16];
+        memset(y_guard, 0x33u, sizeof(y_guard));
+        memset(uv_guard, 0x44u, sizeof(uv_guard));
+        z52_lv_pipe_apply_video_3dlut(y_guard, uv_guard, 2050u, 2u, 2050u, 2050u, 1, &v3d);
+        assert(y_guard[0] == 0x33u && uv_guard[0] == 0x44u);
+    }
+
     printf("VIDEO_3DLUT_PW_DITHER_LEGACY_OK\n");
     return 0;
 }
 """
         run = compile_and_run_host_c(self, harness, exe_name="test_v3d_pw")
         self.assertIn("VIDEO_3DLUT_PW_DITHER_LEGACY_OK", run.stdout)
+
+    @unittest.skipUnless(shutil.which("clang"), "clang required")
+    def test_osd_badge_keeper_cas_init_and_slot37_serialized_demand(self) -> None:
+        """Verify z52_osd_badge_keep 3-state CAS single-init/single-spawn and z52_slot37_set_demand
+        concurrent mask/hook synchronization under multi-threaded contention."""
+        harness = r"""
+#include <assert.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+static uint8_t g_state_ram[0x10000];
+static uint8_t g_badge_ram[4096];
+static uint32_t g_spawn_calls = 0u;
+static uint32_t g_lv_visible  = 1u;
+
+#define Z52_MEM_H
+static inline void z52_mem_wmb(void) { __atomic_thread_fence(__ATOMIC_RELEASE); }
+static inline uint64_t z52_mem_to_cacheable(uint64_t addr, uint64_t len) { return (addr && len) ? addr : 0ULL; }
+static inline void z52_mem_dcache_inv_nodsb(const void *a, uint64_t l) { (void)a; (void)l; }
+static inline void z52_mem_dsb_sy(void) {}
+static inline uint64_t z52_mem_now_us(void) { return 0ULL; }
+
+#define Z52_MEMORY_MAP_GEN_H
+#define Z52_STATE_RAM_VA    ((uint64_t)(uintptr_t)g_state_ram)
+#define Z52_STATE_RAM_SIZE  0x10000u
+#define Z52_RAM_LOADER_VA   (Z52_STATE_RAM_VA + 0xF000ULL)
+#define Z52_RAM_OSD_BADGE_VA   ((uint64_t)(uintptr_t)g_badge_ram)
+#define Z52_RAM_OSD_BADGE_SIZE sizeof(g_badge_ram)
+
+#define Z52_CAM_STATE_H
+static inline int z52_cam_is_lv_visible(void) { return (int)g_lv_visible; }
+
+#define Z52_RTOS_HOST_HOOKS
+#include "z52_rtos.h"
+int z52_rtos_host_create_and_start(
+    void (*entry)(uintptr_t), uintptr_t ctx, void *stack, size_t stack_bytes,
+    uint32_t prio, uint32_t cpu_hint, int pin_cpu, int32_t *out_id) {
+    (void)entry; (void)ctx; (void)stack; (void)stack_bytes;
+    (void)prio; (void)cpu_hint; (void)pin_cpu;
+    __atomic_add_fetch(&g_spawn_calls, 1u, __ATOMIC_SEQ_CST);
+    if (out_id) *out_id = 101;
+    return 0;
+}
+void z52_rtos_host_sleep_ms(uint32_t ms) { (void)ms; }
+int  z52_rtos_host_wait_signal_ms(uint32_t ms) { (void)ms; return 0; }
+int  z52_rtos_host_signal(int32_t id) { (void)id; return 0; }
+uint32_t z52_rtos_host_cpu_id(void) { return 0u; }
+z52_irq_flags_t z52_rtos_host_irq_save(void) { return 0ULL; }
+void z52_rtos_host_irq_restore(z52_irq_flags_t f) { (void)f; }
+
+#define Z52_OSD_H
+typedef struct { uint8_t y, cb, cr, a; } z52_yuva_t;
+typedef struct { volatile uint8_t *alpha; volatile uint8_t *color; uint32_t stride; uint32_t astride; } z52_osd_surface_t;
+static inline int  z52_osd_acquire(z52_osd_surface_t *s, uint32_t w, uint32_t h) { (void)s; (void)w; (void)h; return 0; }
+static inline void z52_osd_clear_rect(const z52_osd_surface_t *s, uint32_t x, uint32_t y, uint32_t w, uint32_t h) { (void)s; (void)x; (void)y; (void)w; (void)h; }
+static inline void z52_osd_fill_box(const z52_osd_surface_t *s, uint32_t x, uint32_t y, uint32_t w, uint32_t h, z52_yuva_t bg, z52_yuva_t fg) { (void)s; (void)x; (void)y; (void)w; (void)h; (void)bg; (void)fg; }
+static inline void z52_osd_draw_text_2x(const z52_osd_surface_t *s, uint32_t x, uint32_t y, const char *txt, z52_yuva_t fg) { (void)s; (void)x; (void)y; (void)txt; (void)fg; }
+
+#define Z52_GATE_HOST_SLOT37_TEST
+#include "z52_gate.h"
+#include "z52_osd_badge.c"
+
+static void dummy_refresh_0(void *ctx) { (void)ctx; }
+static void dummy_refresh_1(void *ctx) { (void)ctx; }
+
+static volatile int g_go = 0;
+
+static void *badge_racer(void *arg) {
+    uint32_t id = (uint32_t)(uintptr_t)arg;
+    while (!__atomic_load_n(&g_go, __ATOMIC_ACQUIRE)) {}
+    for (int i = 0; i < 200; i++) {
+        if (id & 1u) {
+            z52_osd_badge_keep(Z52_OSD_BADGE_SLOT_1, dummy_refresh_1, (void *)0x2222ULL, 1);
+        } else {
+            z52_osd_badge_keep(Z52_OSD_BADGE_SLOT_0, dummy_refresh_0, (void *)0x1111ULL, 1);
+        }
+    }
+    return NULL;
+}
+
+static void *slot37_racer(void *arg) {
+    uint32_t bit = (uint32_t)(uintptr_t)arg;
+    while (!__atomic_load_n(&g_go, __ATOMIC_ACQUIRE)) {}
+    for (int i = 0; i < 5000; i++) {
+        z52_slot37_set_demand(bit, 1);
+        z52_slot37_set_demand(bit, 0);
+    }
+    if (bit == Z52_SLOT37_OWNER_RAW_PRECAP) {
+        z52_slot37_set_demand(bit, 1);
+    }
+    return NULL;
+}
+
+int main(void) {
+    /* 1. Badge keeper: 4 concurrent threads racing cold-boot init must spawn task ONCE
+     *    and preserve both Slot 0 and Slot 1 without wiping. */
+    memset(g_badge_ram, 0, sizeof(g_badge_ram));
+    g_spawn_calls = 0u;
+    g_go = 0;
+    pthread_t th[4];
+    for (uintptr_t i = 0; i < 4; i++) {
+        assert(pthread_create(&th[i], NULL, badge_racer, (void *)i) == 0);
+    }
+    __atomic_store_n(&g_go, 1, __ATOMIC_RELEASE);
+    for (int i = 0; i < 4; i++) assert(pthread_join(th[i], NULL) == 0);
+
+    z52_osd_badge_keeper_t *k = badge_keeper();
+    assert(k->magic == Z52_OSD_BADGE_KEEPER_MAGIC);
+    assert(g_spawn_calls == 1u);
+    assert(k->slots[0].active == 1u && k->slots[0].refresh_fn == dummy_refresh_0 && k->slots[0].ctx == (void *)0x1111ULL);
+    assert(k->slots[1].active == 1u && k->slots[1].refresh_fn == dummy_refresh_1 && k->slots[1].ctx == (void *)0x2222ULL);
+
+    /* 2. Slot 37 demand gate: concurrent NRAW clear vs RAW_PRECAP set never loses hook arm. */
+    memset(g_state_ram, 0, sizeof(g_state_ram));
+    volatile z52_gate_state_t *gst = z52_gate_state();
+    volatile uint64_t *slot37_before =
+        (volatile uint64_t *)(uintptr_t)(Z52_RAM_LOADER_VA + 0x0C0u + 37u * 16u);
+    const uint64_t k_entry = 0x40912340ULL;
+    gst->slot37_entry_va = k_entry;
+    *slot37_before = 0ULL;
+
+    g_go = 0;
+    pthread_t t_a, t_b;
+    assert(pthread_create(&t_a, NULL, slot37_racer, (void *)(uintptr_t)Z52_SLOT37_OWNER_NRAW) == 0);
+    assert(pthread_create(&t_b, NULL, slot37_racer, (void *)(uintptr_t)Z52_SLOT37_OWNER_RAW_PRECAP) == 0);
+    __atomic_store_n(&g_go, 1, __ATOMIC_RELEASE);
+    assert(pthread_join(t_a, NULL) == 0);
+    assert(pthread_join(t_b, NULL) == 0);
+
+    assert(gst->slot37_demand_mask == Z52_SLOT37_OWNER_RAW_PRECAP);
+    assert(*slot37_before == k_entry);
+    assert(gst->slot37_lock == 0u);
+
+    /* Clearing the final owner disarms Slot 37 cleanly. */
+    z52_slot37_set_demand(Z52_SLOT37_OWNER_RAW_PRECAP, 0);
+    assert(gst->slot37_demand_mask == 0u);
+    assert(*slot37_before == 0ULL);
+
+    /* Self-heal if hooks[37][0] were ever observed out-of-sync on steady-state call. */
+    z52_slot37_set_demand(Z52_SLOT37_OWNER_RAW_PRECAP, 1);
+    *slot37_before = 0ULL;
+    z52_slot37_set_demand(Z52_SLOT37_OWNER_RAW_PRECAP, 1);
+    assert(*slot37_before == k_entry);
+
+    printf("OSD_BADGE_AND_SLOT37_HARDENING_OK\n");
+    return 0;
+}
+"""
+        run = compile_and_run_host_c(self, harness, exe_name="test_badge_s37", extra_flags=["-pthread"])
+        self.assertIn("OSD_BADGE_AND_SLOT37_HARDENING_OK", run.stdout)
 
 
 if __name__ == "__main__":

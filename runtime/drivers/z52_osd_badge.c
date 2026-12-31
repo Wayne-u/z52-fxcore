@@ -14,6 +14,7 @@
 #if defined(__aarch64__) || defined(Z52_RTOS_HOST_HOOKS)
 
 #define Z52_OSD_BADGE_KEEPER_MAGIC   0x5A354247u /* "Z5BG" */
+#define Z52_OSD_BADGE_KEEPER_INITING 0x5A35494Eu /* "Z5IN" */
 #define Z52_OSD_BADGE_KEEPER_STACK   2048u
 
 typedef struct z52_osd_badge_keeper_slot {
@@ -75,15 +76,31 @@ void z52_osd_badge_keep(
         return;
     }
     z52_osd_badge_keeper_t *k = badge_keeper();
-    if (__atomic_load_n(&k->magic, __ATOMIC_ACQUIRE) != Z52_OSD_BADGE_KEEPER_MAGIC) {
-        for (uint32_t i = 0u; i < (uint32_t)Z52_OSD_BADGE_SLOT_COUNT; i++) {
-            k->slots[i].refresh_fn = (z52_osd_badge_refresh_fn_t)0;
-            k->slots[i].ctx        = (void *)0;
-            k->slots[i].active     = 0u;
+    uint32_t m = __atomic_load_n(&k->magic, __ATOMIC_ACQUIRE);
+    if (m != Z52_OSD_BADGE_KEEPER_MAGIC) {
+        uint32_t expected = m;
+        if (expected != Z52_OSD_BADGE_KEEPER_INITING &&
+            __atomic_compare_exchange_n(&k->magic, &expected, Z52_OSD_BADGE_KEEPER_INITING,
+                                         0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            for (uint32_t i = 0u; i < (uint32_t)Z52_OSD_BADGE_SLOT_COUNT; i++) {
+                __atomic_store_n(&k->slots[i].refresh_fn, (z52_osd_badge_refresh_fn_t)0, __ATOMIC_RELAXED);
+                __atomic_store_n(&k->slots[i].ctx, (void *)0, __ATOMIC_RELAXED);
+                __atomic_store_n(&k->slots[i].active, 0u, __ATOMIC_RELAXED);
+            }
+            k->task.id    = 0;
+            k->task.state = Z52_RTOS_TASK_IDLE;
+            __atomic_store_n(&k->magic, Z52_OSD_BADGE_KEEPER_MAGIC, __ATOMIC_RELEASE);
+        } else {
+            uint32_t spins = 0u;
+            while (__atomic_load_n(&k->magic, __ATOMIC_ACQUIRE) != Z52_OSD_BADGE_KEEPER_MAGIC) {
+                if (++spins >= 4096u) {
+                    return;
+                }
+#if defined(__aarch64__)
+                __asm__ volatile("yield" ::: "memory");
+#endif
+            }
         }
-        k->task.id    = 0;
-        k->task.state = Z52_RTOS_TASK_IDLE;
-        __atomic_store_n(&k->magic, Z52_OSD_BADGE_KEEPER_MAGIC, __ATOMIC_RELEASE);
     }
 
     uint32_t want = (active && refresh_fn) ? 1u : 0u;

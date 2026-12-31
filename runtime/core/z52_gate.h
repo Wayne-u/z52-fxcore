@@ -57,19 +57,47 @@ static inline volatile z52_gate_state_t *z52_gate_state(void) {
  * 416 B + q0..q8 thousands of times/sec during LiveView AF/HUD updates.
  */
 static inline void z52_slot37_set_demand(uint32_t owner_bit, int active) {
-#if defined(__aarch64__) && !defined(__linux__) && !defined(__APPLE__) && !defined(_WIN32)
+#if (defined(__aarch64__) && !defined(__linux__) && !defined(__APPLE__) && !defined(_WIN32)) || defined(Z52_GATE_HOST_SLOT37_TEST)
     volatile z52_gate_state_t *gst = z52_gate_state();
-    uint32_t prev = active
-        ? __atomic_fetch_or(&gst->slot37_demand_mask, owner_bit, __ATOMIC_ACQ_REL)
-        : __atomic_fetch_and(&gst->slot37_demand_mask, ~owner_bit, __ATOMIC_ACQ_REL);
-    uint32_t cur = active ? (prev | owner_bit) : (prev & ~owner_bit);
-    if ((cur != 0u) == (prev != 0u)) {
-        return;
-    }
-    uint64_t target = (cur != 0u) ? gst->slot37_entry_va : 0ULL;
     volatile uint64_t *slot37_before =
         (volatile uint64_t *)(uintptr_t)(Z52_RAM_LOADER_VA + 0x0C0u + 37u * 16u);
+    uint32_t cur_mask = __atomic_load_n(&gst->slot37_demand_mask, __ATOMIC_ACQUIRE);
+    uint64_t cur_hook = __atomic_load_n(slot37_before, __ATOMIC_ACQUIRE);
+    uint64_t entry_va = __atomic_load_n(&gst->slot37_entry_va, __ATOMIC_ACQUIRE);
+    uint32_t want_mask = active ? (cur_mask | owner_bit) : (cur_mask & ~owner_bit);
+    uint64_t want_hook = (want_mask != 0u) ? entry_va : 0ULL;
+    if (want_mask == cur_mask && cur_hook == want_hook) {
+        return;
+    }
+
+    uint32_t spins = 0u;
+    int locked = 0;
+    while (__atomic_exchange_n(&gst->slot37_lock, 1u, __ATOMIC_ACQUIRE) != 0u) {
+        if (++spins >= 4096u) {
+            break;
+        }
+#if defined(__aarch64__)
+        __asm__ volatile("yield" ::: "memory");
+#endif
+    }
+    if (spins < 4096u) {
+        locked = 1;
+    }
+
+    if (active) {
+        (void)__atomic_fetch_or(&gst->slot37_demand_mask, owner_bit, __ATOMIC_SEQ_CST);
+    } else {
+        (void)__atomic_fetch_and(&gst->slot37_demand_mask, ~owner_bit, __ATOMIC_SEQ_CST);
+    }
+    uint32_t final_mask = __atomic_load_n(&gst->slot37_demand_mask, __ATOMIC_SEQ_CST);
+    uint64_t target = (final_mask != 0u)
+        ? __atomic_load_n(&gst->slot37_entry_va, __ATOMIC_ACQUIRE)
+        : 0ULL;
     __atomic_store_n(slot37_before, target, __ATOMIC_RELEASE);
+
+    if (locked) {
+        __atomic_store_n(&gst->slot37_lock, 0u, __ATOMIC_RELEASE);
+    }
 #else
     (void)owner_bit;
     (void)active;

@@ -841,7 +841,8 @@ static int lv_pipe_grade_frame(
      *   - Live Photo borrowed-shell MoviePlay (pb_lut_inhibit_mask != 0) is 100% bypassed.
      *   - Video 3D LUT in active MoviePlay grades ONLY verified Log clips
      *     (N-Log / S-Log3 / Log3G10); SDR and HLG clips are bypassed. */
-    if (z52_cam_is_playback_active()) {
+    int in_playback = z52_cam_is_playback_active();
+    if (in_playback) {
         int allow_mp_lut = (owner == Z52_LV_OWNER_LOG_LUT &&
                             !z52_lv_pipe_pb_lut_inhibited() &&
                             z52_cam_is_movieplay_active() &&
@@ -1066,10 +1067,16 @@ static int lv_pipe_grade_frame(
         }
     }
 
-    /* Never write in-place to a retained buffer currently being scanned out by DISP0/DISP1.
-     * On Frame 0 of Video 3D LUT (!has_retained), allow grading even if DISP still holds
-     * the pre-menu buffer PA so the first returning frame is never left raw Log gray. */
-    if ((owner == Z52_LV_OWNER_FC || has_retained) &&
+    /* Never write in-place to a buffer currently being scanned out by DISP0/DISP1.
+     * The only permitted exemption is LiveView Frame 0 of Video 3D LUT right after
+     * exiting the menu (!in_playback && !has_retained && fc_no_retain_streak == 0u),
+     * when DISP may still hold the pre-menu buffer PA. During MoviePlay (in_playback),
+     * has_retained is always 0, so SCANOUT_PROTECT MUST stay active on every frame. */
+    int allow_lv_frame0_scanout = (!in_playback &&
+                                   owner == Z52_LV_OWNER_LOG_LUT &&
+                                   !has_retained &&
+                                   cache->fc_no_retain_streak == 0u);
+    if (!allow_lv_frame0_scanout &&
         (y_pa == z52_lv_direct_y_pa(FW_DISP0_BASE) ||
          y_pa == z52_lv_direct_y_pa(FW_DISP1_BASE))) {
         cache->last_bypass_reason = Z52_LV_BYPASS_SCANOUT_PROTECT;
